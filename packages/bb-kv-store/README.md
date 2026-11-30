@@ -64,6 +64,7 @@ const store = new KVStore(scope, id, options?)
 | `put(key, value, options?)` | `Promise<void>` | Store a value. Replaces the old value unless you set a condition. Takes an optional expiry. |
 | `delete(key, options?)` | `Promise<void>` | Remove a value. Takes an optional condition. |
 | `increment(key, field, options?)` | `Promise<number>` | Add to a number field atomically, and return the new value. See [Counters](#counters). |
+| `appendToList(key, field, items)` | `Promise<T[F]>` | Append items to a list field of a stored object value, in one atomic step. Returns the new list. |
 | `query(options)` | `Results` | Read the items of one partition, or of one index partition, in sort order. |
 | `scan(options?)` | `Results` | Read every item. The cost grows with the size of the table. |
 | `getBatch(keys)` | `Promise<(T \| null)[]>` | Read many values by key. |
@@ -101,7 +102,7 @@ Match an error by name with `isBlocksError`. See the catch in [Rewrite a store o
 
 | Constant | `error.name` | Thrown when |
 |----------|--------------|-------------|
-| `KVStoreErrors.ConditionalCheckFailed` | `ConditionalCheckFailedException` | A condition on `put` or `delete` failed, or `increment` found no item where it may only update one. Status 409 in the JSON-RPC error. The HTTP status is also 409 when the namespace sets `httpErrorStatus: true`. |
+| `KVStoreErrors.ConditionalCheckFailed` | `ConditionalCheckFailedException` | A condition on `put` or `delete` failed, `increment` found no item where it may only update one, or `appendToList` found no value at the key. Status 409 in the JSON-RPC error. The HTTP status is also 409 when the namespace sets `httpErrorStatus: true`. |
 | `KVStoreErrors.ValidationFailed` | `ValidationFailedException` | A value or an expiry is not valid. The causes are listed below. |
 | `KVStoreErrors.InvalidQuery` | `InvalidQueryException` | The call has the wrong shape. The causes are listed below. |
 | `KVStoreErrors.ItemTooLarge` | `ItemTooLargeException` | An item is larger than 400 KB. |
@@ -117,7 +118,7 @@ Match an error by name with `isBlocksError`. See the catch in [Rewrite a store o
 - nests lists or maps more than 32 levels deep
 - holds data that the AWS SDK cannot send to DynamoDB, at any depth: `NaN`, an infinite number, a number outside `Number.MIN_SAFE_INTEGER` to `Number.MAX_SAFE_INTEGER`, a `Date`, a symbol, a class instance (including a subclass of `Set` or `Map`), an empty `Set`, a `Set` of values other than numbers, strings or binary data, or an object with a field named `constructor`. The message names the field.
 
-It is also thrown for a bad expiry, for a number key field outside `Number.MIN_SAFE_INTEGER` to `Number.MAX_SAFE_INTEGER`, for an `ifValueEquals` or `ifFieldEquals` operand that holds such data, and for an `increment` of a stored field that is not a number or of a stored value that is not an object.
+It is also thrown for a bad expiry, for a number key field outside `Number.MIN_SAFE_INTEGER` to `Number.MAX_SAFE_INTEGER`, for an `ifValueEquals` or `ifFieldEquals` operand or `appendToList` items that hold such data, for an `increment` of a stored field that is not a number or of a stored value that is not an object, and for an `appendToList` to a field that is not a list or to a value that is not an object.
 
 `InvalidQueryException` is thrown for:
 
@@ -134,6 +135,7 @@ It is also thrown for a bad expiry, for a number key field outside `Number.MIN_S
 - an empty `ifFieldEquals`
 - a batch that repeats a key within one DynamoDB request (25 writes or 100 reads)
 - an `increment` of a field that is not a number field of the store, or with a `by` that is not a safe integer
+- an `appendToList` field that is a key, indexed, or `ttl` field
 
 ## Keys
 
@@ -300,6 +302,34 @@ await todos.increment({ userId: 'alice', todoId: '001' }, 'version');
 - The expiry of the item stays as it is. An item whose expiry has passed is updated where it is stored, and reads still hide it.
 
 On AWS, each call is one DynamoDB `UpdateItem` with `ADD` and a condition expression. The local mock reads, checks, and writes the item with no `await` in between, so no other request runs between them.
+
+## Append to a list
+
+`appendToList` adds items to the end of a list field of a stored object value, in one atomic step. It returns the new list. Use it in place of a `get` and a `put` of the whole value, where two callers that append at the same time would lose one of the appends.
+
+```typescript
+const posts = new KVStore(scope, 'posts', {
+	schema: z.object({
+		userId: z.string(),
+		postId: z.string(),
+		title: z.string(),
+		tags: z.array(z.string()).optional(),
+	}),
+	key: { partitionKey: 'userId', sortKey: 'postId' },
+});
+
+await posts.put({ userId: 'alice', postId: 'p1' }, { title: 'Hello' });
+const tags = await posts.appendToList({ userId: 'alice', postId: 'p1' }, 'tags', ['news', 'launch']);
+// ['news', 'launch']
+// posts.appendToList({ userId: 'alice', postId: 'p1' }, 'title', ['x']);   compile error: title is not a list
+```
+
+- The value must exist. `appendToList` changes a stored value and does not create one, so the stored value keeps passing the schema. For a key that has no value, it throws `ConditionalCheckFailedException` with status 409 and `retriable: false`. Create the value with `put` first.
+- A field that is absent starts as an empty list. A field that holds something other than a list, or a stored value that is not an object, throws `ValidationFailedException`.
+- The field is a top-level field. It cannot be a key field, an indexed field, or the `ttl` field.
+- With a `schema`, the items are checked against the schema of the field before the call, as a list of their own. A rule on the whole list, such as a maximum length, applies to the items and not to the list that results.
+- The expiry of the value does not change.
+- On AWS, the call is one DynamoDB `UpdateItem` with `list_append`. The local mock reads and writes the item with no `await` in between.
 
 ## Read consistency
 

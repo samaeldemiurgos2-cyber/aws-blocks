@@ -291,6 +291,9 @@ export class KVStore<
 	increment(..._args: unknown[]): never {
 		return synthGuard('KVStore', 'increment');
 	}
+	appendToList(..._args: unknown[]): never {
+		return synthGuard('KVStore', 'appendToList');
+	}
 	query(..._args: unknown[]): never {
 		return synthGuard('KVStore', 'query');
 	}
