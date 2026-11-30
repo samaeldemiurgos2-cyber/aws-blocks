@@ -171,6 +171,10 @@ All providers are Strands model implementations, mapped from CDK Blocks' `ModelC
 | `bedrock` | `BedrockModel` | AWS — Amazon Bedrock models |
 | `openai-api` | `OpenAIModel` | Any OpenAI-compatible endpoint (OpenAI, Ollama, vLLM, Bedrock Mantle). A Mantle endpoint without `apiKey` authenticates with short-term Bedrock API keys minted from the agent's AWS credentials |
 
+### Strands and its peer dependencies
+
+Strands is loaded with `import()` on the first agent turn, but a bundler still resolves it in every app, because the `aws-cdk-blocks` umbrella re-exports `Agent`. Its required peer dependencies (`@modelcontextprotocol/client`, `@opentelemetry/api` and `zod`) are therefore `dependencies` of this package: the app declares only the umbrella, and pnpm with `autoInstallPeers: false` or npm with `legacy-peer-deps` would otherwise not install them.
+
 ## CannedProvider
 
 Custom Strands model provider for local development. No network, no API keys, no costs.

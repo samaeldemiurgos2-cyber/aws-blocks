@@ -112,10 +112,13 @@ export function errorCauseShape(error: unknown): { name?: string; httpStatusCode
  *
  * Importing the Agent BB must not eagerly evaluate `@strands-agents/sdk`: the
  * `aws-cdk-blocks` umbrella re-exports `Agent` statically, so a static top-level
- * import here would load Strands — and its non-optional `@modelcontextprotocol/sdk`
+ * import here would load Strands — and its non-optional `@modelcontextprotocol/client`
  * and `@opentelemetry/api` peers — for every app that touches the umbrella, even
  * ones that never create an agent (see issue #153). Deferring the import to first
  * agent execution keeps those packages off the load path for non-agent apps.
+ *
+ * A bundler still resolves this import in every app, so Strands' required peers
+ * are `dependencies` of this package.
  */
 let strandsModulePromise: Promise<typeof import('@strands-agents/sdk')> | undefined;
 function loadStrands(): Promise<typeof import('@strands-agents/sdk')> {

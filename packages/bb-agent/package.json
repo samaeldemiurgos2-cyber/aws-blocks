@@ -62,6 +62,7 @@
     "@aws-cdk-blocks/core": "^1.0.0",
     "@aws-sdk/client-bedrock": "^3.1156.0",
     "@aws-sdk/client-bedrock-agentcore": "^3.1156.0",
+    "@modelcontextprotocol/client": "^2.3.1",
     "@opentelemetry/api": "^1.9.1",
     "@strands-agents/sdk": "^1.22.0",
     "bedrock-agentcore": "^0.4.6",
