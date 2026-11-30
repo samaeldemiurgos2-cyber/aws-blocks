@@ -52,12 +52,13 @@ async function resolvedDevConfig(
   return resolveDevConfig(root, flags);
 }
 
-function run(args: string[], cwd?: string, env?: Record<string, string>): { stdout: string; stderr: string; exitCode: number } {
+function run(args: string[], cwd?: string, env?: Record<string, string>, input?: string): { stdout: string; stderr: string; exitCode: number } {
   try {
     const stdout = execFileSync('node', [CLI_PATH, ...args], {
       encoding: 'utf-8',
       timeout: 30000,
       cwd,
+      input,
       // Every run spawns the real CLI, which calls trackCommand. Opt out, and point the
       // endpoint at a dead port so a regression cannot reach the production collector.
       env: {
@@ -517,6 +518,46 @@ describe('create-blocks-app auto-detection', () => {
       }
     }
   });
+
+  for (const amplify of [false, true]) {
+    it(`without a terminal and without --yes, fails instead of reading end of input as "no" (${amplify ? 'Amplify' : 'existing project'})`, () => {
+      const tmpDir = join(__dirname, `../.test-autodetect-no-tty-${amplify ? 'amplify' : 'existing'}`);
+      mkdirSync(tmpDir, { recursive: true });
+      writeFileSync(join(tmpDir, 'package.json'), JSON.stringify({ name: 'no-tty-project', version: '1.0.0' }));
+      if (amplify) {
+        mkdirSync(join(tmpDir, 'amplify'), { recursive: true });
+        writeFileSync(join(tmpDir, 'amplify', 'backend.ts'), 'export {};\n');
+      }
+      try {
+        // execFileSync gives the CLI a pipe, not a terminal, as CI and scripts do.
+        const result = run(['.', '--skip-install'], tmpDir);
+        assert.notStrictEqual(result.exitCode, 0, 'a confirmation nobody can answer is a failure');
+        assert.match(result.stderr, /--yes/);
+        assert.ok(!existsSync(join(tmpDir, 'cdk-blocks')), 'nothing is written');
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      }
+    });
+  }
+
+  for (const [label, input, proceeds] of [
+    ['piped "y"', 'y\n', true],
+    ['piped "n"', 'n\n', false],
+  ] as const) {
+    it(`without a terminal, reads a ${label} from stdin as the answer`, () => {
+      const tmpDir = join(__dirname, `../.test-autodetect-piped-${proceeds ? 'yes' : 'no'}`);
+      mkdirSync(tmpDir, { recursive: true });
+      writeFileSync(join(tmpDir, 'package.json'), JSON.stringify({ name: 'piped-answer-project', version: '1.0.0' }));
+      try {
+        const result = run(['.', '--skip-install'], tmpDir, undefined, input);
+        assert.strictEqual(result.exitCode, 0, result.stderr);
+        assert.strictEqual(existsSync(join(tmpDir, 'cdk-blocks')), proceeds, label);
+        if (!proceeds) assert.match(result.stdout, /Aborted\./);
+      } finally {
+        rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      }
+    });
+  }
 
   it('deployable templates declare a floating CDK CLI dependency', () => {
     const templatesDir = join(__dirname, '..', 'templates');
