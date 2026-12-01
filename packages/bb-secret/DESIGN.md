@@ -88,7 +88,9 @@ For a stack-managed secret it creates one `aws-cdk-lib/aws-secretsmanager.Secret
   → `null`). `generate: true` keeps the generator for secrets that only need to
   exist (signing/HMAC keys); the mock seeds an equivalent random value so the two
   layers match.
-- **Encryption:** default `aws/secretsmanager` KMS key.
+- **Encryption:** default `aws/secretsmanager` KMS key. The block never sets
+  `encryptionKey`, but something outside it (a CDK property injector) can; see
+  framework key mode below for the KMS grant that follows.
 - **Removal policy:** `options.removalPolicy` (`'destroy'`/`'retain'`) when set,
   otherwise the stack-wide `this.defaults.removalPolicy` (production RETAIN,
   sandbox DESTROY).
@@ -282,7 +284,17 @@ path, change `fullId`, and rename the SSM parameter. The function creates the
   plain options object can never turn it on. In this mode the `Secret` has no
   `Name` (CloudFormation generates a unique one), a `GenerateSecretString` of 64
   characters from `[A-Za-z0-9]` (about 381 bits), `removalPolicy: 'destroy'`,
-  and only `secretsmanager:GetSecretValue` for the app role. Its ARN goes into
+  and only `secretsmanager:GetSecretValue` for the app role. If the secret ends
+  up with a customer-managed key that this block did not set (for example from a
+  CDK property injector), the role also gets `kms:Decrypt` on that key ARN
+  through Secrets Manager (`kms:ViaService`). The statement goes on the role's
+  policy, not the key policy (`key.grantDecrypt` with a `ViaServicePrincipal`
+  can only write the key policy): that covers a key in the same stack, an
+  imported key (`Key.fromKeyArn`) and a key in another stack, where a key-policy
+  grant would form a dependency cycle. It relies on the key policy delegating
+  to IAM, as the CDK default does. A key in another account must also allow the
+  role in its own key policy, and an alias (`Alias.fromAliasName`) does not
+  match, because IAM authorizes `kms:Decrypt` against the key ARN. Its ARN goes into
   config through `registerConfig()`, as for any `Secret`. A `Secret` declared
   through the public API keeps its defaults (fixed name, empty value, removal
   policy from `defaults`, read and list grants).

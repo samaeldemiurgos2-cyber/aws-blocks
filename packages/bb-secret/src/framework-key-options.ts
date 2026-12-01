@@ -24,7 +24,10 @@ export const FRAMEWORK_KEY = Symbol('aws-blocks.bb-secret.frameworkKey');
  *
  * - leaves `Name` unset, so CloudFormation generates a unique name;
  * - seeds the value from `GenerateSecretString` with {@link FRAMEWORK_KEY_VALUE};
- * - grants the app role only `secretsmanager:GetSecretValue`.
+ * - grants the app role only `secretsmanager:GetSecretValue`, plus
+ *   `kms:Decrypt` on the secret's customer-managed key ARN through Secrets
+ *   Manager if it has one (on the role's policy, so the key policy must
+ *   delegate to IAM).
  *
  * @internal
  */

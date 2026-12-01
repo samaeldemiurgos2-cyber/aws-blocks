@@ -38,7 +38,9 @@ const SECRET_HAS_INITIAL_VALUE = Symbol.for('blocks:SecretHasInitialValue');
  * CDK construct for a single application secret backed by AWS Secrets Manager.
  *
  * Creates one `secretsmanager.Secret` (encrypted with the default
- * `aws/secretsmanager` KMS key), grants the shared execution role read/write
+ * `aws/secretsmanager` KMS key unless something outside the block, such as a
+ * CDK property injector, sets a customer-managed key), grants the shared
+ * execution role read/write
  * access to it, and registers the secret ARN for the runtime via
  * `registerConfig()`. When wrapping an existing secret via
  * {@link Secret.fromExisting}, no new resource is created — the construct imports
@@ -139,6 +141,31 @@ export class Secret extends BuildingBlockScope {
 					resources: [this.secret.secretArn],
 				}),
 			);
+			// The narrow statement above skips the KMS grant that `grantRead` adds.
+			// The secret can still carry a customer-managed key this block never set
+			// (for example from a CDK property injector), and then GetSecretValue
+			// fails without kms:Decrypt. Grant it on the role's own policy, scoped to
+			// the key ARN and to Secrets Manager in this region. Unlike
+			// `key.grantDecrypt(...)`, which can only write the key policy, this also
+			// covers an imported key (`Key.fromKeyArn`) and a key defined in another
+			// stack (a key-policy grant there would reference the role and form a
+			// dependency cycle). The key policy must delegate to IAM, as the CDK
+			// default key policy does; a key in another account must also allow
+			// the role in its own key policy.
+			const encryptionKey = this.secret.encryptionKey;
+			if (encryptionKey) {
+				this.executionRole.addToPrincipalPolicy(
+					new iam.PolicyStatement({
+						actions: ['kms:Decrypt'],
+						resources: [encryptionKey.keyArn],
+						conditions: {
+							StringEquals: {
+								'kms:ViaService': `secretsmanager.${cdk.Stack.of(this.secret).region}.amazonaws.com`,
+							},
+						},
+					}),
+				);
+			}
 		} else {
 			this.secret.grantRead(this.executionRole);
 			this.executionRole.addToPrincipalPolicy(

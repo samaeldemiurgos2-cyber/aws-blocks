@@ -72,6 +72,42 @@ function allStatements(template: Template): { Action: string | string[]; Resourc
 	);
 }
 
+/** IAM-policy statements that include a `kms:` action. */
+function kmsStatements(template: Template): Record<string, unknown>[] {
+	return allStatements(template).filter((s) => actionsOf([s]).some((a) => a.startsWith('kms:'))) as Record<
+		string,
+		unknown
+	>[];
+}
+
+/** Key-policy statements whose principal is the stack's execution role. */
+function roleKeyPolicyStatements(stack: StubBlocksStack, template: Template): Record<string, unknown>[] {
+	const rolePrincipal = { AWS: roleArn(stack) };
+	return Object.values(template.findResources('AWS::KMS::Key'))
+		.flatMap(
+			(k) =>
+				(k as { Properties: { KeyPolicy: { Statement: Record<string, unknown>[] } } }).Properties.KeyPolicy
+					.Statement,
+		)
+		.filter((s) => JSON.stringify(s.Principal) === JSON.stringify(rolePrincipal));
+}
+
+function roleArn(stack: StubBlocksStack): unknown {
+	return { 'Fn::GetAtt': [stack.getLogicalId(stack.executionRole.node.defaultChild as cdk.CfnElement), 'Arn'] };
+}
+
+/** `kms:ViaService` for Secrets Manager in the stack's region, as CDK renders it. */
+const VIA_SECRETS_MANAGER = {
+	StringEquals: {
+		'kms:ViaService': { 'Fn::Join': ['', ['secretsmanager.', { Ref: 'AWS::Region' }, '.amazonaws.com']] },
+	},
+};
+
+/** The statement a framework key adds to the role's policy for its secret's key. */
+function expectedFrameworkDecrypt(keyArn: unknown, condition: unknown = VIA_SECRETS_MANAGER): Record<string, unknown> {
+	return { Effect: 'Allow', Action: 'kms:Decrypt', Resource: keyArn, Condition: condition };
+}
+
 function actionsOf(statements: { Action: string | string[] }[]): string[] {
 	return statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action]));
 }
@@ -112,6 +148,95 @@ test('production preset: the app role gets only GetSecretValue on the key', () =
 	frameworkKey(parent, 'signing-key');
 	const actions = actionsOf(allStatements(Template.fromStack(stack)));
 	assert.deepStrictEqual(actions, ['secretsmanager:GetSecretValue']);
+});
+
+/**
+ * A property injector that gives every `secretsmanager.Secret` without an
+ * `encryptionKey` a customer-managed key, the way an organization-wide CDK
+ * blueprint can. `bb-secret` never sets the key itself. `makeKey` decides
+ * where the key comes from: defined next to the secret, imported by ARN, or
+ * defined in another stack.
+ */
+class SecretCmkInjector implements cdk.IPropertyInjector {
+	readonly constructUniqueId = cdk.aws_secretsmanager.Secret.PROPERTY_INJECTION_ID;
+	constructor(
+		private readonly makeKey: (context: cdk.InjectionContext) => cdk.aws_kms.IKey = (context) =>
+			new cdk.aws_kms.Key(context.scope, `${context.id}-cmk`),
+	) {}
+	inject(
+		originalProps: cdk.aws_secretsmanager.SecretProps,
+		context: cdk.InjectionContext,
+	): cdk.aws_secretsmanager.SecretProps {
+		if (originalProps.encryptionKey) return originalProps;
+		return { ...originalProps, encryptionKey: this.makeKey(context) };
+	}
+}
+
+/** Assert the framework key adds exactly `expected` for KMS, and nothing else. */
+function assertFrameworkKeyKmsGrant(stack: StubBlocksStack, expected: Record<string, unknown>): void {
+	const template = Template.fromStack(stack);
+	assert.deepStrictEqual(kmsStatements(template), [expected], 'the app role must get kms:Decrypt on the secret key');
+	// The grant lives on the role's policy only, never on the key policy.
+	assert.deepStrictEqual(roleKeyPolicyStatements(stack, template), []);
+	// Still no DescribeSecret or ListSecretVersionIds for the framework key.
+	assert.deepStrictEqual(
+		actionsOf(allStatements(template)).filter((a) => a.startsWith('secretsmanager:')),
+		['secretsmanager:GetSecretValue'],
+	);
+}
+
+test('production preset: a customer-managed key in the same stack is decryptable by the app role', () => {
+	const app = new cdk.App({ propertyInjectors: [new SecretCmkInjector()] });
+	const stack = new StubBlocksStack(app, 'TestStack', BlocksPresets.production);
+	frameworkKey(new Scope('app'), 'signing-key');
+	const template = Template.fromStack(stack);
+	template.resourceCountIs('AWS::KMS::Key', 1);
+	const [keyLogicalId] = Object.keys(template.findResources('AWS::KMS::Key'));
+	assertFrameworkKeyKmsGrant(stack, expectedFrameworkDecrypt({ 'Fn::GetAtt': [keyLogicalId, 'Arn'] }));
+});
+
+test('production preset: an imported customer-managed key (Key.fromKeyArn) is decryptable by the app role', () => {
+	const keyArn = 'arn:aws:kms:us-east-1:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab';
+	const app = new cdk.App({
+		propertyInjectors: [
+			new SecretCmkInjector((context) => cdk.aws_kms.Key.fromKeyArn(context.scope, `${context.id}-cmk`, keyArn)),
+		],
+	});
+	const stack = new StubBlocksStack(app, 'TestStack', BlocksPresets.production);
+	frameworkKey(new Scope('app'), 'signing-key');
+	assertFrameworkKeyKmsGrant(stack, expectedFrameworkDecrypt(keyArn));
+});
+
+test('production preset: a customer-managed key in another stack is decryptable without a dependency cycle', () => {
+	const app = new cdk.App();
+	const keyStack = new cdk.Stack(app, 'KeyStack');
+	const sharedKey = new cdk.aws_kms.Key(keyStack, 'SharedKey');
+	cdk.PropertyInjectors.of(app).add(new SecretCmkInjector(() => sharedKey));
+	const stack = new StubBlocksStack(app, 'TestStack', BlocksPresets.production);
+	frameworkKey(new Scope('app'), 'signing-key');
+	// A key-policy grant here would make KeyStack reference the role in TestStack
+	// while TestStack references the key: CDK fails synth with a DependencyCycle.
+	assert.doesNotThrow(() => app.synth());
+	const [statement] = kmsStatements(Template.fromStack(stack));
+	assert.deepStrictEqual(Object.keys(statement.Resource as object), ['Fn::ImportValue']);
+	assertFrameworkKeyKmsGrant(stack, expectedFrameworkDecrypt(statement.Resource));
+});
+
+test('a customer Secret with a key set from outside bb-secret is decryptable by the app role', () => {
+	const app = new cdk.App({ propertyInjectors: [new SecretCmkInjector()] });
+	const stack = new StubBlocksStack(app, 'TestStack', BlocksPresets.production);
+	new Secret(new Scope('app'), 'stripe-key');
+	// The public path goes through `Secret.grantRead`, which CDK writes to the
+	// in-stack key's policy: decrypt only, for the role, through Secrets Manager.
+	assert.deepStrictEqual(roleKeyPolicyStatements(stack, Template.fromStack(stack)), [
+		{
+			Effect: 'Allow',
+			Action: 'kms:Decrypt',
+			Principal: { AWS: roleArn(stack) },
+			Resource: '*',
+			Condition: VIA_SECRETS_MANAGER,
+		},
+	]);
 });
 
 test('production preset: no environment variable is added to the compute (the ARN travels in config only)', () => {
