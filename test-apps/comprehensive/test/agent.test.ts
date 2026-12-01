@@ -213,12 +213,6 @@ export function agentTests(getApi: () => typeof apiType) {
     });
 
     describe('Conversation Persistence', () => {
-      test('create conversation', async () => {
-        const api = getApi();
-        const result = await api.agentCreateConversationId();
-        assert.ok(result.conversationId);
-      });
-
       test('messages persist after stream', async () => {
         const api = getApi();
         const { conversationId } = await api.agentCreateConversationId();

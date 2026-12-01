@@ -46,9 +46,6 @@ import type { ValueKind } from './secret.js';
  */
 export const DEFAULT_TYPEGEN_MODULES = ['@aws-cdk-blocks/hosting'];
 
-/** The primary module specifier the generated `.d.ts` augments. */
-export const DEFAULT_TYPEGEN_MODULE = DEFAULT_TYPEGEN_MODULES[0];
-
 /** Default globs scanned for `secret()` / `config()` calls, relative to `cwd`. */
 export const DEFAULT_TYPEGEN_INCLUDE = ['cdk-blocks/**/*.{ts,tsx,mts,cts}', 'src/**/*.{ts,tsx,mts,cts}'];
 

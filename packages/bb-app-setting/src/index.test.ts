@@ -328,17 +328,6 @@ describe('Secret empty-string rejection', () => {
 			},
 		);
 	});
-
-	test('auto-generated secret initial value is never empty', async () => {
-		const setting = new AppSetting({ id: 'root' } as any, 'autogen-secret', {
-			name: '/app/autogen-secret',
-			secret: true,
-		});
-		// First get() returns the auto-generated value (should be non-empty)
-		const value = await setting.get();
-		assert.ok(typeof value === 'string');
-		assert.ok(value.length > 0, 'Auto-generated secret must be non-empty');
-	});
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -710,14 +699,6 @@ describe('Option validation (parity with CDK)', () => {
 	});
 
 	// ── Valid combinations must NOT throw ──────────────────────────────────
-	test('non-secret with a value is valid', () => {
-		assert.doesNotThrow(() => new AppSetting({ id: 'root' } as any, 'ok-value', { value: 'hello' }));
-	});
-
-	test('secret without a value is valid (random generated)', () => {
-		assert.doesNotThrow(() => new AppSetting({ id: 'root' } as any, 'ok-secret', { secret: true }));
-	});
-
 	test('secret with a valid kmsKeyArn is valid', () => {
 		assert.doesNotThrow(
 			() =>

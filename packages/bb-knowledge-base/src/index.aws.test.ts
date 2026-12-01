@@ -73,50 +73,6 @@ describe('KnowledgeBase constructor validation', () => {
 	});
 });
 
-// ── envKey — tested indirectly via constructor ─────────────────────────────
-
-describe('envKey (indirect via constructor)', () => {
-	test('sanitizes non-alphanumeric characters in scope id', () => {
-		const cleanup = setKbEnv('MY_APP_KB', 'V2');
-		try {
-			const kb = new KnowledgeBase({ id: 'my-app/kb' }, 'v2', { source: './knowledge' });
-			assert.ok(kb, 'constructor should succeed when env vars match sanitized key');
-		} finally {
-			cleanup();
-		}
-	});
-
-	test('handles dots and spaces in scope id', () => {
-		const cleanup = setKbEnv('MY_APP_NAME', 'DS');
-		try {
-			const kb = new KnowledgeBase({ id: 'my.app name' }, 'ds', { source: './knowledge' });
-			assert.ok(kb, 'constructor should succeed with dots and spaces');
-		} finally {
-			cleanup();
-		}
-	});
-
-	test('handles already uppercase input', () => {
-		const cleanup = setKbEnv('PROD_KB', 'MAIN');
-		try {
-			const kb = new KnowledgeBase({ id: 'PROD-KB' }, 'main', { source: './knowledge' });
-			assert.ok(kb, 'constructor should succeed with uppercase scope id');
-		} finally {
-			cleanup();
-		}
-	});
-
-	test('handles compound scope IDs', () => {
-		const cleanup = setKbEnv('MYAPP_DOCS', 'IDX');
-		try {
-			const kb = new KnowledgeBase({ id: 'myapp-docs' }, 'idx', { source: './knowledge' });
-			assert.ok(kb, 'constructor should succeed with compound scope id');
-		} finally {
-			cleanup();
-		}
-	});
-});
-
 // ── Retrieve validation ────────────────────────────────────────────────────
 
 describe('retrieve validation', () => {

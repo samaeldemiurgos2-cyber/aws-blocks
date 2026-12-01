@@ -3,7 +3,7 @@
 
 
 import { cp, readFile, writeFile, rename, rm, mkdir } from 'fs/promises';
-import { join, resolve, dirname, basename } from 'path';
+import { join, resolve, dirname } from 'path';
 import { existsSync } from 'fs';
 import { fileURLToPath } from 'url';
 

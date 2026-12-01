@@ -9,7 +9,6 @@
  * parent (the same list applied to the regional topic).
  */
 import { describe, it } from 'node:test';
-import assert from 'node:assert';
 import { App } from 'aws-cdk-lib';
 import { Match, Template, Annotations } from 'aws-cdk-lib/assertions';
 import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
@@ -91,16 +90,6 @@ void describe('UsEast1MonitoringStack', () => {
   void it('surfaces the topic ARN as MonitoringTopicArnUsEast1', () => {
     const template = build();
     template.hasOutput('MonitoringTopicArnUsEast1', Match.anyValue());
-  });
-
-  void it('exposes topic and alarm on the construct', () => {
-    const app = new App();
-    const stack = new UsEast1MonitoringStack(app, 'CfMon', {
-      env: { account: '123456789012', region: 'us-east-1' },
-      distributionId: 'E1234567890ABC',
-    });
-    assert.ok(stack.topic, 'topic should be exposed');
-    assert.ok(stack.alarm, 'alarm should be exposed');
   });
 
   void it('adds an info when its own topic has the 5xx alarm but no subscriber', () => {

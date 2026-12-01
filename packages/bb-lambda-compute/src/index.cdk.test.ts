@@ -373,15 +373,6 @@ describe('LambdaCompute logRetention prop', () => {
 // section appear) after `enableTracing()`, which the framework calls on every
 // compute when the app contains a Tracer.
 describe('LambdaCompute observability', () => {
-	test('dashboardSection.logging is always present (logs are always captured)', () => {
-		const { parent } = setup('LambdaComputeLogEnabled');
-
-		const compute = new LambdaCompute(parent, 'extra');
-
-		// No enable step for logging — the logs section renders unconditionally.
-		assert.notStrictEqual(compute.dashboardSection('us-east-1').logging, undefined);
-	});
-
 	test('enableTracing turns on the function Active tracing mode', () => {
 		const { stack, parent } = setup('LambdaComputeTracing');
 

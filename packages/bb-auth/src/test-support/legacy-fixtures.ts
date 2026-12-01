@@ -39,8 +39,8 @@
  * no longer byte-equal to the capture. Regenerate, then apply the same rewrite.
  */
 
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CfnResourceJson, CfnTemplateJson } from './cdk-synth.js';
 
@@ -97,23 +97,6 @@ export function restoreMockFiles(capture: MockStateCapture): void {
 	}
 }
 
-/**
- * Every file under `.cdk-blocks/local/data/`, relative path → contents (the capture side of
- * {@link restoreMockFiles}).
- */
-export function readMockFiles(): Record<string, string> {
-	const out: Record<string, string> = {};
-	const walk = (dir: string): void => {
-		for (const name of readdirSync(dir).sort()) {
-			const abs = join(dir, name);
-			if (statSync(abs).isDirectory()) walk(abs);
-			else out[relative(MOCK_DATA_DIR, abs)] = readFileSync(abs, 'utf8');
-		}
-	};
-	walk(MOCK_DATA_DIR);
-	return out;
-}
-
 // ─── authcognito-templates.json ──────────────────────────────────────────────
 
 export type FrozenPreset = 'sandbox' | 'production';
@@ -140,30 +123,6 @@ export interface TemplatesFixtureFile {
 	awsCdkLib: string;
 	sharedResources: Record<string, CfnResourceJson>;
 	presets: Record<FrozenPreset, Record<string, FrozenSynth>>;
-}
-
-/** Store each resource identical across every synth once (the inverse of {@link frozenAuthCognitoSynths}). */
-export function dedupeSharedResources(
-	presets: Record<FrozenPreset, Record<string, FrozenSynth>>,
-): Pick<TemplatesFixtureFile, 'sharedResources' | 'presets'> {
-	const all = Object.values(presets).flatMap((p) => Object.values(p));
-	const first = all[0]?.template.Resources ?? {};
-	const sharedResources: Record<string, CfnResourceJson> = {};
-	for (const [id, resource] of Object.entries(first)) {
-		const text = JSON.stringify(resource);
-		if (all.every((s) => JSON.stringify(s.template.Resources[id]) === text)) sharedResources[id] = resource;
-	}
-	const out = { sandbox: {}, production: {} } as Record<FrozenPreset, Record<string, FrozenSynth>>;
-	for (const [preset, synths] of Object.entries(presets) as [FrozenPreset, Record<string, FrozenSynth>][]) {
-		for (const [name, s] of Object.entries(synths)) {
-			const Resources: Record<string, unknown> = {};
-			for (const [id, r] of Object.entries(s.template.Resources)) {
-				Resources[id] = id in sharedResources ? SHARED_RESOURCE_MARKER : r;
-			}
-			out[preset][name] = { ...s, template: { ...s.template, Resources } as CfnTemplateJson };
-		}
-	}
-	return { sharedResources, presets: out };
 }
 
 /** `authcognito-templates.json` with every template complete again. */

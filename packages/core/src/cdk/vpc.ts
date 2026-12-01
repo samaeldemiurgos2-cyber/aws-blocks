@@ -6,7 +6,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import { type Construct, type IConstruct, Node } from 'constructs';
 import { getBlocksRoot } from './root-registry.js';
 import { getVpcRequirements as getRegisteredVpcRequirements } from './vpc-requirements-registry.js';
-import type { BlocksVpcOptions, SubnetRole, SubnetScope, VpcContext, VpcRequirements } from './vpc-types.js';
+import type { BlocksVpcOptions, SubnetRole, SubnetScope, VpcContext } from './vpc-types.js';
 
 const VPC_CONTEXT_KEY = Symbol.for('BLOCKS_VPC_CONTEXT');
 

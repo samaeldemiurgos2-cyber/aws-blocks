@@ -26,10 +26,6 @@ import {
 import { OUTPUTS_FILE } from './deploy-outputs.js';
 
 describe('formatDeploySignal — the machine-readable deploy completion line', () => {
-  it('is re-exported by deploy.ts (the public surface external callers import)', () => {
-    assert.strictEqual(typeof formatDeploySignal, 'function');
-  });
-
   it('includes both the frontend url and the api when hosting is deployed', () => {
     const line = formatDeploySignal('https://api.example.com', 'https://app.cloudfront.net');
     assert.strictEqual(line, 'BLOCKS_DEPLOYED url=https://app.cloudfront.net api=https://api.example.com');

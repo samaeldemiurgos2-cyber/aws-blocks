@@ -15,9 +15,7 @@ import { sanitizeConfigKey } from '@aws-cdk-blocks/core/bb-utils';
 import { foreignComputeProblem } from '@aws-cdk-blocks/core/cdk/internal';
 import type { ScopeParent } from '@aws-cdk-blocks/core';
 import type {
-	AsyncJobContext,
 	AsyncJobOptions,
-	SubmitOptions,
 	AsyncJobStatus,
 	WaitUntilCompleteOptions,
 } from './types.js';

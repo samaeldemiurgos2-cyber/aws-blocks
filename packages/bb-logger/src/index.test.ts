@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { Scope } from '@aws-cdk-blocks/core';
 import { Logger, LoggingErrors } from './index.mock.js';
 import { Logger as AwsLogger } from './index.aws.js';
-import type { LogEntry, ChildLogger, LoggingOptions } from './types.js';
+import type { LogEntry, LoggingOptions } from './types.js';
 import { shouldLog, buildEntry, processValue, safeStringify } from './serializer.js';
 import { BB_NAME, BB_VERSION } from './version.js';
 

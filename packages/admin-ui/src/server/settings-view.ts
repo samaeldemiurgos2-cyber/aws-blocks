@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SettingEntry, SettingValueType, SettingValueView } from '../contract/v1.js';
-import { REDACTED, displayTextOrRedacted, redactValue } from './redact.js';
+import { REDACTED, displayTextOrRedacted } from './redact.js';
 import { decodeSettingValue, type SettingRow } from './settings-inventory.js';
 import type { StoredParameter } from './settings-store.js';
 

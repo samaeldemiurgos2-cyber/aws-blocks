@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert';
-import { beforeEach, describe, test } from 'node:test';
+import { describe, test } from 'node:test';
 import { Window } from 'happy-dom';
 import type { AuthAction, AuthState, AuthUser } from './index.js';
 import type { AuthStateApi } from './ui.js';

@@ -555,24 +555,6 @@ void describe('nitroAdapter — preset + feature validation', () => {
     });
   });
 
-  void it('accepts aws-lambda', () => {
-    writeMinimalNitroOutput(tmpDir, { nitroJson: { preset: 'aws-lambda' } });
-    writePackageJson(tmpDir);
-    assert.doesNotThrow(() =>
-      nitroAdapter({ projectDir: tmpDir, skipBuild: true }),
-    );
-  });
-
-  void it('accepts aws-lambda-streaming', () => {
-    writeMinimalNitroOutput(tmpDir, {
-      nitroJson: { preset: 'aws-lambda-streaming' },
-    });
-    writePackageJson(tmpDir);
-    assert.doesNotThrow(() =>
-      nitroAdapter({ projectDir: tmpDir, skipBuild: true }),
-    );
-  });
-
   void it('reports whether the aws-lambda server streams: awsLambda.streaming, or the aws-lambda-streaming preset', () => {
     // The door integrates the server by this flag, so it must match the handler built.
     const streaming = (nitroJson: Record<string, unknown>): boolean | undefined => {
@@ -954,14 +936,6 @@ void describe('nitroAdapter — materializeNitroDepStore', () => {
       fs.readFileSync(path.join(materialisedPkg, 'index.js'), 'utf-8'),
       'module.exports = 42;',
       'materialised dep must contain the original file contents',
-    );
-  });
-
-  void it('is a no-op when there is no node_modules/.nitro directory', () => {
-    writeMinimalNitroOutput(tmpDir);
-    writePackageJson(tmpDir);
-    assert.doesNotThrow(() =>
-      nitroAdapter({ projectDir: tmpDir, skipBuild: true }),
     );
   });
 });

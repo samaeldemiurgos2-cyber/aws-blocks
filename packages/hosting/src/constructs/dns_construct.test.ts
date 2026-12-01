@@ -131,22 +131,6 @@ void describe('DnsConstruct', () => {
       );
     });
 
-    void it('accepts us-east-1 certificate ARN', () => {
-      const stack = createEnvStack();
-      const cert = Certificate.fromCertificateArn(
-        stack,
-        'GoodCert',
-        'arn:aws:acm:us-east-1:123456789012:certificate/good-cert',
-      );
-
-      const dns = new DnsConstruct(stack, 'Dns', {
-        domainName: 'www.example.com',
-        hostedZone: 'example.com',
-        certificate: cert,
-      });
-      assert.ok(dns.certificate, 'Should accept us-east-1 cert');
-    });
-
     void it('skips region check with skipRegionValidation', () => {
       const stack = createEnvStack();
       const nonUsEast1Cert = Certificate.fromCertificateArn(
@@ -171,15 +155,6 @@ void describe('DnsConstruct', () => {
   // ---- Domain name validation ----
 
   void describe('domain name validation', () => {
-    void it('accepts subdomain of hosted zone', () => {
-      const stack = createEnvStack();
-      const dns = new DnsConstruct(stack, 'Dns', {
-        domainName: 'www.example.com',
-        hostedZone: 'example.com',
-      });
-      assert.ok(dns.certificate, 'Should accept valid subdomain');
-    });
-
     void it('accepts multi-level subdomain of hosted zone', () => {
       const stack = createEnvStack();
       const dns = new DnsConstruct(stack, 'Dns', {

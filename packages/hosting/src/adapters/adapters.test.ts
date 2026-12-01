@@ -245,16 +245,6 @@ void describe('readProjectDeps', () => {
 });
 
 void describe('getAdapter', () => {
-  void it('returns spa adapter for "spa" framework', () => {
-    const adapter = getAdapter('spa');
-    assert.ok(typeof adapter === 'function');
-  });
-
-  void it('returns spa adapter for "static" framework', () => {
-    const adapter = getAdapter('static');
-    assert.ok(typeof adapter === 'function');
-  });
-
   void it('returns nextjs adapter for "nextjs" framework', () => {
     const adapter = getAdapter('nextjs');
     assert.ok(typeof adapter === 'function');

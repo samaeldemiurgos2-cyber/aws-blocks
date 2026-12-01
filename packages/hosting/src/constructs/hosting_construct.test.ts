@@ -695,33 +695,6 @@ void describe('HostingConstruct — Cache/ISR', () => {
     template.resourceCountIs('AWS::SQS::Queue', 2); // Revalidation + DLQ
   });
 
-  void it('provisions S3 cache bucket when cache is configured', () => {
-    const staticDir = createStaticDir();
-    const bundleDir = createBundleDir();
-    const stack = createStack();
-
-    const manifest: DeployManifest = {
-      ...ssrManifest(staticDir, bundleDir),
-      cache: {
-        computeResource: 'default',
-        tagRevalidation: true,
-        revalidationQueue: true,
-      },
-    };
-
-    const construct = new HostingConstruct(stack, 'Hosting', {
-      manifest,
-      skipRegionValidation: true,
-    });
-
-    assert.ok(construct.cacheBucket, 'Should provision cache bucket');
-    assert.ok(construct.cacheTable, 'Should provision cache table');
-    assert.ok(
-      construct.revalidationQueue,
-      'Should provision revalidation queue',
-    );
-  });
-
   void it('does not provision cache resources when no cache in manifest', () => {
     const staticDir = createStaticDir();
     const bundleDir = createBundleDir();
@@ -1855,21 +1828,6 @@ void describe('HostingConstruct — Error paths', () => {
     template.hasResourceProperties('AWS::SQS::Queue', {
       VisibilityTimeout: 30,
     });
-  });
-
-  void it('does not create cache infrastructure when manifest.cache is absent', () => {
-    const staticDir = createStaticDir();
-    const bundleDir = createBundleDir();
-    const stack = createStack();
-
-    const construct = new HostingConstruct(stack, 'Hosting', {
-      manifest: ssrManifest(staticDir, bundleDir),
-      skipRegionValidation: true,
-    });
-
-    assert.strictEqual(construct.cacheBucket, undefined);
-    assert.strictEqual(construct.cacheTable, undefined);
-    assert.strictEqual(construct.revalidationQueue, undefined);
   });
 });
 

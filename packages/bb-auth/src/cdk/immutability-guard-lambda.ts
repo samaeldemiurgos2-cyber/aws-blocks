@@ -53,14 +53,6 @@ import {
 /** The custom resource's physical id — constant, so an Update never replaces it. */
 export const GUARD_PHYSICAL_ID = 'blocks-auth-pool-guard';
 
-/** One guarded pool, as `immutability-guard.ts` writes it into `ResourceProperties.Pools`. */
-export interface GuardedPool {
-	FullId: string;
-	PoolLogicalId: string;
-	/** `JSON.stringify` of the pool's {@link PoolImmutables}. */
-	Snapshot: string;
-}
-
 /** The subset of a CloudFormation custom-resource event the guard reads. */
 export interface GuardEvent {
 	RequestType: 'Create' | 'Update' | 'Delete';

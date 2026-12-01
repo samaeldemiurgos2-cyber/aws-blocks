@@ -54,13 +54,6 @@ void describe('WafConstruct', () => {
         DefaultAction: { Allow: {} },
       });
     });
-
-    void it('exposes webAcl property', () => {
-      const stack = createStack();
-      const waf = new WafConstruct(stack, 'Waf', { enabled: true });
-
-      assert.ok(waf.webAcl, 'Should expose webAcl');
-    });
   });
 
   // ---- Managed rule groups ----

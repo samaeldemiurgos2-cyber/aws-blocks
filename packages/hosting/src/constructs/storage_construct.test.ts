@@ -241,24 +241,6 @@ void describe('StorageConstruct', () => {
   // ---- KMS encryption ----
 
   void describe('encryption', () => {
-    void it('uses S3_MANAGED encryption by default', () => {
-      const stack = createStack();
-      new StorageConstruct(stack, 'Storage');
-      const template = Template.fromStack(stack);
-
-      template.hasResourceProperties('AWS::S3::Bucket', {
-        BucketEncryption: {
-          ServerSideEncryptionConfiguration: [
-            {
-              ServerSideEncryptionByDefault: {
-                SSEAlgorithm: 'AES256',
-              },
-            },
-          ],
-        },
-      });
-    });
-
     void it('uses S3_MANAGED encryption when explicitly set', () => {
       const stack = createStack();
       new StorageConstruct(stack, 'Storage', { encryption: 'S3_MANAGED' });

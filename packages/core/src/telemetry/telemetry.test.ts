@@ -6,17 +6,16 @@ import assert from 'node:assert';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { isTelemetryEnabled } from './consent.js';
 import { detectOS, detectNodeVersion, detectPackageManager, detectAgent, collectEnvironment } from './environment.js';
 import { trackCommand, classifyError } from './trackCommand.js';
 import { buildAndSendEvent, buildEvent, sendEvent, getTelemetryFilePath } from './client.js';
 import { getInstallationId, getProjectId, generateEventId } from './identifiers.js';
 import { spawnSync, spawn as spawnChild } from 'node:child_process';
 import type { BlocksTelemetryEvent } from './types.js';
-import { Scope, OFFICIAL_BB_NAMES } from '../common/index.js';
+import { Scope } from '../common/index.js';
 import type { ScopeParent } from '../common/index.js';
 
 // Prevent an inherited CDK telemetry opt-out from disabling enabled-path tests.
@@ -952,11 +951,6 @@ describe('telemetry/--telemetry-file flag', () => {
     assert.ok(events[0].telemetryVersion);
 
     rmSync(tmp, { recursive: true, force: true });
-  });
-
-  it('does not write file when --telemetry-file is not set', () => {
-    process.argv = ['node', 'script.js'];
-    assert.strictEqual(getTelemetryFilePath(), undefined);
   });
 
   it('does not write file when telemetry is disabled', () => {

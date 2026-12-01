@@ -1,15 +1,15 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Construct } from 'constructs';
+import type { Construct } from 'constructs';
 import { Duration } from 'aws-cdk-lib';
 import {
   HeadersFrameOption,
   HeadersReferrerPolicy,
   type IResponseHeadersPolicy,
-  ResponseCustomHeader,
+  type ResponseCustomHeader,
   ResponseHeadersPolicy,
-  ResponseSecurityHeadersBehavior,
+  type ResponseSecurityHeadersBehavior,
 } from 'aws-cdk-lib/aws-cloudfront';
 
 // ---- Public types ----
@@ -67,19 +67,6 @@ const SECURITY_HEADER_NAMES: SecurityHeaderName[] = [
   'referrer-policy',
   'content-security-policy',
 ];
-
-/**
- * True if `headers` contains any security-relevant header (case-insensitive).
- * Used to decide whether silently dropping a header rule (e.g. when the
- * CloudFront behavior cap is hit) is safe (cosmetic header → warn) or must
- * fail the build (a lost CSP/HSTS looks like a successful deploy).
- */
-export const containsSecurityHeader = (
-  headers: Record<string, string>,
-): boolean => {
-  const names = new Set<string>(SECURITY_HEADER_NAMES);
-  return Object.keys(headers).some((h) => names.has(h.toLowerCase()));
-};
 
 const isOverridden = (
   customHeaders: Record<string, string> | undefined,

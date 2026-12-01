@@ -25,9 +25,6 @@ export type RelayValidation =
 	| { allowed: true }
 	| { allowed: false; reason: 'malformed' | 'unknown-origin' | 'plaintext-non-loopback' };
 
-/** The failure reasons a relay validation can produce. */
-export type InvalidRelayReason = Extract<RelayValidation, { allowed: false }>['reason'];
-
 /** Parsed relay URI structure used for comparison. */
 interface ParsedOrigin {
 	scheme: string;

@@ -625,7 +625,7 @@ export async function handler(event: CfnEvent) {
 export async function isCompleteHandler(event: any) {
 	console.log('isComplete:', loggable(event));
 
-	const { TableName, Indexes, SandboxMode } = event.ResourceProperties;
+	const { TableName, Indexes } = event.ResourceProperties;
 	const desired = event.RequestType === 'Delete' ? {} : (Indexes ?? {});
 
 	if (event.RequestType === 'Delete' && event.Data?.[KEEP_INDEXES] === 'true') {

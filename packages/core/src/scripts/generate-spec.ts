@@ -33,7 +33,7 @@ import {
 	type NativePackagesCatalog,
 } from './native-catalogs.js';
 import { validateNativeCatalogs } from './validate-native-catalogs.js';
-import { type SpecValidationError, validateSpec } from './validate-spec.js';
+import { validateSpec } from './validate-spec.js';
 import { deployedConfigFile } from './deployed-config.js';
 import { trackCommand } from '../telemetry/trackCommand.js';
 
@@ -1030,7 +1030,7 @@ function regroupSchema(schema: JsonSchema): JsonSchema {
 	}
 
 	const out: JsonSchema[] = [...ungrouped];
-	for (const [literal, members] of groups) {
+	for (const members of groups.values()) {
 		if (members.length < 2) {
 			out.push(...members);
 			continue;

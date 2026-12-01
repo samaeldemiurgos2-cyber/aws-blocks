@@ -25,7 +25,6 @@ import type {
 	RealtimeOptions,
 	SubscribeOptions,
 } from './types.js';
-import { RealtimeErrors } from './errors.js';
 import { blocksError, emitCopies, validateSchema, mintChannelToken, mintConnectToken, validateChannelPath, validateChannelName, resolveChannelTokenScope, validatePublishSize, validatePrincipal, validateRevokePrincipal } from './utils.js';
 import { getBroadcastBus, LOCAL_TOKEN_SECRET, revokePrincipal } from './local-dev.js';
 import { Logger } from '@aws-cdk-blocks/bb-logger';

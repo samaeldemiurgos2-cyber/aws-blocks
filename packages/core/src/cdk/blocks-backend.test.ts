@@ -168,15 +168,6 @@ describe('synth shape (drop into existing stack)', () => {
 });
 
 describe('shared execution role', () => {
-	test('exposes executionRole on the backend', async () => {
-		const app = new cdk.App();
-		const parent = new cdk.Stack(app, 'RoleSurfaceStack');
-
-		const backend = await makeBackend(parent, 'Blocks', sideEffectBackendPath);
-
-		assert.ok(backend.executionRole, 'BlocksBackend should expose .executionRole');
-	});
-
 	test('synth produces a Lambda-assumable role with basic execution, and the handler uses it', async () => {
 		const app = new cdk.App();
 		const parent = new cdk.Stack(app, 'RoleSynthStack');

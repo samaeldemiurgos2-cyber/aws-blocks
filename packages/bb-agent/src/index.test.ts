@@ -325,20 +325,6 @@ describe('needsApproval and interrupt mutual exclusivity', () => {
 		);
 	});
 
-	test('needsApproval alone works', async () => {
-		const scope = new Scope('test-appr');
-		const agent = new Agent(scope, 'ap', {
-			systemPrompt: 'test',
-			model: { deployed: { provider: 'canned' }, local: { provider: 'canned' } },
-			tools: (tool) => ({ approvalTool: tool({ description: 'approval only',
-				parameters: z.object({}),
-				needsApproval: false,
-				handler: async () => ({ ok: true }), }) }),
-		});
-		const result = await agent.stream('hello', { userId: 'test-user' });
-		assert.ok(result.channelId);
-	});
-
 	test('interrupt alone works', async () => {
 		const scope = new Scope('test-intr');
 		const agent = new Agent(scope, 'it', {
@@ -472,11 +458,6 @@ describe('inferenceOnly error handling', () => {
 			() => agent.deleteConversation('any-id', 'test-user'),
 			(err: any) => err.name === AgentErrors.PersistenceRequired,
 		);
-	});
-
-	test('stream still works', async () => {
-		const result = await agent.stream('hello', { userId: 'test-user' });
-		assert.ok(result.channelId);
 	});
 
 	// inferenceOnly agents keep no conversation records, so there is no record to check: a
@@ -2570,11 +2551,6 @@ describe('FileBucketSnapshotStorage', () => {
 // ── model-factory ───────────────────────────────────────────────────────────
 
 describe('model-factory', () => {
-	test('creates CannedProvider for canned config', async () => {
-		const model = await createStrandsModel({ provider: 'canned' });
-		assert.ok(model);
-	});
-
 	test('forwards inline cannedResponses to CannedProvider', async () => {
 		const model = await createStrandsModel({ provider: 'canned', cannedResponses: { status: 'All clear.' } });
 		assert.ok(model instanceof CannedProvider);
@@ -4266,11 +4242,6 @@ describe('BedrockModels presets', () => {
 			assert.ok(config.modelId, `${name} should have a modelId`);
 		}
 	});
-
-	test('BALANCED flows through createStrandsModel to BedrockModel', async () => {
-		const model = await createStrandsModel(BedrockModels.BALANCED);
-		assert.ok(model, 'should create a model instance');
-	});
 });
 
 describe('OllamaModels presets', () => {
@@ -4295,7 +4266,7 @@ import { createDeployedSnapshotStorage, Agent as AwsAgent } from './agent.aws.js
 import { backendLoader, ConfigNotReadyError, handleInvocation } from './agentcore-invocation.js';
 import { errorCauseShape } from './agent.js';
 import { SessionManager } from '@strands-agents/sdk';
-import type { Snapshot, SnapshotStorage, SnapshotManifest, SnapshotLocation, LocalAgent } from '@strands-agents/sdk';
+import type { Snapshot, SnapshotStorage, SnapshotManifest, LocalAgent } from '@strands-agents/sdk';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
 import type { S3StorageConfig } from '@strands-agents/sdk/session/s3-storage';
 

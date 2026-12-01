@@ -23,7 +23,6 @@
  * NOT happen.
  */
 import * as cdk from 'aws-cdk-lib';
-import { Construct } from 'constructs';
 import { Scope } from '../index.js';
 import type { ScopeParent } from '../../common/index.js';
 

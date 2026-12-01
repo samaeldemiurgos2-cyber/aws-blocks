@@ -4,11 +4,11 @@
 'use client';
 
 import { useMutation } from '@tanstack/react-query';
-import { CircleAlert, Info, Pencil, Trash2 } from 'lucide-react';
+import { CircleAlert, Info, Trash2 } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { REDACTED_MARKER } from '@/components/json-view';
 import { Badge } from '@/components/ui/badge';
-import type { DataMode, DataRecord, RecordDeleteRequest, RecordWriteRequest, WriteMode, WriteResponse } from '@/contract/v1';
+import type { DataMode, DataRecord, RecordDeleteRequest, RecordWriteRequest, WriteMode } from '@/contract/v1';
 import { apiMutate, type ObservedRefusalCode, type ObservedWriteResponse } from '@/lib/api-mutate';
 
 /**

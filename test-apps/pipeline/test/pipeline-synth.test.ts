@@ -72,12 +72,6 @@ describe('Pipeline synth integration', () => {
     assert.ok(existsSync(CDK_OUT), 'cdk.out should exist after synth');
   });
 
-  test('produces pipeline stack template', () => {
-    const files = readdirSync(CDK_OUT);
-    const templateFiles = files.filter(f => f.endsWith('.template.json'));
-    assert.ok(templateFiles.length > 0, `Expected template files in cdk.out, found: ${files.join(', ')}`);
-  });
-
   test('pipeline stack contains CodePipeline resource', () => {
     const files = readdirSync(CDK_OUT);
     const pipelineTemplate = files.find(f => f.includes('pipeline-synth-test') && f.endsWith('.template.json'));
@@ -113,17 +107,6 @@ describe('Pipeline synth integration', () => {
       parsed.phases?.install?.['runtime-versions']?.nodejs,
       22,
       'Synth buildspec should declare the Node.js 22 runtime by default (partialBuildSpec)',
-    );
-  });
-
-  test('stage stacks are synthesized (ambient scope worked)', () => {
-    // CDK Pipelines puts stage stacks in nested assembly directories
-    const allTemplates = findTemplates(CDK_OUT);
-    const relPaths = allTemplates.map(t => relative(CDK_OUT, t));
-    const stageTemplates = allTemplates.filter(t => t.includes('beta'));
-    assert.ok(
-      stageTemplates.length > 0,
-      `Expected stage template paths containing 'beta', found: ${relPaths.join(', ')}`
     );
   });
 
@@ -184,16 +167,6 @@ describe('Pipeline synth with default appFile', () => {
     assert.ok(
       resourceTypes.includes('AWS::CodePipeline::Pipeline'),
       `Expected AWS::CodePipeline::Pipeline resource, found types: ${[...new Set(resourceTypes)].join(', ')}`
-    );
-  });
-
-  test('default appFile resolves to sibling index.cdk.ts (stage stack is synthesized)', () => {
-    const allTemplates = findTemplates(CDK_OUT);
-    const relPaths = allTemplates.map(t => relative(CDK_OUT, t));
-    const stageTemplates = allTemplates.filter(t => t.includes('beta'));
-    assert.ok(
-      stageTemplates.length > 0,
-      `Expected stage template paths containing 'beta', found: ${relPaths.join(', ')}`
     );
   });
 

@@ -19,7 +19,6 @@ import { basename, resolve } from 'node:path';
 import { Model } from '@strands-agents/sdk';
 import type { Message, ModelStreamEvent, StreamOptions } from '@strands-agents/sdk';
 import { AgentErrors, blocksAgentError } from '../errors.js';
-import { ToolResultBlock } from '@strands-agents/sdk';
 import type { CannedToolHints } from '../types.js';
 
 interface CannedConfig {

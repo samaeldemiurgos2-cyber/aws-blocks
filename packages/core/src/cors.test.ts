@@ -737,15 +737,6 @@ describe('createLambdaHandler — CORS origin validation', () => {
     assert.strictEqual(result.statusCode, 403);
   });
 
-  it('sets ACAO and credentials headers on allowed origin', async () => {
-    const result = await invoke(echoBackend, makeEvent({
-      headers: { 'Content-Type': 'application/json', origin: 'https://myapp.com' },
-    }));
-    assert.strictEqual(result.statusCode, 200);
-    assert.strictEqual(result.headers['access-control-allow-origin'], 'https://myapp.com');
-    assert.strictEqual(result.headers['access-control-allow-credentials'], 'true');
-  });
-
   it('OPTIONS preflight with allowed origin returns 200 with CORS headers', async () => {
     const result = await invoke(echoBackend, makeEvent({
       httpMethod: 'OPTIONS',

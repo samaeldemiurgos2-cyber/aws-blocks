@@ -105,11 +105,6 @@ interface WebSocketMessage {
 	token?: unknown;
 }
 
-/** Lambda response shape for WebSocket events. */
-interface WebSocketResponse {
-	statusCode: number;
-}
-
 function isWebSocketMessage(value: unknown): value is WebSocketMessage {
 	if (typeof value !== 'object' || value === null) return false;
 	const v = value as Record<string, unknown>;

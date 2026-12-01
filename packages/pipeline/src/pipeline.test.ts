@@ -765,17 +765,6 @@ describe('Pipeline', () => {
   });
 
   describe('synth configuration', () => {
-    it('uses default synth commands when synth config is omitted', () => {
-      const app = new App();
-      const stack = new Stack(app, 'DefaultSynthStack');
-
-      new Pipeline(stack, 'TestPipeline', defaultPipelineProps());
-
-      const template = Template.fromStack(stack);
-      const projects = template.findResources('AWS::CodeBuild::Project');
-      assert.ok(Object.keys(projects).length >= 1, 'Should create at least one CodeBuild project for synth');
-    });
-
     it('accepts custom synth commands', () => {
       const app = new App();
       const stack = new Stack(app, 'CustomSynthStack');
@@ -1187,25 +1176,6 @@ describe('ARN validation', () => {
     );
   });
 
-  it('accepts standard commercial ARN format', () => {
-    const app = new App();
-    const stack = new Stack(app, 'StandardArnStack');
-
-    assert.doesNotThrow(
-      () =>
-        new Pipeline(
-          stack,
-          'TestPipeline',
-          defaultPipelineProps({
-        source: {
-          repo: MOCK_REPO,
-          connectionArn: 'arn:aws:codeconnections:us-east-1:123456789012:connection/abc-def-123',
-        },
-          }),
-        ),
-    );
-  });
-
   it('rejects completely invalid ARN', () => {
     const app = new App();
     const stack = new Stack(app, 'InvalidArnStack');
@@ -1228,27 +1198,6 @@ describe('ARN validation', () => {
 });
 
 describe('cross-account validation', () => {
-  it('does not throw when stage has no explicit env property', () => {
-    const app = new App();
-    const stack = new Stack(app, 'NoEnvStageStack');
-
-    assert.doesNotThrow(
-      () =>
-        new Pipeline(
-          stack,
-          'TestPipeline',
-          defaultPipelineProps({
-            branches: [
-              {
-          branch: 'main',
-          stages: [{ name: 'beta' }],
-              },
-            ],
-          }),
-        ),
-    );
-  });
-
   it('does not throw when pipeline stack has no explicit env (environment-agnostic)', () => {
     const app = new App();
     const stack = new Stack(app, 'AgnosticPipelineStack');

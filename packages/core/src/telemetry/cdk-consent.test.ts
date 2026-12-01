@@ -13,7 +13,6 @@ import {
   CDK_TELEMETRY_CONTEXT_KEY,
   isCdkDisableContextValue,
   isCdkDisableEnvValue,
-  readCdkTelemetryContext,
 } from './cdk-consent.js';
 
 const consentModuleUrl = new URL('./consent.js', import.meta.url).href;

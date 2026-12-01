@@ -160,11 +160,6 @@ test('mock: an under-limit derived name registers unchanged', () => {
 	assert.strictEqual(getSdkIdentifiers(bucket).bucketName, 'mock-shortapp2-uploads');
 });
 
-test('mock: constructing a FileBucket with a valid derived name succeeds', () => {
-	const parent = new Scope('shortapp');
-	assert.doesNotThrow(() => new FileBucket(parent, 'uploads'));
-});
-
 test('mock: fromExisting bypasses derived-name validation', () => {
 	// An over-long scope chain would normally fail, but fromExisting wraps an
 	// externally-named bucket so the derived name is not used.

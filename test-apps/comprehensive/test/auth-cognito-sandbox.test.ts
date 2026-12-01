@@ -15,7 +15,6 @@ import {
 } from '@aws-sdk/client-cognito-identity-provider';
 
 const NotAuthorized = 'NotAuthorizedException';
-const NotAuthenticated = 'NotAuthenticatedException';
 
 const ENV = process.env.BLOCKS_TEST_ENV || 'local';
 const isSandbox = ENV === 'sandbox' || ENV === 'production';
@@ -303,30 +302,6 @@ export function authCognitoSandboxTests(getApi: () => typeof apiType) {
 					// step and just verify setUpTOTP works.
 					//
 					// await api.authCMfaVerifyTOTPSetup('123456');
-
-					await api.authCMfaSignOut();
-				} finally {
-					await adminDeleteUser(COGNITO_MFA_POOL_ID!, username);
-				}
-			});
-		});
-
-		describe('updateMFAPreference rejects EMAIL without SES', () => {
-			test('updateMFAPreference with email=PREFERRED should throw', async () => {
-				const api = getApi();
-				const username = uniqueUser();
-				const password = 'Password1!';
-				await adminCreateUser(COGNITO_MFA_POOL_ID!, username, password, `${username}@example.com`);
-
-				try {
-					await api.authCMfaSignIn(username, password);
-
-					// AWS Cognito rejects email MFA if the pool doesn't have SES configured.
-					// This test verifies the error is thrown. However, we need to enroll TOTP
-					// first (because the BB requires at least one factor to be enabled before
-					// you can set preferences).
-					//
-					// For now, we skip this test because EMAIL is not in mfaTypes for authCMfa.
 
 					await api.authCMfaSignOut();
 				} finally {

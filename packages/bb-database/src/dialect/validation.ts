@@ -127,10 +127,6 @@ export function inspectStatement(sql: string): StatementInfo {
 	return { cleaned, kind };
 }
 
-export function classifyStatement(sql: string): StatementKind {
-	return inspectStatement(sql).kind;
-}
-
 function transactionLimitError(detail: string): Error {
 	return blocksError(
 		DatabaseErrors.TransactionRowLimitExceeded,

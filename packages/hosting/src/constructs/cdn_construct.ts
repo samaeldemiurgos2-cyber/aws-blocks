@@ -437,25 +437,6 @@ export class CdnConstruct extends Construct {
     // Function redirect table or 100-entry cap anymore.
 
     // ---- Build ID rewrite function ----
-    // SPA fallback: when true, navigation requests (no file extension) are
-    // rewritten to /index.html so a client-side router can deep-link any
-    // path. When false, each path resolves to its own <path>/index.html
-    // (directory-index) — correct for multi-page static sites. Asset
-    // requests (.js, .css) pass through unchanged either way so missing
-    // assets correctly 403/404 instead of serving HTML.
-    //
-    // Prefer the adapter's explicit `staticAssets.spaFallback` signal (the
-    // adapter is the only layer that knows the framework's routing model).
-    // Fall back to the legacy heuristic — static-only AND no errorPages —
-    // for adapters that don't yet declare it. This coupling of "has error
-    // pages" to "is a SPA" was the original misclassification: a multi-page
-    // static site with no custom 404 was wrongly treated as a SPA.
-    const isSpaFallback =
-      manifest.staticAssets.spaFallback ??
-      (!hasCompute &&
-        (manifest.errorPages === undefined ||
-          Object.keys(manifest.errorPages).length === 0));
-
     // Multi-page static site (not SPA) that emitted no 404.html of its
     // own AND whose user supplied no custom notFound page → fill the gap
     // with a built-in default 404 so missing paths render a branded page
@@ -475,7 +456,7 @@ export class CdnConstruct extends Construct {
     // handled by the single KVS edge router (see the "KVS edge routing"
     // section below). The legacy per-behavior CloudFront Functions
     // (createViewerRequestFunction / createViewerResponseFunction /
-    // forwardedHostFunction) are no longer created. `isSpaFallback`,
+    // forwardedHostFunction) are no longer created.
     // `manifestRedirects`, `skewEnabled`, `skewMaxAge`, and `wwwRedirect`
     // flow into the router's KVS data instead.
 

@@ -13,7 +13,6 @@ import type {
 	MetricsEmitter,
 } from './types.js';
 import { externalMetricsRef } from './from-existing.js';
-import { MetricsErrors } from './errors.js';
 import { BB_NAME, BB_VERSION } from './version.js';
 import {
 	validateMetricName,

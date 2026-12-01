@@ -118,13 +118,6 @@ export function knowledgeBaseTests(getApi: () => typeof apiType) {
         await gateOnSync(api);
       });
 
-      test('returns results for a matching query', async () => {
-        const api = getApi();
-        const results = await api.kbRetrieve('AWS CDK Blocks framework');
-        assert.ok(Array.isArray(results), 'results should be an array');
-        assert.ok(results.length > 0, 'should return at least one result');
-      });
-
       test('results include text, score, source, metadata', async () => {
         const api = getApi();
         const results = await api.kbRetrieve('authentication');

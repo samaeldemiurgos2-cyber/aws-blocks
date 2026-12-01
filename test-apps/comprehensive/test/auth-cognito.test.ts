@@ -13,10 +13,7 @@ import { codePoller, type PollForCodeOptions } from './poll-for-code.js';
 // unified `Auth` block with the same ids. AuthCognito's error names were
 // already canonical, so the names below are unchanged.
 const NotAuthorized = AuthErrors.NotAuthorized;
-const NotAuthenticated = AuthErrors.NotAuthenticated;
-const UserAlreadyExists = AuthErrors.UserAlreadyExists;
 const InvalidPassword = AuthErrors.InvalidPassword;
-const ExpiredCode = AuthErrors.ExpiredCode;
 const CodeMismatch = AuthErrors.CodeMismatch;
 
 const ENV = process.env.BLOCKS_TEST_ENV || 'local';

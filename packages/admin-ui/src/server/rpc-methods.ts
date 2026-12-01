@@ -317,11 +317,6 @@ interface CacheEntry {
 
 const specCache = new Map<string, CacheEntry>();
 
-/** Drop the cached spec parses. Exported for tests and for a forced reload. */
-export function clearRpcSpecCache(): void {
-	specCache.clear();
-}
-
 function statStamp(specPath: string): string | undefined {
 	try {
 		const stats = statSync(specPath);

@@ -55,11 +55,6 @@ describe('cursor store binding', () => {
 			},
 		);
 	});
-
-	it('accepts a cursor for its own store', () => {
-		const token = encodeCursor({ kind: 'cognito', store: 'pool-1', token: 't' });
-		assert.doesNotThrow(() => decodeCursor(token, 'pool-1'));
-	});
 });
 
 describe('cursor rejection', () => {

@@ -5,7 +5,7 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert';
 import { mkdirSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { createServer, type Server } from 'node:http';
 import { spawnSync } from 'node:child_process';
 

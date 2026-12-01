@@ -21,7 +21,6 @@ import {
 	isLocalPoolState,
 	isRecord,
 	type LocalPoolDir,
-	listLocalPools,
 	listLocalPoolsAcrossRoots,
 	readJson,
 	selectBlocks,

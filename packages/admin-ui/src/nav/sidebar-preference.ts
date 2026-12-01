@@ -18,8 +18,6 @@
  * selector and the tests read the same way. */
 export type SidebarState = 'expanded' | 'collapsed';
 
-export const SIDEBAR_STATES: readonly SidebarState[] = ['expanded', 'collapsed'];
-
 /** Expanded: a first visit should show what the destinations are called. */
 export const DEFAULT_SIDEBAR_STATE: SidebarState = 'expanded';
 

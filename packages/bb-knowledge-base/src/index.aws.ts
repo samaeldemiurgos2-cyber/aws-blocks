@@ -25,7 +25,6 @@ import type {
 	IngestionFailureCause,
 	KnowledgeBaseAgentToolOptions,
 	KnowledgeBaseAgentTool,
-	KnowledgeBaseAgentToolResult,
 } from './types.js';
 import { blocksError, KnowledgeBaseErrors } from './errors.js';
 import { createAgentTool } from './agent-tool.js';

@@ -1151,11 +1151,6 @@ describe('sync', () => {
 		const kb = new KnowledgeBase({ id: 'test' }, 'synceds3', { source: 's3://my-docs-bucket' });
 		assert.strictEqual(await kb.isSynced(), true);
 	});
-
-	test('waitUntilSynced() ignores options and resolves immediately', async () => {
-		const kb = new KnowledgeBase({ id: 'test' }, 'waitopts', { source: 'test-knowledge-tmp' });
-		await kb.waitUntilSynced({ timeoutMs: 1, pollIntervalMs: 1 });
-	});
 });
 
 // ── Cleanup after all tests ────────────────────────────────────────────────

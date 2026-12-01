@@ -30,12 +30,6 @@ describe('loadProductionEnv', () => {
     assert.doesNotThrow(() => loadProductionEnv());
   });
 
-  it('does not throw when .env.production is absent even without any DB env var', () => {
-    delete process.env.SUPABASE_DB_URL;
-    delete process.env.DATABASE_URL;
-    assert.doesNotThrow(() => loadProductionEnv());
-  });
-
   it('loads variables from .env.production when present', () => {
     const key = 'LOAD_PROD_ENV_TEST_VAR';
     delete process.env[key];

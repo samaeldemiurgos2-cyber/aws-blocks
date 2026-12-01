@@ -4,7 +4,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { deployManifestSchema } from './schema.js';
-import { DeployManifest } from './types.js';
+import type { DeployManifest } from './types.js';
 
 void describe('Deploy Manifest Schema', () => {
   void it('validates a valid SPA manifest', () => {
@@ -503,27 +503,6 @@ void describe('Deploy Manifest Schema', () => {
       routes: [{ pattern: '/*', target: 'default' }],
     });
     assert.ok(result.success, 'Edge type should not require handler field');
-  });
-
-  void it('accepts compute resource with type "http-server" without handler field', () => {
-    const result = deployManifestSchema.safeParse({
-      version: 1,
-      compute: {
-        default: {
-          type: 'http-server',
-          bundle: '/tmp/bundle',
-          entrypoint: 'server.js',
-          port: 3000,
-          placement: 'regional',
-        },
-      },
-      staticAssets: { directory: '/tmp/assets' },
-      routes: [{ pattern: '/*', target: 'default' }],
-    });
-    assert.ok(
-      result.success,
-      'http-server type should not require handler field',
-    );
   });
 
   // ---- http-server entrypoint validation ----

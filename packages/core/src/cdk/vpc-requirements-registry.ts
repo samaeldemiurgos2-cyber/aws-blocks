@@ -57,8 +57,3 @@ export function registerVpcRequirements(
 export function getVpcRequirements(scope: Construct): readonly RegisteredVpcRequirement[] {
 	return getRegistry(getBlocksRoot(scope));
 }
-
-/** Clear the registry. **For test cleanup only.** */
-export function _resetVpcRequirementsRegistry(scope: Construct): void {
-	(getBlocksRoot(scope) as any)[REGISTRY_KEY] = [];
-}

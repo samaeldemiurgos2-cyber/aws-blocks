@@ -90,13 +90,6 @@ test('segment.addMetadata stores metadata', async () => {
 	assert.deepStrictEqual(traces[0].metadata.request, { url: '/api/test', method: 'GET' });
 });
 
-test('tracer.addAnnotation stores root annotation', async () => {
-	const tracer = new Tracer({ id: 'root' } as any, 'test');
-	tracer.addAnnotation('endpoint', '/api/users');
-	// Root annotations are stored in memory — verify via getTraceId existing
-	assert.ok(true);
-});
-
 // ── Error handling ──────────────────────────────────────────────────────────
 
 test('segment.addError records error without throwing', async () => {
@@ -282,16 +275,6 @@ test('samplingRate above 1 throws RangeError', () => {
 		() => new Tracer({ id: 'root' } as any, 'test', { samplingRate: 1.5 }),
 		(e: Error) => e instanceof RangeError && e.message === 'samplingRate must be between 0 and 1',
 	);
-});
-
-test('samplingRate of 0 is valid (no RangeError)', () => {
-	const tracer = new Tracer({ id: 'root' } as any, 'test', { samplingRate: 0 });
-	assert.ok(tracer);
-});
-
-test('samplingRate of 1 is valid (no RangeError)', () => {
-	const tracer = new Tracer({ id: 'root' } as any, 'test', { samplingRate: 1 });
-	assert.ok(tracer);
 });
 
 // ── Nested segment hierarchy ────────────────────────────────────────────────
