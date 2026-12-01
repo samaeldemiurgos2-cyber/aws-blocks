@@ -11,7 +11,7 @@
  */
 
 import { BLOCKS_RPC_PREFIX, canonicalBlocksPath, rpcNamespaceFromPath } from './constants.js';
-import { ApiError, DEFAULT_API_ERROR_NAME, isApiErrorLike, isWireSafeError } from './errors.js';
+import { ApiError, DEFAULT_API_ERROR_NAME, isApiErrorLike, isWireSafeError, toApiErrorStatus, toHttpErrorStatus } from './errors.js';
 
 /**
  * The `.name` a plain `new Error(...)` carries. A throw whose name is still this
@@ -141,8 +141,10 @@ export function decodeRpcResponse(body: unknown, httpStatus?: number): unknown {
   if (rpc.error) {
     const { code, message, data } = rpc.error;
     // Application error codes use the HTTP status directly (e.g. 409).
-    // Reserved JSON-RPC codes (-32xxx) map to 500.
-    const status = code > 0 ? code : 500;
+    // Reserved JSON-RPC codes (-32xxx), and any code outside 200-599, map to 500.
+    // This is the only place that maps reserved codes: the ApiError constructor
+    // keeps them, so it cannot do this step for the decoder.
+    const status = toHttpErrorStatus(code);
     throw new ApiError(
       message,
       status,
@@ -192,8 +194,8 @@ export function parseRpcRequest(bodyText: string, options: RpcParseOptions = {})
   // for the limit and its rationale.
   if (Buffer.byteLength(bodyText, 'utf8') > MAX_RPC_BODY_BYTES) {
     // Emit the real HTTP status (413) as the error code, not a reserved -32xxx:
-    // `decodeRpcResponse` maps a positive code straight to `ApiError.status`
-    // (reserved codes collapse to 500), mirroring the 504 handler-timeout path,
+    // `decodeRpcResponse` maps a code from 200 to 599 straight to `ApiError.status`
+    // (reserved codes and anything else collapse to 500), mirroring the 504 handler-timeout path,
     // so a caller's `e.status === 413` works. `name` (which crosses the wire,
     // not the code) lets callers match with `isBlocksError(e, 'PayloadTooLarge')`.
     return { ok: false, response: payloadTooLargeResponse() };
@@ -340,7 +342,10 @@ export function sanitizeCaughtError(error: unknown): SanitizedError {
   // and its HTTP status / name / retriable survive — a plain `instanceof` would
   // miss it and collapse a deliberate 409 into a nameless 500 (branch 3).
   if (isApiErrorLike(error)) {
-    const safe: SanitizedError = { status: error.status, message: error.message };
+    // Range-check again: a foreign-copy ApiError or a branded error with a
+    // hand-set `status` never ran this copy's constructor. Reserved JSON-RPC
+    // codes (Auth.protect()'s -32601) stay as they are for the RPC body.
+    const safe: SanitizedError = { status: toApiErrorStatus(error.status), message: error.message };
     if (error.name && error.name !== DEFAULT_API_ERROR_NAME) safe.name = error.name;
     if (error.retriable) safe.retriable = true;
     return safe;
@@ -375,7 +380,9 @@ export function rawRouteErrorFromCatch(error: unknown): { status: number; body: 
   const safe = sanitizeCaughtError(error);
   const body: { error: string; name?: string } = { error: safe.message };
   if (safe.name) body.name = safe.name;
-  return { status: safe.status, body: JSON.stringify(body) };
+  // This is a real HTTP response status, so a reserved JSON-RPC code (which
+  // sanitizeCaughtError keeps for the RPC body) becomes 500 here.
+  return { status: toHttpErrorStatus(safe.status), body: JSON.stringify(body) };
 }
 
 /** Encode a "method not found" error. */

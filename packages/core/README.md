@@ -416,7 +416,7 @@ new ApiError(
 | Argument | Required | What it does |
 |---|---|---|
 | `message` | yes | Human-facing text. Crosses the wire, so don't put internals in it. |
-| `status` | yes | HTTP status code. Any number; nothing validates it against a known status. |
+| `status` | yes | HTTP status code, an integer from 200 to 599. A reserved JSON-RPC code (-32768 to -32000, such as `-32601`) is also kept. Any other value (`100`, `600`, `404.5`) is stored and sent as `500`. |
 | `options.name` | no | The structured error name `isBlocksError` / `hasAuthError` match on (e.g. `'ItemNotFoundException'`). Defaults to `'ApiError'`, which carries no meaning, so treat it as "unnamed". |
 | `options.cause` | no | Underlying error. **Stays server-side**, never serialized. |
 | `options.retriable` | no | `true` when the caller can retry the same action without restarting the flow (wrong MFA code, wrong password on re-prompt). Defaults to `false`. |
@@ -437,8 +437,8 @@ How `status` reaches the client over JSON-RPC: an uncaught error inside an RPC m
 
 The client rejects with an `ApiError`:
 
-- A JSON-RPC error with a positive code decodes to the same `status`, `name` and `retriable`.
-- Reserved JSON-RPC codes (`-32600`, `-32700`, …) decode to `status: 500`.
+- A JSON-RPC error with a code from 200 to 599 decodes to the same `status`, `name` and `retriable`.
+- Reserved JSON-RPC codes (`-32600`, `-32700`, …), and any other code, decode to `status: 500`.
 - A response that is not a JSON-RPC envelope, such as a gateway's own `429 {"message":"Too Many Requests"}` or an HTML error page: `status` is the HTTP status (`502` if that status was 2xx) and `message` is the body's `message` when present, else `HTTP <status>`.
 
 ### `isBlocksError(e, name)`

@@ -38,7 +38,12 @@ export const DEFAULT_API_ERROR_NAME = 'ApiError';
  * ```
  */
 export class ApiError extends Error {
-	/** HTTP status code. */
+	/**
+	 * HTTP status code. An integer from 200 to 599, or a reserved JSON-RPC error
+	 * code (-32768 to -32000, such as `-32601` for method not found); any other
+	 * value passed to the constructor (`100`, `600`, `404.5`, `NaN`) is stored as
+	 * `500`.
+	 */
 	readonly status: number;
 	/**
 	 * Whether the caller can retry the same action without restarting the
@@ -59,7 +64,7 @@ export class ApiError extends Error {
 	constructor(message: string, status: number, options?: { name?: string; cause?: unknown; retriable?: boolean }) {
 		super(message, options?.cause ? { cause: options.cause } : undefined);
 		this.name = options?.name ?? DEFAULT_API_ERROR_NAME;
-		this.status = status;
+		this.status = toApiErrorStatus(status);
 		this.retriable = options?.retriable ?? false;
 		// Stamp the cross-copy brand so the RPC serializer can recognize this as a
 		// wire-safe BB error even when it was constructed by a SEPARATELY bundled
@@ -71,6 +76,36 @@ export class ApiError extends Error {
 		// `asApiError` path is the known exception, tracked as a follow-up.
 		brandBlocksError(this);
 	}
+}
+
+/**
+ * `status` when it is an integer final HTTP status code (200-599), else `500`.
+ *
+ * 1xx is excluded: those are interim responses, and a client cannot read one as
+ * the answer to a request. Applied where a real HTTP status is required: the
+ * RawRoute response status and the client decoder (`decodeRpcResponse`).
+ *
+ * @internal
+ */
+export function toHttpErrorStatus(status: number): number {
+	return Number.isInteger(status) && status >= 200 && status <= 599 ? status : 500;
+}
+
+/**
+ * `status` when it is a final HTTP status (see {@link toHttpErrorStatus}) or a
+ * reserved JSON-RPC error code (an integer from -32768 to -32000), else `500`.
+ *
+ * Applied by the `ApiError` constructor and again by the RPC serializer, which
+ * also sees ApiError-shaped errors that never ran this copy's constructor (a
+ * separately bundled core, or a branded error with a hand-set `status`). Without
+ * it, a status such as `600` or `404.5` would reach the client as `e.status`.
+ * Reserved codes pass through because they are a deliberate protocol signal:
+ * `Auth.protect()` throws `-32601` (method not found), and clients classify it.
+ *
+ * @internal
+ */
+export function toApiErrorStatus(status: number): number {
+	return Number.isInteger(status) && status >= -32768 && status <= -32000 ? status : toHttpErrorStatus(status);
 }
 
 /**
