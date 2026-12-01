@@ -5,12 +5,14 @@ import type { AwsCredentialIdentity } from '@smithy/types';
 import { type AccountMetadata, type AccountMetadataClientFactory, readAccountMetadata } from './account-metadata.js';
 import {
 	type AwsCliVersionReader,
+	awsCliSupport,
 	classifyCredentialError,
 	credentialErrorLabel,
 	credentialFailureMessage,
 	describeCredentialSource,
 	profileArg,
 	profileName,
+	signUpLine,
 } from './credential-guidance.js';
 import { classifyDenialError, denialGuidance } from './denial-guidance.js';
 import {
@@ -40,6 +42,9 @@ import { type BootstrapVersionReader, type CdkBootstrapCheckOptions, cdkBootstra
  * On a credential failure, the message names the credential source (for example
  * an SSO or `aws login` profile, or access keys in the environment) and the
  * command that fixes it. The check never prompts, signs in, or changes credentials.
+ * For a user with no credentials, `sandbox` and `deploy` print `aws signup` when the
+ * installed AWS CLI has that command, and the sign-up page otherwise; they never run
+ * the command. The destroy commands and the identity read keep the sign-up page.
  *
  * When AWS denies the check (for example a role that the profile assumes), it warns
  * and continues. The warning says whether an AWS Organizations policy explicitly
@@ -154,7 +159,7 @@ export interface AssertAwsCredentialsOptions extends DeploymentTargetOptions {
 	invocation?: string;
 	/** Credential probe; defaults to STS GetCallerIdentity. Override in tests. */
 	probe?: CredentialProbe;
-	/** Reads `aws --version` when the guidance recommends `aws login`. Override in tests. */
+	/** Reads `aws --version` when the guidance recommends `aws login` or `aws signup`. Override in tests. */
 	readAwsCliVersion?: AwsCliVersionReader;
 	/** Creates the clients for the optional account name and plan reads. Override in tests. */
 	metadataClients?: AccountMetadataClientFactory;
@@ -179,6 +184,14 @@ export interface AssertAwsCredentialsOptions extends DeploymentTargetOptions {
 	 * can't find the stack it deletes, and its failure would only be retried.
 	 */
 	requireRegion?: boolean;
+	/**
+	 * Print `aws signup` for a user with no credentials, when the installed AWS CLI has
+	 * that command, and add the sign-up line to the warning for a missing Region.
+	 * Default `false`: a credential failure links to the sign-up page, and that warning
+	 * has no sign-up line. Only `sandbox` and `deploy` turn it on, because a new user
+	 * starts with them; the destroy commands delete what an account already holds.
+	 */
+	offerSignUp?: boolean;
 }
 
 const BILLING_URL = 'https://settings.aws.com/billing';
@@ -274,9 +287,12 @@ function targetSummary(credentials: CredentialsLabel, region: string | null, met
  * The check uses the Region and the profile from {@link resolveDeploymentTarget},
  * and the access keys from the environment when CDK deploys with them.
  * If no Region is set, the check shows a warning and does not send a request;
- * with `requireRegion`, it stops instead. Network and service errors are not fatal; see the module doc. The AWS CLI
- * version is checked only after a credential failure, so it never blocks valid
- * credentials.
+ * with `requireRegion`, it stops instead. With `offerSignUp`, when the AWS config
+ * files also hold no credentials for the profile, that warning shows how to create
+ * an account: `aws signup`, which sets the profile's credentials and Region, or the
+ * sign-up page. Network and service errors are not fatal; see the module doc. The AWS CLI
+ * version is checked only after a credential failure, or for that warning, so it
+ * never blocks valid credentials.
  *
  * When the deploy continues, the check prints the deployment target. When the
  * probe returns the credentials it verified, the check first reads the optional
@@ -308,6 +324,7 @@ export async function assertAwsCredentials({
 	accountDetails = true,
 	checkBootstrap = false,
 	requireRegion = false,
+	offerSignUp = false,
 	readBootstrapVersion,
 	...options
 }: AssertAwsCredentialsOptions): Promise<VerifiedDeploymentTarget | undefined> {
@@ -335,10 +352,25 @@ export async function assertAwsCredentials({
 				].join('\n'),
 			);
 		}
+		// A new user has no credentials and no Region. `aws signup` gives the profile both, so the
+		// warning offers it, but only when the AWS config files hold no credentials for the profile.
+		const source =
+			offerSignUp && target.profile
+				? await describeCredentialSource(env, profile).catch(() => undefined)
+				: undefined;
+		const signUpAdvice: string[] = [];
+		if (target.profile && (source?.type === 'none' || source?.type === 'missing-profile')) {
+			const cli = await awsCliSupport(readAwsCliVersion);
+			signUpAdvice.push(`   ${signUpLine(target.profile, cli)}`);
+			if (cli.signup) {
+				signUpAdvice.push('   `aws signup` also sets the profile Region to the Region of your new project.');
+			}
+		}
 		log.warn(
 			[
 				`⚠️  Skipping the AWS credential pre-check for \`${invocation}\`: no Region is set. ` +
 					'Set AWS_REGION, or set region in your AWS profile. The deploy will surface any credential error itself.',
+				...signUpAdvice,
 				...loginAdvice,
 			].join('\n'),
 		);
@@ -390,6 +422,7 @@ export async function assertAwsCredentials({
 					profile,
 					readAwsCliVersion,
 					region,
+					offerSignUp,
 				}),
 			);
 		}
@@ -461,7 +494,7 @@ export interface ReadAwsIdentityOptions extends DeploymentTargetOptions {
 	invocation: string;
 	/** Credential probe; defaults to STS GetCallerIdentity. Override in tests. */
 	probe?: CredentialProbe;
-	/** Reads `aws --version` when the guidance recommends `aws login`. Override in tests. */
+	/** Reads `aws --version` when the guidance recommends `aws login` or `aws signup`. Override in tests. */
 	readAwsCliVersion?: AwsCliVersionReader;
 }
 

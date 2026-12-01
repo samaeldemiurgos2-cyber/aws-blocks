@@ -455,6 +455,7 @@ async function runDeploy(options: DeployOptions) {
       invocation: options.invocation,
       projectRoot: options.projectRoot,
       checkBootstrap: true,
+      offerSignUp: true,
     });
 
     // Where the CDK CLI writes the cloud assembly: `output` in cdk.json, or the CLI's default.

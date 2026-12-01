@@ -662,7 +662,13 @@ async function runStartSandbox(options: SandboxOptions, history: SandboxHistory)
   // FAIL event manually (mirroring the CDK-deploy failure path below) before
   // rethrowing — otherwise a no-creds abort sends no telemetry.
   try {
-    await assertAwsCredentials({ command: 'sandbox', invocation, projectRoot: process.cwd(), checkBootstrap: true });
+    await assertAwsCredentials({
+      command: 'sandbox',
+      invocation,
+      projectRoot: process.cwd(),
+      checkBootstrap: true,
+      offerSignUp: true,
+    });
   } catch (error) {
     buildAndSendEvent({
       command: telemetryCommand,

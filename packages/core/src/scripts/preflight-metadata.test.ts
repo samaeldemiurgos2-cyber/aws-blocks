@@ -566,7 +566,10 @@ describe('deployment target summary', () => {
 	it('prints a placeholder in the Region command for a profile that a shell could misread', async () => {
 		delete env.AWS_REGION;
 		env.AWS_PROFILE = '$(whoami)';
-		const { warn } = await run({ metadataClients: fakeClients(NAMED, FREE_ACTIVE).factory });
+		const { warn } = await run({
+			metadataClients: fakeClients(NAMED, FREE_ACTIVE).factory,
+			readAwsCliVersion: async () => 'aws-cli/2.32.0',
+		});
 		assert.match(warn, /aws configure set region <region> --profile <profile>$/m);
 		assert.doesNotMatch(warn, /--profile \$\(whoami\)/);
 	});

@@ -214,6 +214,16 @@ export async function describeCredentialSource(
 /** Whether the installed AWS CLI has `aws login`, which needs version 2.32.0 or later. */
 export type AwsCliLoginSupport = 'supported' | 'upgrade' | 'install' | 'unknown';
 
+/** What the installed AWS CLI supports, from {@link awsCliSupport}. */
+export interface AwsCliSupport {
+	login: AwsCliLoginSupport;
+	/** Whether it has `aws signup`, which needs version 2.41.0 or later. `false` when the version could not be read. */
+	signup: boolean;
+}
+
+/** For a credential source whose fix is neither `aws login` nor `aws signup`: the AWS CLI version is not read. */
+const CLI_NOT_CHECKED: AwsCliSupport = { login: 'unknown', signup: false };
+
 /** Returns the output of `aws --version`. Injectable so tests do not run the AWS CLI. */
 export type AwsCliVersionReader = () => Promise<string>;
 
@@ -223,20 +233,24 @@ export const readAwsCliVersion: AwsCliVersionReader = async () => {
 	return `${stdout}\n${stderr}`;
 };
 
-/** Check the AWS CLI version. Never throws: an unreadable version is `unknown`. */
-export async function awsCliLoginSupport(read: AwsCliVersionReader = readAwsCliVersion): Promise<AwsCliLoginSupport> {
+/**
+ * Check the AWS CLI version. Never throws: an unreadable version is `unknown`.
+ * One read of `aws --version` answers for both `aws login` and `aws signup`.
+ */
+export async function awsCliSupport(read: AwsCliVersionReader = readAwsCliVersion): Promise<AwsCliSupport> {
 	let output: string;
 	try {
 		output = await read();
 	} catch (error) {
 		const notFound = error !== null && typeof error === 'object' && 'code' in error && error.code === 'ENOENT';
-		return notFound ? 'install' : 'unknown';
+		return { login: notFound ? 'install' : 'unknown', signup: false };
 	}
 	const match = /aws-cli\/(\d+)\.(\d+)\.\d+/.exec(output);
-	if (!match) return 'unknown';
+	if (!match) return CLI_NOT_CHECKED;
 	const major = Number(match[1]);
 	const minor = Number(match[2]);
-	return major > 2 || (major === 2 && minor >= 32) ? 'supported' : 'upgrade';
+	const atLeast = (v2Minor: number) => major > 2 || (major === 2 && minor >= v2Minor);
+	return { login: atLeast(32) ? 'supported' : 'upgrade', signup: atLeast(41) };
 }
 
 const SIGN_UP_URL = 'https://signin.aws.amazon.com/signup?request_type=builderId';
@@ -258,6 +272,19 @@ export function profileName(profile: string): string {
  */
 export function profileArg(profile: string): string {
 	return SHELL_SAFE_PROFILE.test(profile) ? profile : '<profile>';
+}
+
+/**
+ * The line for a user who has no AWS account. When the installed AWS CLI has
+ * `aws signup`, the line is that command for `profile`: it opens the sign-up page
+ * in the browser, saves credentials for the new project to the profile, and sets
+ * the profile's Region to the Region of that project. Otherwise the line is the
+ * sign-up page, after which the user signs in with one of the other lines.
+ */
+export function signUpLine(profile: string, cli: AwsCliSupport): string {
+	return cli.signup
+		? `New to AWS? Create an account and sign in: aws signup --profile ${profileArg(profile)}`
+		: `New to AWS? Create an account: ${SIGN_UP_URL}`;
 }
 
 /** `aws login` for `profile`; `regionArg` adds `--region`, which overrides the Region in the environment and the profile. */
@@ -323,15 +350,30 @@ function signInLines(
 }
 
 /**
- * The explanation and the fix, one line each. `login` is set when the fix is `aws login`,
- * and `region` is the deployment Region.
+ * {@link signUpLine}, and for `aws signup` a second line about the Region. AWS
+ * chooses the Region of a new project, and `aws signup` prints it and sets the
+ * profile to it, so it can differ from the deployment Region of this run.
+ */
+function signUpLines(profile: string, cli: AwsCliSupport, region: PrintedRegion | undefined): string[] {
+	const line = signUpLine(profile, cli);
+	if (!cli.signup || !region) return [line];
+	return [
+		line,
+		`\`aws signup\` prints the Region of your new project. To deploy there, use that Region instead of ${region.name}.`,
+	];
+}
+
+/**
+ * The explanation and the fix, one line each. `cli` is set when the fix is `aws login`
+ * or `aws signup`, and `region` is the deployment Region.
  */
 function guidanceLines(
 	source: CredentialSource,
 	failure: CredentialFailure,
-	login: AwsCliLoginSupport,
+	cli: AwsCliSupport,
 	region: PrintedRegion | undefined,
 ): string[] {
+	const login = cli.login;
 	if (source.type === 'environment') {
 		const variables = 'AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY';
 		const fix = `Export new credentials, or unset ${variables} to use an AWS profile.`;
@@ -344,7 +386,7 @@ function guidanceLines(
 			`Profile ${profile} is not in your AWS config or credentials file.`,
 			...signInLines('Sign in to create it: ', source.profile, login, region, undefined),
 			'Or select another profile with AWS_PROFILE, or with "profile" in cdk.json.',
-			`New to AWS? Create an account: ${SIGN_UP_URL}`,
+			...signUpLines(source.profile, cli, region),
 		];
 	}
 	if (source.profile === undefined) {
@@ -371,7 +413,7 @@ function guidanceLines(
 			if (failure === 'unavailable') {
 				lines.push(
 					`No AWS credentials are configured for profile ${named}.`,
-					`New to AWS? Create an account: ${SIGN_UP_URL}`,
+					...signUpLines(profile, cli, region),
 					...signInLines('Already have an account? Sign in: ', profile, login, region, source),
 					`Other ways to sign in: ${SIGN_IN_OPTIONS_URL}`,
 				);
@@ -470,10 +512,16 @@ export interface CredentialFailureMessageOptions {
 	env?: NodeJS.ProcessEnv;
 	/** The profile passed to the SDK client, if any. */
 	profile?: string;
-	/** Reads `aws --version`; called only when the guidance recommends `aws login`. */
+	/** Reads `aws --version`; called only when the guidance recommends `aws login` or `aws signup`. */
 	readAwsCliVersion?: AwsCliVersionReader;
 	/** The deployment Region. The message names it, and `aws login` guidance sets the profile to it first. */
 	region?: string;
+	/**
+	 * Print `aws signup` for a user with no credentials, when the installed AWS CLI has it.
+	 * Default `false`: the message links to the sign-up page. Only the commands that deploy
+	 * turn it on; a user who destroys a deployment or reads their identity has an account.
+	 */
+	offerSignUp?: boolean;
 }
 
 /**
@@ -488,6 +536,9 @@ export interface CredentialFailureMessageOptions {
  * prints the `aws configure set region` command that sets the deployment Region.
  * When `AWS_REGION` or `AWS_DEFAULT_REGION` names another Region (for example
  * because `cdk.json` sets the Region), the `aws login` command adds `--region`.
+ *
+ * With `offerSignUp`, the line for a user without an account is `aws signup` when
+ * the installed AWS CLI has that command. Otherwise it is the sign-up page.
  */
 export async function credentialFailureMessage({
 	command,
@@ -498,6 +549,7 @@ export async function credentialFailureMessage({
 	profile,
 	readAwsCliVersion: read = readAwsCliVersion,
 	region,
+	offerSignUp = false,
 }: CredentialFailureMessageOptions): Promise<string> {
 	const cliRegion = env.AWS_REGION || env.AWS_DEFAULT_REGION;
 	const pin = Boolean(cliRegion) && cliRegion !== region;
@@ -511,15 +563,16 @@ export async function credentialFailureMessage({
 	let lines: string[];
 	try {
 		const source = await describeCredentialSource(env, profile);
-		const login =
+		const installed =
 			source.type === 'none' || source.type === 'login' || source.type === 'missing-profile'
-				? await awsCliLoginSupport(read)
-				: 'unknown';
+				? await awsCliSupport(read)
+				: CLI_NOT_CHECKED;
+		const cli = offerSignUp ? installed : { ...installed, signup: false };
 		const target =
 			'profile' in source && source.profile !== undefined
 				? `Using profile ${profileName(source.profile)}${inRegion}.`
 				: printed && `Using Region ${printed.name}.`;
-		lines = [...(target ? [target] : []), ...guidanceLines(source, failure, login, printed)];
+		lines = [...(target ? [target] : []), ...guidanceLines(source, failure, cli, printed)];
 	} catch {
 		lines = [
 			...(printed ? [`Using Region ${printed.name}.`] : []),

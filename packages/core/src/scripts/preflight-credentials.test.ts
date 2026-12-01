@@ -7,9 +7,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { classifyError } from '../telemetry/trackCommand.js';
-import { assertAwsCredentials, type CredentialProbe } from './preflight-credentials.js';
+import {
+	type AssertAwsCredentialsOptions,
+	assertAwsCredentials,
+	type CredentialProbe,
+} from './preflight-credentials.js';
 
 const CLI_WITH_LOGIN = 'aws-cli/2.32.0 Python/3.13.4 Darwin/25.6.0 exe/arm64';
+const CLI_WITH_SIGNUP = 'aws-cli/2.41.0 Python/3.13.4 Darwin/25.6.0 exe/arm64';
+const SIGN_UP_URL =
+	/New to AWS\? Create an account: https:\/\/signin\.aws\.amazon\.com\/signup\?request_type=builderId$/m;
 
 /** Build an Error with a specific `name`, as the AWS SDK throws. */
 function namedError(name: string, message = 'raw sdk detail'): Error {
@@ -51,6 +58,7 @@ describe('assertAwsCredentials', () => {
 				regions.push(region);
 				return undefined;
 			},
+			readAwsCliVersion: async () => CLI_WITH_LOGIN,
 		});
 		return regions;
 	}
@@ -66,17 +74,20 @@ describe('assertAwsCredentials', () => {
 	}
 
 	/**
-	 * Run the check with a probe that throws `errorName`. Returns the message and how
-	 * often the AWS CLI version was read. Every credential failure must keep the
-	 * existing telemetry code.
+	 * Run the check with a probe that throws `errorName`, as `deploy` runs it unless
+	 * `overrides` says otherwise. Returns the message and how often the AWS CLI version
+	 * was read. Every credential failure must keep the existing telemetry code.
 	 */
 	async function failure(
 		errorName: string,
 		cli: string | Error = CLI_WITH_LOGIN,
+		overrides: Partial<AssertAwsCredentialsOptions> = {},
 	): Promise<{ message: string; cliChecks: number }> {
 		let cliChecks = 0;
 		const error = await assertAwsCredentials({
 			command: 'deploy',
+			offerSignUp: true,
+			...overrides,
 			env: { ...env, AWS_REGION: 'us-east-1' },
 			projectRoot: directory,
 			probe: async () => {
@@ -183,12 +194,36 @@ describe('assertAwsCredentials', () => {
 		assert.match(message, /npm run deploy/);
 		assert.match(message, /\(CredentialsProviderError\)/); // the name, for debugging
 		assert.match(message, /No AWS credentials are configured for profile default/);
-		assert.match(
-			message,
-			/New to AWS\? Create an account: https:\/\/signin\.aws\.amazon\.com\/signup\?request_type=builderId$/m,
-		);
+		assert.match(message, SIGN_UP_URL);
 		assert.match(message, /Sign in: aws login --profile default$/m);
 		assert.strictEqual(cliChecks, 1);
+	});
+
+	it('recommends aws signup instead of the sign-up page when the AWS CLI has it', async () => {
+		const { message, cliChecks } = await failure('CredentialsProviderError', CLI_WITH_SIGNUP);
+		assert.match(message, /New to AWS\? Create an account and sign in: aws signup --profile default$/m);
+		assert.match(
+			message,
+			/`aws signup` prints the Region of your new project\. To deploy there, use that Region instead of us-east-1\.$/m,
+		);
+		assert.doesNotMatch(message, SIGN_UP_URL);
+		assert.match(message, /Already have an account\? Sign in: aws login --profile default$/m);
+		assert.strictEqual(cliChecks, 1);
+	});
+
+	it('recommends aws signup to create a selected profile that does not exist', async () => {
+		env.AWS_PROFILE = 'starter';
+		const { message } = await failure('CredentialsProviderError', CLI_WITH_SIGNUP);
+		assert.match(message, /Profile starter is not in your AWS config or credentials file/);
+		assert.match(message, /Sign in to create it: aws login --profile starter$/m);
+		assert.match(message, /New to AWS\? Create an account and sign in: aws signup --profile starter$/m);
+	});
+
+	it('keeps aws signup out of the guidance for an expired aws login session', async () => {
+		await writeFile(join(directory, 'config'), '[default]\nlogin_session = arn:aws:iam::123456789012:user/u\n');
+		const { message } = await failure('ExpiredToken', CLI_WITH_SIGNUP);
+		assert.match(message, /Sign in again: aws login --profile default/);
+		assert.doesNotMatch(message, /New to AWS|aws signup/);
 	});
 
 	it('names the selected profile when it has only a Region, as before aws login', async () => {
@@ -685,23 +720,158 @@ describe('assertAwsCredentials', () => {
 		assert.doesNotMatch(message, /Organizations|123456789012|credentials were found/);
 	});
 
-	it('skips the probe (with a warning) when no region is resolvable', async () => {
+	/** Run the check with no Region set, and return the warning. */
+	async function noRegionWarning(cli: string | Error, command = 'sandbox', offerSignUp = true): Promise<string> {
 		const warn = mock.method(console, 'warn', () => {});
 		try {
-			assert.deepStrictEqual(await probedRegions('sandbox'), []);
-			const message = String(warn.mock.calls[0].arguments[0]);
-			assert.match(message, /Skipping the AWS credential pre-check/);
-			assert.match(message, /AWS_REGION/);
+			const probed: string[] = [];
+			await assertAwsCredentials({
+				command,
+				offerSignUp,
+				env,
+				projectRoot: directory,
+				probe: async (region) => {
+					probed.push(region);
+					return undefined;
+				},
+				readAwsCliVersion: async () => {
+					if (cli instanceof Error) throw cli;
+					return cli;
+				},
+			});
+			assert.deepStrictEqual(probed, []);
+			return String(warn.mock.calls[0].arguments[0]);
 		} finally {
 			warn.mock.restore();
 		}
+	}
+
+	it('skips the probe (with a warning) when no region is resolvable', async () => {
+		const message = await noRegionWarning(CLI_WITH_LOGIN);
+		assert.match(message, /Skipping the AWS credential pre-check/);
+		assert.match(message, /AWS_REGION/);
 	});
+
+	for (const command of ['sandbox', 'deploy']) {
+		it(`offers aws signup for ${command} on a machine with no Region and no credentials`, async () => {
+			const message = await noRegionWarning(CLI_WITH_SIGNUP, command);
+			assert.match(message, /New to AWS\? Create an account and sign in: aws signup --profile default$/m);
+			assert.match(message, /`aws signup` also sets the profile Region to the Region of your new project\.$/m);
+			assert.doesNotMatch(message, SIGN_UP_URL);
+			// The advice for a user who already has an account stays.
+			assert.match(message, /aws configure set region <region> --profile default$/m);
+		});
+	}
+
+	it('offers aws signup for a selected profile that does not exist, when no Region is set', async () => {
+		env.AWS_PROFILE = 'starter';
+		const message = await noRegionWarning(CLI_WITH_SIGNUP);
+		assert.match(message, /Create an account and sign in: aws signup --profile starter$/m);
+	});
+
+	it('prints a placeholder in the aws signup command for a profile that a shell could misread', async () => {
+		env.AWS_PROFILE = '$(whoami)';
+		const message = await noRegionWarning(CLI_WITH_SIGNUP);
+		assert.match(message, /aws signup --profile <profile>$/m);
+		assert.doesNotMatch(message, /--profile \$\(whoami\)/);
+	});
+
+	for (const [name, cli] of [
+		['AWS CLI 2.40', 'aws-cli/2.40.9 Python/3.13.7 Darwin/25.6.0 exe/arm64'],
+		['no AWS CLI', Object.assign(new Error('spawn aws ENOENT'), { code: 'ENOENT' })],
+		['malformed version output', 'unexpected output'],
+	] as const) {
+		it(`links to the sign-up page instead of aws signup with ${name}, when no Region is set`, async () => {
+			const message = await noRegionWarning(cli);
+			assert.match(message, SIGN_UP_URL);
+			assert.doesNotMatch(message, /aws signup/);
+		});
+	}
+
+	for (const [name, config] of [
+		['an aws login profile', '[default]\nlogin_session = arn:aws:iam::123456789012:user/u\n'],
+		['an SSO profile', '[default]\nsso_session = corp\nsso_account_id = 123456789012\nsso_role_name = Dev\n'],
+		['a credential_process profile', '[default]\ncredential_process = corp-credentials\n'],
+	] as const) {
+		it(`offers no sign-up to ${name} with no Region`, async () => {
+			await writeFile(join(directory, 'config'), config);
+			let cliChecks = 0;
+			const warn = mock.method(console, 'warn', () => {});
+			try {
+				await assertAwsCredentials({
+					command: 'sandbox',
+					env,
+					projectRoot: directory,
+					probe: async () => undefined,
+					readAwsCliVersion: async () => {
+						cliChecks++;
+						return CLI_WITH_SIGNUP;
+					},
+				});
+				assert.doesNotMatch(String(warn.mock.calls[0].arguments[0]), /New to AWS|aws signup/);
+				assert.strictEqual(cliChecks, 0);
+			} finally {
+				warn.mock.restore();
+			}
+		});
+	}
+
+	it('offers no sign-up when access keys in the environment are used with no Region', async () => {
+		env.AWS_ACCESS_KEY_ID = 'AKIAENVIRONMENT';
+		env.AWS_SECRET_ACCESS_KEY = 'secret';
+		assert.doesNotMatch(await noRegionWarning(CLI_WITH_SIGNUP), /New to AWS|aws signup/);
+	});
+
+	it('adds no sign-up line to the no-Region warning for a caller that does not offer sign-up', async () => {
+		const message = await noRegionWarning(new Error('the AWS CLI version must not be read'), 'sandbox', false);
+		assert.match(message, /Skipping the AWS credential pre-check/);
+		assert.doesNotMatch(message, /New to AWS|aws signup/);
+	});
+
+	it('keeps the destroy message without sign-up when no Region is set', async () => {
+		const error = await assertAwsCredentials({
+			command: 'destroy',
+			env,
+			projectRoot: directory,
+			requireRegion: true,
+			probe: async () => undefined,
+			readAwsCliVersion: async () => assert.fail('destroy must not read the AWS CLI version'),
+		}).then(
+			() => assert.fail('expected the destroy to stop'),
+			(rejection: Error) => rejection.message,
+		);
+		assert.match(error, /No AWS Region is set/);
+		assert.doesNotMatch(error, /New to AWS|aws signup/);
+	});
+
+	for (const command of ['destroy', 'sandbox:destroy']) {
+		it(`keeps the sign-up page, not aws signup, when ${command} finds no credentials in a set Region`, async () => {
+			// The destroy commands call the check without offerSignUp.
+			const { message } = await failure('CredentialsProviderError', CLI_WITH_SIGNUP, {
+				command,
+				offerSignUp: undefined,
+				accountDetails: false,
+				requireRegion: true,
+			});
+			assert.match(message, /No AWS credentials are configured for profile default/);
+			assert.match(message, SIGN_UP_URL);
+			assert.doesNotMatch(message, /aws signup/);
+			assert.match(message, /Already have an account\? Sign in: aws login --profile default$/m);
+		});
+	}
 
 	it('names the command the user ran in every message, when the caller passes it', async () => {
 		const invocation = 'npm run deploy -- --profile prod';
 		const warn = mock.method(console, 'warn', () => {});
 		try {
-			await assertAwsCredentials({ command: 'deploy', invocation, env, projectRoot: directory, probe: async () => undefined });
+			await assertAwsCredentials({
+				command: 'deploy',
+				invocation,
+				env,
+				projectRoot: directory,
+				probe: async () => undefined,
+				readAwsCliVersion: async () => CLI_WITH_LOGIN,
+			});
 			for (const error of [namedError('ThrottlingException'), namedError('TimeoutError'), namedError('AccessDenied')]) {
 				await assertAwsCredentials({
 					command: 'deploy',

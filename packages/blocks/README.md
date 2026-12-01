@@ -275,8 +275,11 @@ See [VPC.md](./VPC.md) for usage, configuration options, cost details, and guida
 `npm run dev` needs no AWS credentials. `npm run sandbox` and `npm run deploy` create AWS resources and need them.
 
 - Configure credentials with `aws login` (AWS CLI 2.32.0 or later), `aws configure sso` + `aws sso login`, or `aws configure`. Verify them with `aws sts get-caller-identity`.
+- New to AWS? With AWS CLI 2.41.0 or later, `aws signup` opens the sign-up page in your browser, then saves credentials for your new project to your profile and sets the profile Region to the Region of that project. See [Sign up using the AWS CLI](https://docs.aws.amazon.com/accounts/latest/reference/sign-in-new.html#sign-up-cli).
 - Use least-privilege credentials scoped to the services your app deploys, not broad `Administrator` access.
 - If the credentials are missing or expired, both commands stop before synthesizing and print the sign-in or refresh command for the profile they use, with that profile and the deployment Region.
+- If no credentials are configured, they also print `aws signup --profile <name>` when your AWS CLI has that command, and the sign-up page otherwise. They print it; they never run it.
+- If no Region is set, both commands skip the credentials check with a warning and continue. When no credentials are configured either, the warning has the same sign-up line.
 - When the fix is `aws login` and the profile has no Region or another one, they first print `aws configure set region <region> --profile <name>`, so that you sign in to the Region you deploy to. After a later Region change, sign in again.
 - When `AWS_REGION` or `AWS_DEFAULT_REGION` names another Region, the printed `aws login` includes `--region <region>`.
 - If AWS denies the credentials check, for example because an AWS Organizations policy explicitly denies it, they warn and continue, and the deploy reports any error.

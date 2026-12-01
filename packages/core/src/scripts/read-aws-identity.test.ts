@@ -106,6 +106,29 @@ describe('readAwsIdentity', () => {
 		);
 	});
 
+	it('links to the sign-up page, not aws signup, even when the AWS CLI has that command', async () => {
+		await assert.rejects(
+			readAwsIdentity({
+				invocation: 'npm run whoami',
+				env: { ...env, AWS_REGION: 'us-east-1' },
+				projectRoot: directory,
+				probe: async () => {
+					throw namedError('CredentialsProviderError');
+				},
+				readAwsCliVersion: async () => 'aws-cli/2.41.0 Python/3.13.4 Linux/6 exe/x86_64',
+			}),
+			(error: unknown) => {
+				assert.ok(error instanceof Error);
+				assert.match(
+					error.message,
+					/New to AWS\? Create an account: https:\/\/signin\.aws\.amazon\.com\/signup/,
+				);
+				assert.doesNotMatch(error.message, /aws signup/);
+				return true;
+			},
+		);
+	});
+
 	it('fails on a network error instead of continuing', async () => {
 		await assert.rejects(
 			readAwsIdentity({
