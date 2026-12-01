@@ -143,7 +143,7 @@ export function secretParameterName(ref: ProviderSecretRef, what: string): strin
 }
 
 /** Where a provider secret lives: an SSM SecureString (by name) or a Secrets Manager secret (by ARN). */
-export type ProviderSecretSource =
+type ProviderSecretSource =
 	| { kind: 'ssm'; parameterName: string }
 	| { kind: 'secrets-manager'; secretArn: string };
 
@@ -155,7 +155,7 @@ export type ProviderSecretSource =
  * anything else must be a `secret: true` `AppSetting` and goes through
  * {@link secretParameterName}, with its synth-time checks.
  */
-export function providerSecretSource(ref: ProviderSecretRef, what: string): ProviderSecretSource {
+function providerSecretSource(ref: ProviderSecretRef, what: string): ProviderSecretSource {
 	// `secretArn` is on the Secret CDK class only (the public `SecretRef` type
 	// is the runtime surface), so read it untyped. An AppSetting has none.
 	const secretArn: unknown = ref && typeof ref === 'object' ? Reflect.get(ref, 'secretArn') : undefined;

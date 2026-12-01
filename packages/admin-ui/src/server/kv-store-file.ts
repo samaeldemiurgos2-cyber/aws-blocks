@@ -30,19 +30,19 @@
  */
 
 /** The version of the data file that this module reads and writes. */
-export const KV_STORE_FILE_VERSION = 2;
+const KV_STORE_FILE_VERSION = 2;
 
 /** The prefix of the attributes the block owns. A value has no top-level field with it. */
 export const KV_RESERVED_PREFIX = '_bkv_';
 
 /** The key attribute of a store with no `key` option. */
-export const KV_PK_ATTRIBUTE = '_bkv_pk';
+const KV_PK_ATTRIBUTE = '_bkv_pk';
 
 /** The attribute that holds a value that is not an object. */
-export const KV_VALUE_ATTRIBUTE = '_bkv_value';
+const KV_VALUE_ATTRIBUTE = '_bkv_value';
 
 /** The attribute that holds the expiry, in epoch seconds, when no field of the value does. */
-export const KV_TTL_ATTRIBUTE = '_bkv_ttl';
+const KV_TTL_ATTRIBUTE = '_bkv_ttl';
 
 /**
  * The key-field name reported for a store with no `key` option.
@@ -51,7 +51,7 @@ export const KV_TTL_ATTRIBUTE = '_bkv_ttl';
  * `'key'` names it without claiming a field of a schema, as the object-map
  * format does for its property name.
  */
-export const KV_STRING_KEY_FIELD = 'key';
+const KV_STRING_KEY_FIELD = 'key';
 
 /** A parsed `KVStore` data file. */
 export interface KvStoreFile {

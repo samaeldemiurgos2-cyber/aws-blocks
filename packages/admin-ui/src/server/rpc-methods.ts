@@ -39,10 +39,10 @@ import type { ApiMethod, ApiMethodParam, DiscoveredBlock, RpcNamespace } from '.
  */
 
 /** Where the generated spec lives, relative to the project root. */
-export const SPEC_FILE_RELATIVE_PATH = join('cdk-blocks', 'blocks.spec.json');
+const SPEC_FILE_RELATIVE_PATH = join('cdk-blocks', 'blocks.spec.json');
 
 /** The block type whose methods are callable over JSON-RPC. */
-export const API_NAMESPACE_BLOCK_TYPE = 'ApiNamespace';
+const API_NAMESPACE_BLOCK_TYPE = 'ApiNamespace';
 
 /**
  * What a seed value is, in one sentence the UI can render verbatim.

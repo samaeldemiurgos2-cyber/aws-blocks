@@ -41,7 +41,7 @@ export type ProxyRules = {
  * (`/about` → `/about/index.html`) otherwise; a path with an extension is
  * looked up as-is.
  */
-export const STATIC_RESOLVE_JS = `function resolveIndex(uri, spa) {
+const STATIC_RESOLVE_JS = `function resolveIndex(uri, spa) {
   var seg = uri.substring(uri.lastIndexOf('/') + 1);
   if (spa) {
     return seg.indexOf('.') === -1 && uri.indexOf('/.well-known/') !== 0 ? '/index.html' : uri;

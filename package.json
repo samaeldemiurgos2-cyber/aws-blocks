@@ -147,8 +147,6 @@
     "husky": "^9.1.7",
     "jiti": "^2.7.0",
     "kysely": "^0.29.7",
-    "marked": "^18.1.1",
-    "marked-highlight": "^2.2.4",
     "md-to-pdf": "^5.2.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",

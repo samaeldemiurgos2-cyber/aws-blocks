@@ -48,7 +48,7 @@ import { baselinePath, checkBaseline, REBASELINE_ENV, rebaselineRequested } from
 import { keepProviderLogGroupsOwned } from './owned-log-group.js';
 
 /** Stack-root construct ids of the shared layer-2 resources. */
-export const GUARD_IDS = {
+const GUARD_IDS = {
 	resource: 'BlocksAuthPoolGuard',
 	function: 'BlocksAuthPoolGuardFn',
 	functionLogs: 'BlocksAuthPoolGuardLogs',
@@ -69,7 +69,7 @@ const LAMBDA = {
 } as const;
 
 /** The four service-immutable properties as `cfnPool` will synthesize them. */
-export function snapshotOfPool(cfnPool: cognito.CfnUserPool): PoolImmutables {
+function snapshotOfPool(cfnPool: cognito.CfnUserPool): PoolImmutables {
 	const stack = cdk.Stack.of(cfnPool);
 	return snapshotFromTemplate({
 		usernameAttributes: stack.resolve(cfnPool.usernameAttributes),
@@ -80,10 +80,10 @@ export function snapshotOfPool(cfnPool: cognito.CfnUserPool): PoolImmutables {
 }
 
 /** Warning id: a block's first-ever baseline records that it owns no pool. */
-export const FIRST_BASELINE_WITHOUT_POOL = '@aws-cdk-blocks/bb-auth:FirstBaselineWithoutPool';
+const FIRST_BASELINE_WITHOUT_POOL = '@aws-cdk-blocks/bb-auth:FirstBaselineWithoutPool';
 
 /** The warning text for {@link FIRST_BASELINE_WITHOUT_POOL}. */
-export function firstBaselineWithoutPool(fullId: string): string {
+function firstBaselineWithoutPool(fullId: string): string {
 	return (
 		`Auth '${fullId}': this is the block's first baseline, and it records no user pool owned by the block ` +
 		'(no pool-backed sign-in method, or `userPool` wraps one). If this stack previously had a user pool for this ' +

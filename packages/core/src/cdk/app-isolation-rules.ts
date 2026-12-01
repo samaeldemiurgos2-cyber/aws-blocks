@@ -26,7 +26,7 @@
  */
 
 /** The tag key CDK Blocks stamps with the app id (mirrors `BLOCKS_APP_TAG_KEY`). */
-export const APP_TAG_KEY = 'app';
+const APP_TAG_KEY = 'app';
 
 /**
  * `defaults.appIdentity.id`: lowercase letters and digits, starting with a letter, 1–10
@@ -152,7 +152,7 @@ export interface AppViolation {
  * queue, bucket or function named `<id>` or `<id>/…` is outside the app: the
  * boundary allows only `<id>-*` there, so the grant would be denied at runtime.
  */
-export function isUnderAppPrefix(name: string, id: string, service?: string): boolean {
+function isUnderAppPrefix(name: string, id: string, service?: string): boolean {
 	const n = name.startsWith('/') ? name.slice(1) : name;
 	if (n.startsWith(`${id}-`)) return true;
 	return service === 'ssm' && (n === id || n.startsWith(`${id}/`));
@@ -217,7 +217,7 @@ const WILDCARD_ONLY_SERVICES = new Set([
 const TOKEN = '\u0000';
 
 /** What a resolved `Resource` value names. */
-export type RenderedResource =
+type RenderedResource =
 	/** A reference to a resource in the same template (`Ref` to a resource, `Fn::GetAtt`): the app's own. */
 	| { kind: 'own' }
 	/** A string ARN; references to own resources inside it are {@link TOKEN}, pseudo parameters `*`. */
@@ -233,7 +233,7 @@ const OWN_INTRINSICS = new Set(['Fn::GetAtt']);
  * are the template's parameter names: a `Ref` to one is a value the deployer
  * supplies, so it's unresolvable, not "own".
  */
-export function renderResource(value: unknown, parameters: ReadonlySet<string> = new Set()): RenderedResource {
+function renderResource(value: unknown, parameters: ReadonlySet<string> = new Set()): RenderedResource {
 	if (typeof value === 'string') return { kind: 'arn', arn: value };
 	if (!value || typeof value !== 'object') return { kind: 'unresolvable' };
 	const obj = value as Record<string, unknown>;
@@ -1009,7 +1009,7 @@ function checkManagedPolicies(arns: unknown[], where: string): AppViolation[] {
 }
 
 /** The value of the `app` tag in a resolved `Tags` list, `undefined` when absent, `null` when not a literal. */
-export function appTagValue(tags: unknown): string | null | undefined {
+function appTagValue(tags: unknown): string | null | undefined {
 	for (const tag of asList(tags as unknown[] | undefined)) {
 		if (tag && typeof tag === 'object' && (tag as { Key?: unknown }).Key === APP_TAG_KEY) {
 			const value = (tag as { Value?: unknown }).Value;

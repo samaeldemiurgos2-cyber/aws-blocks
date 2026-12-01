@@ -134,7 +134,7 @@ function jsonArray(raw: string | undefined): unknown[] {
  *
  * @internal
  */
-export function parseAvailableChallenges(params: Record<string, string> | undefined): PreferredChallenge[] {
+function parseAvailableChallenges(params: Record<string, string> | undefined): PreferredChallenge[] {
 	const out: PreferredChallenge[] = [];
 	for (const v of jsonArray(params?.AVAILABLE_CHALLENGES)) {
 		if (v === 'PASSWORD' || v === 'EMAIL_OTP' || v === 'SMS_OTP' || v === 'WEB_AUTHN') out.push(v);
@@ -143,7 +143,7 @@ export function parseAvailableChallenges(params: Record<string, string> | undefi
 }
 
 /** Cognito MFA names (`SMS_MFA`, `SOFTWARE_TOKEN_MFA`, `EMAIL_OTP`) → `Auth`'s. @internal */
-export function parseMfaTypes(raw?: string): ('SMS' | 'TOTP' | 'EMAIL')[] {
+function parseMfaTypes(raw?: string): ('SMS' | 'TOTP' | 'EMAIL')[] {
 	const out: ('SMS' | 'TOTP' | 'EMAIL')[] = [];
 	for (const v of jsonArray(raw)) {
 		if (v === 'SMS_MFA') out.push('SMS');

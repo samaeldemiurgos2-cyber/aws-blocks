@@ -428,7 +428,7 @@ type EdgeTarget = 's3' | 'router' | 'api' | 'routerAsset';
  * default behavior: the additional behaviors an edge can have (as the
  * CloudFront door counts them, see `quota_budget.ts`).
  */
-export const MAX_EDGE_BEHAVIORS = AWS_DEFAULT_QUOTAS.cacheBehaviors - 1;
+const MAX_EDGE_BEHAVIORS = AWS_DEFAULT_QUOTAS.cacheBehaviors - 1;
 
 /** The path-pattern characters CloudFront accepts (and at most 255 of them). */
 const CLOUDFRONT_PATH_PATTERN = /^[A-Za-z0-9_\-.*$/~"'@:+&]{1,255}$/;

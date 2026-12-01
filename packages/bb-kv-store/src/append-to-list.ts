@@ -28,7 +28,7 @@ import {
 import { RESERVED_PREFIX, VALUE_ATTRIBUTE } from './ttl.js';
 
 /** @internal The messages of `appendToList`. The mock and the AWS runtime use the same text, byte for byte. */
-export const AppendToListMessages = {
+const AppendToListMessages = {
 	fieldNotString: (received: string) => `appendToList() field must be a non-empty string (received ${received})`,
 	fieldIsKey: (field: string) => `appendToList() cannot change '${field}': it is a key field of the store`,
 	fieldIsIndexKey: (field: string, index: string) =>

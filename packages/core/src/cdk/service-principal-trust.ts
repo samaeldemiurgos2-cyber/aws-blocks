@@ -553,7 +553,7 @@ function appOwnedKeyPolicyWarning(key: cdk.CfnResource, grant: UnscopedKeyPolicy
  *
  * @internal
  */
-export function addKmsKeyPolicyCheck(root: Construct): void {
+function addKmsKeyPolicyCheck(root: Construct): void {
 	forEachBlocksKmsKey(root, (key) => {
 		key.node.addValidation({
 			validate: () => {

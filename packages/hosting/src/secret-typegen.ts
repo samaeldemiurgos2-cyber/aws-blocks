@@ -47,10 +47,10 @@ import type { ValueKind } from './secret.js';
 export const DEFAULT_TYPEGEN_MODULES = ['@aws-cdk-blocks/hosting'];
 
 /** Default globs scanned for `secret()` / `config()` calls, relative to `cwd`. */
-export const DEFAULT_TYPEGEN_INCLUDE = ['cdk-blocks/**/*.{ts,tsx,mts,cts}', 'src/**/*.{ts,tsx,mts,cts}'];
+const DEFAULT_TYPEGEN_INCLUDE = ['cdk-blocks/**/*.{ts,tsx,mts,cts}', 'src/**/*.{ts,tsx,mts,cts}'];
 
 /** Default output path (relative to `cwd`) for the generated augmentation. */
-export const DEFAULT_TYPEGEN_OUT = '.cdk-blocks/hosting-values.d.ts';
+const DEFAULT_TYPEGEN_OUT = '.cdk-blocks/hosting-values.d.ts';
 
 /** A `secret()` / `config()` call whose key is not a string literal — skipped, reported. */
 export interface DynamicCallSite {
@@ -122,7 +122,7 @@ const VALUE_FNS: Record<string, ValueKind> = { secret: 'secret', config: 'config
  * `@aws-cdk-blocks/core/cdk`, which re-export the markers — or detection silently misses
  * the primary path.
  */
-export const DEFAULT_MARKER_MODULES = [
+const DEFAULT_MARKER_MODULES = [
 	'@aws-cdk-blocks/hosting',
 	'aws-cdk-blocks/cdk',
 	'aws-cdk-blocks',

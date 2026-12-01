@@ -77,7 +77,7 @@ export interface MockStateFixture {
 	captures: Record<string, MockStateCapture>;
 }
 
-export function readFixtureJson<T>(name: string): T {
+function readFixtureJson<T>(name: string): T {
 	return JSON.parse(readFileSync(join(FIXTURES_DIR, name), 'utf8')) as T;
 }
 
@@ -115,7 +115,7 @@ export interface FrozenSynth {
  * template holds this marker at its place. {@link frozenAuthCognitoSynths}
  * puts it back, so callers only ever see complete templates.
  */
-export const SHARED_RESOURCE_MARKER = '$sharedResources';
+const SHARED_RESOURCE_MARKER = '$sharedResources';
 
 export interface TemplatesFixtureFile {
 	$comment: string[];

@@ -192,7 +192,7 @@ export const packRulePaths = (paths: readonly string[], maxValues: number): stri
 /** The last listener rule priority: the header-checked catch-all of a locked ALB. */
 const CATCH_ALL_PRIORITY = 50000;
 /** The default quota of listener rules per Application Load Balancer (adjustable; the default rule not counted). */
-export const ALB_DEFAULT_RULE_QUOTA = 100;
+const ALB_DEFAULT_RULE_QUOTA = 100;
 
 export class AlbConstruct extends Construct {
   readonly loadBalancer: elbv2.ApplicationLoadBalancer;

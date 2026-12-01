@@ -53,7 +53,7 @@ import { encodeTriggerRejection } from './trigger-rejection.js';
 import type { UserCandidate } from './types.js';
 
 /** The PreSignUp trigger sources the trigger answers. */
-export const PRE_SIGN_UP_TRIGGER_SOURCES = [
+const PRE_SIGN_UP_TRIGGER_SOURCES = [
 	'PreSignUp_SignUp',
 	'PreSignUp_AdminCreateUser',
 	'PreSignUp_ExternalProvider',

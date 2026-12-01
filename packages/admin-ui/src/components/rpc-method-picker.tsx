@@ -86,7 +86,7 @@ export function qualifiedName(ref: MethodRef): string {
  * flag is set on the server side; an unrecognised spelling costs the badge, not
  * the method.
  */
-export function isSpecOnly(method: PlaygroundMethod): boolean {
+function isSpecOnly(method: PlaygroundMethod): boolean {
 	return method.origin === 'spec-only' || method.specOnly === true || method.source === 'spec-only';
 }
 
@@ -142,7 +142,7 @@ const SOURCE_BADGE: Record<MethodsSource, { label: string; variant: 'success' | 
  * either way: they come from the app's own source, which is why the forms below
  * say `userId` instead of `arg0`.
  */
-export function MethodsSourceNotice({
+function MethodsSourceNotice({
 	source,
 	methodsError,
 	namespaceCount,

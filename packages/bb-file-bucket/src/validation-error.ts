@@ -4,7 +4,7 @@
 import { ApiError } from '@aws-cdk-blocks/core';
 
 /** HTTP status a rejected request input maps to. */
-export const VALIDATION_FAILED_STATUS = 400;
+const VALIDATION_FAILED_STATUS = 400;
 
 /** The `error.name` of every request-input rejection thrown by FileBucket. */
 export const VALIDATION_FAILED = 'ValidationFailed';

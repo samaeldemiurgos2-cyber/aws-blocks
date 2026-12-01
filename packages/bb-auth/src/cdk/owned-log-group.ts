@@ -22,7 +22,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import type * as cr from 'aws-cdk-lib/custom-resources';
 
 /** Deny `logs:CreateLogGroup` to `fn`'s role. A no-op for a function without one. */
-export function denyLogGroupCreation(fn: lambda.IFunction): void {
+function denyLogGroupCreation(fn: lambda.IFunction): void {
 	fn.role?.addToPrincipalPolicy(
 		new iam.PolicyStatement({
 			effect: iam.Effect.DENY,
@@ -37,7 +37,7 @@ export function denyLogGroupCreation(fn: lambda.IFunction): void {
  * id `framework-onEvent`, CDK's `FRAMEWORK_ON_EVENT_HANDLER_NAME`). Throws if a
  * CDK upgrade renames it, so the deny can't silently stop applying.
  */
-export function providerFrameworkFunction(provider: cr.Provider): lambda.Function {
+function providerFrameworkFunction(provider: cr.Provider): lambda.Function {
 	const fn = provider.node.tryFindChild('framework-onEvent');
 	if (!(fn instanceof lambda.Function)) {
 		throw new Error(

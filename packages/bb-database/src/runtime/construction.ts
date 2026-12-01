@@ -153,7 +153,7 @@ export function checkLegacyClusterOptions(options: LegacyDatabaseClusterOptions 
 	}
 }
 
-export function isExistingClusterRef(value: unknown): value is ExistingClusterRef {
+function isExistingClusterRef(value: unknown): value is ExistingClusterRef {
 	return (
 		typeof value === 'object' &&
 		value !== null &&

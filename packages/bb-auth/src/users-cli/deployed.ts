@@ -75,7 +75,7 @@ interface TemplatePool {
 }
 
 /** The user pools the template creates, each with the groups that reference it. */
-export function poolsInTemplate(template: unknown): TemplatePool[] {
+function poolsInTemplate(template: unknown): TemplatePool[] {
 	const resources = isRecord(template) && isRecord(template.Resources) ? template.Resources : {};
 	const pools: TemplatePool[] = [];
 	for (const [logicalId, r] of Object.entries(resources)) {

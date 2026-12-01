@@ -23,7 +23,7 @@ export const REDACTED_MARKER = '\u2022\u2022\u2022redacted\u2022\u2022\u2022';
  * of a deliberate act, not as an error: a user who reads bullets as data loss
  * files a bug against the store instead of trusting the dashboard.
  */
-export const REDACTION_TITLE =
+const REDACTION_TITLE =
 	'Masked before it left the server. This value matched a credential shape (password hash, API key, token, secret), so the dashboard replaced it on the way out — the real value never reached your browser. The stored record still holds it.';
 
 /** Nodes at or below this depth start expanded; deeper ones start collapsed. */

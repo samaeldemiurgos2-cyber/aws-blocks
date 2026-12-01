@@ -330,7 +330,7 @@ installForwardedHeaders();
  * The environment SvelteKit's adapter sets so `getClientAddress()` reads the
  * rewritten `X-Forwarded-For` (`ADDRESS_HEADER`, `XFF_DEPTH=1`).
  */
-export const FORWARDED_CLIENT_ADDRESS_ENV: Readonly<Record<string, string>> = {
+const FORWARDED_CLIENT_ADDRESS_ENV: Readonly<Record<string, string>> = {
   ADDRESS_HEADER: 'x-forwarded-for',
   XFF_DEPTH: '1',
 };

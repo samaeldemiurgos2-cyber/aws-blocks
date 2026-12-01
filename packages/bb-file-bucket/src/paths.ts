@@ -27,13 +27,13 @@
 import { join } from 'node:path';
 
 /** Subdirectory holding file content, byte-identical to what was written. */
-export const CONTENT_DIR = 'content';
+const CONTENT_DIR = 'content';
 /** Subdirectory holding sidecar metadata JSON. */
-export const META_DIR = 'meta';
+const META_DIR = 'meta';
 /** Subdirectory holding version history, one directory per key. */
-export const VERSIONS_DIR = 'versions';
+const VERSIONS_DIR = 'versions';
 /** Sentinel filename marking a versioned key as deleted. */
-export const DELETE_MARKER = '__deleted__';
+const DELETE_MARKER = '__deleted__';
 /** Suffix for version metadata sidecars (internal namespace only). */
 const VERSION_META_SUFFIX = '.json';
 

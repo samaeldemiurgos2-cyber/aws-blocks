@@ -150,7 +150,7 @@ export const createAlarmTopicKey = (scope: Construct): Key => {
 };
 
 /** Stable id of the no-subscriber info; also its `acknowledgeInfo` id. */
-export const MONITORING_NO_SUBSCRIBER_INFO_ID =
+const MONITORING_NO_SUBSCRIBER_INFO_ID =
   '@aws-cdk-blocks/hosting:MonitoringAlarmTopicHasNoSubscribers';
 
 /**

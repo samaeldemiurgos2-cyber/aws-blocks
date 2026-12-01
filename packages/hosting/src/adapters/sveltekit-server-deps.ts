@@ -52,7 +52,7 @@ import { parse, type Options as ParseOptions } from 'acorn';
 import { LAMBDA_RUNTIME_SDK_PACKAGES } from './lambda-runtime-sdk.js';
 
 /** Name of the build-only Vite plugin that bundles the server's dependencies. */
-export const SVELTEKIT_BUNDLE_PLUGIN_NAME = 'aws-blocks:sveltekit-bundle-server-dependencies';
+const SVELTEKIT_BUNDLE_PLUGIN_NAME = 'aws-blocks:sveltekit-bundle-server-dependencies';
 
 // ---- bundling ----
 

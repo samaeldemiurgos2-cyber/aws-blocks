@@ -96,10 +96,10 @@ export const assetProxyEnvironment = (assets: { readonly bucket: IBucket; readon
  * synth size check measures compressed): text, JSON, JavaScript, XML, SVG,
  * web manifests.
  */
-export const COMPRESSIBLE_TYPE_RE = /^(text\/|image\/svg\+xml|application\/(json|javascript|xml|manifest\+json|[\w.+-]*\+(json|xml))\b)/i;
+const COMPRESSIBLE_TYPE_RE = /^(text\/|image\/svg\+xml|application\/(json|javascript|xml|manifest\+json|[\w.+-]*\+(json|xml))\b)/i;
 
 /** Files smaller than this are served uncompressed (gzip would not pay for its header). */
-export const MIN_COMPRESS_BYTES = 1024;
+const MIN_COMPRESS_BYTES = 1024;
 
 /** Options of the asset-proxy generators. */
 export type AssetProxyOptions = ProxyRules & {

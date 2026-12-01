@@ -277,7 +277,7 @@ const SUBCOMMANDS = ['set', 'list', 'remove', 'rm'] as const;
  * {@link runValueCli} applies them. `prefix` is the store prefix in effect.
  * @internal
  */
-export function valueCliHelp(kind: ValueKind, label: string, subcommand: string | undefined, prefix: string): string {
+function valueCliHelp(kind: ValueKind, label: string, subcommand: string | undefined, prefix: string): string {
 	const store = kind === 'secret' ? 'AWS Secrets Manager' : 'SSM Parameter Store (SecureString)';
 	const storeKind = storeForKind(kind);
 	const staged = secretStoreLocator('<KEY>', { prefix, store: storeKind, stage: '<name>' });

@@ -202,7 +202,7 @@ export function buildDoorInput(params: BuildDoorInputParams): DoorInput {
  * @returns the features; a field is present only when the app asked for it.
  * @internal Framework-only.
  */
-export function toDoorFeatures(settings: DoorFeatureSettings): DoorFeatures {
+function toDoorFeatures(settings: DoorFeatureSettings): DoorFeatures {
   const features: {
     -readonly [K in keyof DoorFeatures]: DoorFeatures[K];
   } = {};

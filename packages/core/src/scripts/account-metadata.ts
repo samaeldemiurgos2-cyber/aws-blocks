@@ -81,7 +81,7 @@ const MANAGED_ROLE_TRUSTED_SERVICE = 'account-access.amazonaws.com';
 const ASSUMED_ROLE_ARN = /^arn:[^:]+:sts::\d{12}:assumed-role\/([^/]+)\/[^/]+$/;
 
 /** Default clients: the AWS SDK, with one attempt and short timeouts. */
-export const sdkAccountMetadataClients: AccountMetadataClientFactory = async ({ region, profile, credentials }) => {
+const sdkAccountMetadataClients: AccountMetadataClientFactory = async ({ region, profile, credentials }) => {
 	// Loaded on demand, like the STS client, so that the dev server and mock tests never load them.
 	const [
 		{ AccountClient, GetAccountInformationCommand },

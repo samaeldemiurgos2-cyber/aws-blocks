@@ -26,7 +26,7 @@ export function colorEnabled(stream: OutputStream, env: NodeJS.ProcessEnv): bool
  * The value at a dotted `path` in `value`, or `undefined` when a segment is
  * missing. Array elements are addressed by index: `stopped.0.port`.
  */
-export function valueAtPath(value: unknown, path: string): unknown {
+function valueAtPath(value: unknown, path: string): unknown {
 	let current = value;
 	for (const segment of path.split('.')) {
 		if (current === null || typeof current !== 'object' || !Object.hasOwn(current, segment)) return undefined;

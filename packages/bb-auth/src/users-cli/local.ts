@@ -175,7 +175,7 @@ function holdersOf(
  * - `username` (`--username`): that username only.
  * - `email` (`--email`): the one user whose verified email it is.
  */
-export function resolveLocalUser(users: Record<string, unknown>, selector: UserSelector): ResolvedUser {
+function resolveLocalUser(users: Record<string, unknown>, selector: UserSelector): ResolvedUser {
 	const login = selector.value;
 	const display = (username: string, matchedBy: ResolvedUser['matchedBy']): ResolvedUser => {
 		const attributes = attributesOf(users[username]);

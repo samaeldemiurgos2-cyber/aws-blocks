@@ -26,7 +26,7 @@
  */
 
 /** Bumped when the snapshot shape changes; a guard that sees another version falls back to the live pool. */
-export const SNAPSHOT_VERSION = 1;
+const SNAPSHOT_VERSION = 1;
 
 /** One custom attribute as the template (or the live pool) declares it. `null` = not specified. */
 export interface CustomAttributeSnapshot {

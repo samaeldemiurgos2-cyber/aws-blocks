@@ -39,16 +39,16 @@ const CLOUDFRONT_ORIGIN_FACING_PREFIX_LIST = 'com.amazonaws.global.cloudfront.or
 const DIRECT_ORIGIN_READ_TIMEOUT = cdk.Duration.seconds(60);
 
 /** Synth-warning id emitted when a distribution routes container namespaces directly but has no web ACL. */
-export const DIRECT_ROUTES_WITHOUT_WAF_WARNING = 'blocks:api:direct-routes-without-waf';
+const DIRECT_ROUTES_WITHOUT_WAF_WARNING = 'blocks:api:direct-routes-without-waf';
 
 /** Synth-warning id emitted when container namespaces stay on the gateway because their VPC has no public subnets. */
-export const DIRECT_ROUTES_WITHOUT_PUBLIC_SUBNETS_WARNING = 'blocks:api:direct-routes-without-public-subnets';
+const DIRECT_ROUTES_WITHOUT_PUBLIC_SUBNETS_WARNING = 'blocks:api:direct-routes-without-public-subnets';
 
 /**
  * CloudFront's default quota of cache behaviors per distribution, the default
  * behavior included ("Cache behaviors per distribution", 75, adjustable).
  */
-export const DEFAULT_CACHE_BEHAVIOR_LIMIT = 75;
+const DEFAULT_CACHE_BEHAVIOR_LIMIT = 75;
 
 /**
  * The cache-behavior quota a distribution's direct routes are checked against,

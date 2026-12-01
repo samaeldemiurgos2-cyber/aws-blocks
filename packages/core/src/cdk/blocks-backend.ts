@@ -186,7 +186,7 @@ function infoIfDurableWithoutAccessLogging(scope: Construct, defaults: BlocksDef
  * routes.
  */
 /** Guide for apps scaffolded from older templates; linked from the missing-`defaults` error. */
-export const UPGRADE_GUIDE_URL =
+const UPGRADE_GUIDE_URL =
 	'https://github.com/aws-devtools-labs/aws-blocks/blob/main/docs/guides/upgrading-older-apps.md';
 
 /**

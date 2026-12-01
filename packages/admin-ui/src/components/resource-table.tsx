@@ -14,7 +14,7 @@ import type { ResourceInfo } from '@/contract/v1';
  * status badge means or which link a resource gets.
  */
 
-export function resourceStatusVariant(status?: string): 'success' | 'destructive' | 'warning' | 'outline' {
+function resourceStatusVariant(status?: string): 'success' | 'destructive' | 'warning' | 'outline' {
 	if (!status) return 'outline';
 	if (status.endsWith('FAILED')) return 'destructive';
 	if (status.includes('ROLLBACK') || status.endsWith('IN_PROGRESS')) return 'warning';

@@ -518,7 +518,7 @@ const ELF_MACHINE_X86_64 = 0x3e;
  * compiled for x86-64 — read from each file's ELF header (`e_machine` at byte
  * 18). Non-ELF files (e.g. darwin builds) are ignored.
  */
-export const findX64NativeModules = (bundle: string, limit = 5): string[] => {
+const findX64NativeModules = (bundle: string, limit = 5): string[] => {
   const found: string[] = [];
   let entries: string[];
   try {

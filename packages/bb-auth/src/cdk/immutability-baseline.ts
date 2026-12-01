@@ -71,7 +71,7 @@ export interface PoolState {
 }
 
 /** The on-disk baseline. */
-export interface PoolBaseline extends PoolState {
+interface PoolBaseline extends PoolState {
 	$comment: string;
 	/** The file-format version ({@link BASELINE_WRITE_VERSION} when this build writes it). */
 	version: number;
@@ -87,10 +87,10 @@ export interface PoolBaseline extends PoolState {
 }
 
 /** The `DESIGN.md` section an orphaned baseline points at. */
-export const RENAME_RUNBOOK = '"Renaming or removing an Auth block" in the @aws-cdk-blocks/bb-auth DESIGN.md';
+const RENAME_RUNBOOK = '"Renaming or removing an Auth block" in the @aws-cdk-blocks/bb-auth DESIGN.md';
 
 /** The removal guard written into the baseline of a block that owns its pool (`userPoolName` is the `fullId`). */
-export function poolRemovalGuard(fullId: string): BaselineRemovalGuard {
+function poolRemovalGuard(fullId: string): BaselineRemovalGuard {
 	return {
 		deletes: `the Cognito user pool '${fullId}' and every user in it`,
 		rebaselineEnv: REBASELINE_ENV,

@@ -291,7 +291,7 @@ function sendError(host: FederationRouteHost, ctx: BlocksContext, e: unknown): v
 // ── The callback dispatcher ─────────────────────────────────────────────────
 
 /** What the callback route does next. The `error` codes are on the wire for native SDKs. */
-export type CallbackResult =
+type CallbackResult =
 	| { kind: 'server-exchange' }
 	| { kind: 'relay'; redirectTo: string }
 	| { kind: 'relay-error'; redirectTo: string }
@@ -329,7 +329,7 @@ function relayRedirect(relay: string, params: Record<string, string>): string {
  *
  * @internal
  */
-export async function dispatchCallback(host: FederationRouteHost, ctx: BlocksContext): Promise<CallbackResult> {
+async function dispatchCallback(host: FederationRouteHost, ctx: BlocksContext): Promise<CallbackResult> {
 	const pending = hasPendingAuth(ctx, host.scope.fullId);
 	const params = ctx.request.url.searchParams;
 	const stateParam = params.get('state');

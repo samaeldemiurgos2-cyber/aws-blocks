@@ -19,10 +19,10 @@
  */
 
 /** CloudWatch namespace of the RPC error metric. */
-export const RPC_ERROR_METRIC_NAMESPACE = 'CDKBlocks';
+const RPC_ERROR_METRIC_NAMESPACE = 'CDKBlocks';
 
 /** Name of the RPC error metric. */
-export const RPC_ERROR_METRIC_NAME = 'RpcErrors';
+const RPC_ERROR_METRIC_NAME = 'RpcErrors';
 
 /** What the dispatcher knows about a failed RPC call. */
 export interface RpcErrorInfo {

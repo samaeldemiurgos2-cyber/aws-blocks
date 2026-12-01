@@ -251,7 +251,7 @@ export const createSecurityHeadersPolicy = (
  * {@link createSecurityHeadersPolicy}. Counts against the account's response
  * headers policy quota, so create it only when something must be removed.
  */
-export const createManagedEquivalentSecurityHeadersPolicy = (
+const createManagedEquivalentSecurityHeadersPolicy = (
   scope: Construct,
   id: string,
   removeHeaders: string[],

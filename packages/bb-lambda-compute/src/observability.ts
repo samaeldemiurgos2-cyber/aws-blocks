@@ -169,7 +169,7 @@ export function buildLoggingWidgets(logGroupName: string, region: string): IWidg
 
 // ── Trace widget (no L2 construct exists) ────────────────────────────────────
 
-export interface TraceWidgetProps {
+interface TraceWidgetProps {
 	title?: string;
 	functionName: string;
 	region: string;

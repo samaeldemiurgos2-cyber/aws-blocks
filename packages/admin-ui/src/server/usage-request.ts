@@ -17,10 +17,10 @@
 export const DEFAULT_RANGE_MINUTES = 7 * 24 * 60;
 
 /** Floor on a requested window: below this, CloudWatch has no finer resolution. */
-export const MIN_RANGE_MINUTES = 5;
+const MIN_RANGE_MINUTES = 5;
 
 /** Ceiling: CloudWatch retains metric data for 15 months. */
-export const MAX_RANGE_MINUTES = 15 * 30 * 24 * 60;
+const MAX_RANGE_MINUTES = 15 * 30 * 24 * 60;
 
 /**
  * Whether the caller consented to a PRICED call.

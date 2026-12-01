@@ -57,7 +57,7 @@ interface ValidationResult {
  * convenience only, and the UI says so: the server checks independently and its
  * answer is the one that counts.
  */
-export function validateRecordDraft(text: string, keyFields: string[]): ValidationResult {
+function validateRecordDraft(text: string, keyFields: string[]): ValidationResult {
 	const trimmed = text.trim();
 	if (trimmed.length === 0) {
 		return { ok: false, reason: 'Nothing to save yet — a record is a JSON object.' };
@@ -97,7 +97,7 @@ export function validateRecordDraft(text: string, keyFields: string[]): Validati
  * it is the key fields, present and empty, so the shape the store expects is
  * visible rather than something the user has to remember.
  */
-export function seedDraft(writeMode: WriteMode, keyFields: string[], record?: DataRecord): string {
+function seedDraft(writeMode: WriteMode, keyFields: string[], record?: DataRecord): string {
 	if (writeMode === 'edit' && record !== undefined) {
 		// `valueAsStored` when the reader transformed the value for display, so an
 		// edit round-trips what is actually on disk. Seeding from `value` rewrote a

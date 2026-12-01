@@ -16,7 +16,7 @@ import type { StubUser } from '../types.js';
 import { bearerAuthEnabled, federationRedirectPaths } from './contract.js';
 
 /** One route key, `'<METHOD> <path>'`, with `//` collapsed, no trailing `/` and a legacy `/aws-blocks` prefix canonicalized. */
-export function authRouteKey(method: 'GET' | 'POST', path: string): string {
+function authRouteKey(method: 'GET' | 'POST', path: string): string {
 	return `${method} ${canonicalBlocksPath(path.replace(/\/+/g, '/').replace(/\/$/, ''))}`;
 }
 

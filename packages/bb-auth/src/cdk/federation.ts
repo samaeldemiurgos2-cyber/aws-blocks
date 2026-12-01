@@ -105,7 +105,7 @@ function domainPrefixOverride(options: ResolvedAuthOptions): string | undefined 
 }
 
 /** The prefix to provision: the validated override, else {@link deriveDomainPrefix}. */
-export function resolveDomainPrefix(fullId: string, options: ResolvedAuthOptions): string {
+function resolveDomainPrefix(fullId: string, options: ResolvedAuthOptions): string {
 	return domainPrefixOverride(options) ?? deriveDomainPrefix(fullId);
 }
 
@@ -175,7 +175,7 @@ export interface HostedUiFederation {
  * invalid configuration fails with the reason, and also usable without a
  * compute (in-process tests).
  */
-export function validateHostedUiFederation(scope: BuildingBlockScope, options: ResolvedAuthOptions): IdpRegistration[] {
+function validateHostedUiFederation(scope: BuildingBlockScope, options: ResolvedAuthOptions): IdpRegistration[] {
 	validateFederationOptions(options);
 	resolveDomainPrefix(scope.fullId, options);
 	// Resolves each provider secret to its SSM name (`secretParameterName`).

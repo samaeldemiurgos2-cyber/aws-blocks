@@ -92,7 +92,7 @@ function numberClaim(claims: Record<string, unknown>, key: string): number {
  *
  * @internal
  */
-export function federatedProviderOfUsername(username: string, options: ResolvedAuthOptions): string | undefined {
+function federatedProviderOfUsername(username: string, options: ResolvedAuthOptions): string | undefined {
 	return federatedIdentityOfUsername(username, options)?.providerId;
 }
 

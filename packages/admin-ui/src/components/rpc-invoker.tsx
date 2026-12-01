@@ -80,7 +80,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
  * empty rather than guessing, because an invented value that looks official is
  * worse than a blank the user must fill in.
  */
-export function seedFieldText(param: PlaygroundParam): string {
+function seedFieldText(param: PlaygroundParam): string {
 	return paramSeed(param).text;
 }
 
@@ -91,7 +91,7 @@ export interface FieldParse {
 }
 
 /** Each field is JSON so any type is expressible — including null and objects. */
-export function parseField(text: string): FieldParse {
+function parseField(text: string): FieldParse {
 	const trimmed = text.trim();
 	if (trimmed.length === 0) {
 		return { ok: false, reason: 'is empty — enter a JSON value (use null if the method expects nothing there)' };

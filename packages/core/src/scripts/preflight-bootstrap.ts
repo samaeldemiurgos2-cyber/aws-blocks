@@ -25,7 +25,7 @@ import { REGION_CODE } from './deployment-target.js';
  */
 
 /** The qualifier of the default stack synthesizer (`DefaultStackSynthesizer.DEFAULT_QUALIFIER` in aws-cdk-lib). */
-export const DEFAULT_BOOTSTRAP_QUALIFIER = 'hnb659fds';
+const DEFAULT_BOOTSTRAP_QUALIFIER = 'hnb659fds';
 
 /** The qualifiers that the bootstrap template accepts. */
 const QUALIFIER = /^[A-Za-z0-9_-]{1,10}$/;
@@ -50,7 +50,7 @@ export interface BootstrapTarget {
 export type BootstrapVersionReader = (target: BootstrapTarget, name: string) => Promise<unknown>;
 
 /** Default reader: SSM GetParameter, with one attempt and short timeouts. */
-export const sdkBootstrapVersionReader: BootstrapVersionReader = async ({ region, profile, credentials }, Name) => {
+const sdkBootstrapVersionReader: BootstrapVersionReader = async ({ region, profile, credentials }, Name) => {
 	// Loaded on demand, like the STS client, so that the dev server and mock tests never load it.
 	const { SSMClient, GetParameterCommand } = await import('@aws-sdk/client-ssm');
 	const client = new SSMClient({

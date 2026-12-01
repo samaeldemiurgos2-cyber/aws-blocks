@@ -51,7 +51,7 @@ import type { AuthOptions } from '../types.js';
 export const TEST_REGION = 'us-east-1';
 export const TEST_POOL_ID = 'us-east-1_TestPool';
 export const TEST_CLIENT_ID = 'testclientid000000000000';
-export const ROOT_ID = 'harness-app';
+const ROOT_ID = 'harness-app';
 const ROOT: ScopeParent = { id: ROOT_ID };
 
 // ─────────────────────────────────────────────────────────────────────────────

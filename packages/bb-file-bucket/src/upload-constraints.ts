@@ -23,7 +23,7 @@ import type { FileBucketOptions, PutUrlOptions } from './types.js';
 import { validationFailed } from './validation-error.js';
 
 /** Content type signed into a presigned upload, and stored by `put()`, when the caller passes none. */
-export const DEFAULT_UPLOAD_CONTENT_TYPE = 'application/octet-stream';
+const DEFAULT_UPLOAD_CONTENT_TYPE = 'application/octet-stream';
 
 /**
  * An `allowedContentTypes` entry: a `type/subtype` media type or a `type/*`

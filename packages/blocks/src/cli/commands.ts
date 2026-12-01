@@ -394,7 +394,7 @@ function warnKeysOverrideProfile(ctx: Context, env: NodeJS.ProcessEnv): void {
 	);
 }
 
-export type DeployResult = Pick<LastDeploy, 'apiUrl' | 'url' | 'stack' | 'account' | 'region'> & {
+type DeployResult = Pick<LastDeploy, 'apiUrl' | 'url' | 'stack' | 'account' | 'region'> & {
 	/** Production only: whether `--wait-live` confirmed the new build live; null without `--wait-live`. */
 	live?: boolean | null;
 };
@@ -1187,7 +1187,7 @@ export async function generateTypes(ctx: Context, input: CommandInput): Promise<
  * The absolute path of a package's bin: from the app's own install first, then
  * from the dependencies of `aws-cdk-blocks`.
  */
-export function resolvePackageBin(root: string, packageName: string, bin: string): string | undefined {
+function resolvePackageBin(root: string, packageName: string, bin: string): string | undefined {
 	for (const from of [join(root, 'package.json'), fileURLToPath(import.meta.url)]) {
 		let entry: string;
 		try {
@@ -1278,7 +1278,7 @@ export function vendorize(ctx: Context, input: CommandInput): Promise<number> {
 	});
 }
 
-export interface HelpTarget {
+interface HelpTarget {
 	command: CommandSpec;
 	/** The tokens after the command, for a passthrough command: `set` in `npm run help secret set`. */
 	rest: string[];
@@ -1289,7 +1289,7 @@ export interface HelpTarget {
  * passthrough command are its own subcommands; after any other command they
  * are an unknown command.
  */
-export function helpTarget(tokens: readonly string[]): HelpTarget {
+function helpTarget(tokens: readonly string[]): HelpTarget {
 	const asked = tokens.join(' ');
 	for (let n = tokens.length; n > 0; n--) {
 		const path = tokens.slice(0, n).join(' ');

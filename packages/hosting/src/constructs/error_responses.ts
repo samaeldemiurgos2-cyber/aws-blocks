@@ -80,7 +80,7 @@ export function customErrorResponses(
  * `Cache-Control` (as do 404 and 414, which the SSR cache guard covers) and is
  * listed so that no server 5xx is cached.
  */
-export const SERVER_ERROR_STATUSES_NOT_CACHED: readonly number[] = [500, 501, 502, 503, 504];
+const SERVER_ERROR_STATUSES_NOT_CACHED: readonly number[] = [500, 501, 502, 503, 504];
 
 /**
  * The error responses of a distribution that fronts a server, with an error

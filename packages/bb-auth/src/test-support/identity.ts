@@ -24,7 +24,7 @@ export const BLOCK_PATH_PREFIX = 'TestStack/auth/';
  * changed, CloudFormation would delete every parameter it manages — the session
  * HMAC secret included, signing every user out.
  */
-export const SHARED_LOGICAL_IDS = ['BlocksSecretsBulk'];
+const SHARED_LOGICAL_IDS = ['BlocksSecretsBulk'];
 
 /**
  * The logical id of `AuthCognito`'s sessions table in the golden fixture (child
@@ -80,7 +80,7 @@ function physicalNameOf(type: string, props: Record<string, unknown> | undefined
 	return typeof value === 'string' ? value : value === undefined ? null : JSON.stringify(value);
 }
 
-export function pinnedResources(template: CfnTemplateJson): Record<string, PinnedResource> {
+function pinnedResources(template: CfnTemplateJson): Record<string, PinnedResource> {
 	const out: Record<string, PinnedResource> = {};
 	for (const [logicalId, resource] of Object.entries(template.Resources).sort(([a], [b]) => a.localeCompare(b))) {
 		const path = String(resource.Metadata?.['aws:cdk:path'] ?? '');

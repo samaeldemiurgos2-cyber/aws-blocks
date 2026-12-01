@@ -63,7 +63,7 @@ import { BLOCK_CATALOG } from './block-catalog.generated.js';
  */
 
 /** Files parsed per scan unless the caller raises it. Guards a pathological tree. */
-export const DEFAULT_MAX_FILES = 200;
+const DEFAULT_MAX_FILES = 200;
 
 /** Longest `configPreview` we keep; previews are for orientation, not for reading. */
 export const CONFIG_PREVIEW_LIMIT = 800;
