@@ -303,7 +303,7 @@ jobs:
         run: |
           set -euo pipefail
           MAVEN_SECRET=$(aws secretsmanager get-secret-value \
-            --secret-id awsmobilesdk/android/sonatype_central_portal \
+            --secret-id cdkblocks/kotlin/upload-token \
             --query SecretString --output text)
           mask() {
             while IFS= read -r line; do
