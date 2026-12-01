@@ -83,3 +83,47 @@ describe('createDispatcher: result field', () => {
     });
   }
 });
+
+describe('createDispatcher: context.response.send', () => {
+  const sendBackend = {
+    api: new ApiNamespace(scope, 'api', (context) => ({
+      async sendsValue(): Promise<string> {
+        context.response.send('sent');
+        return 'returned';
+      },
+      async sendsNull(): Promise<string> {
+        context.response.send(null);
+        return 'returned';
+      },
+      async sendsFalsy(): Promise<string> {
+        context.response.send(0);
+        return 'returned';
+      },
+      async sendsUndefined(): Promise<string> {
+        context.response.send(undefined);
+        return 'returned';
+      },
+    })),
+  };
+  const dispatch = createDispatcher(sendBackend);
+
+  it('answers with the sent body instead of the return value', async () => {
+    const response = await dispatch(rpcRequest('api.sendsValue'));
+    assert.deepStrictEqual(JSON.parse(response.body), { jsonrpc: '2.0', result: 'sent', id: 1 });
+  });
+
+  it('answers null when the method sends null and returns a value', async () => {
+    const response = await dispatch(rpcRequest('api.sendsNull'));
+    assert.deepStrictEqual(JSON.parse(response.body), { jsonrpc: '2.0', result: null, id: 1 });
+  });
+
+  it('answers a falsy sent body instead of the return value', async () => {
+    const response = await dispatch(rpcRequest('api.sendsFalsy'));
+    assert.deepStrictEqual(JSON.parse(response.body), { jsonrpc: '2.0', result: 0, id: 1 });
+  });
+
+  it('answers null when the method sends undefined and returns a value', async () => {
+    const response = await dispatch(rpcRequest('api.sendsUndefined'));
+    assert.deepStrictEqual(JSON.parse(response.body), { jsonrpc: '2.0', result: null, id: 1 });
+  });
+});

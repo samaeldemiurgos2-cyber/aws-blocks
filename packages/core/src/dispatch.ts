@@ -345,6 +345,9 @@ export function createDispatcher(backend: unknown, options: DispatcherOptions = 
         let responseStatus = 200;
         responseHeaders = new Headers(rpcHeaders);
         let responseBody: any;
+        // Tracked apart from the body so that `send(null)` (or `send(undefined)`)
+        // still replaces the method's return value: `null` is a body, not "unset".
+        let bodySent = false;
 
         const context = {
           request: {
@@ -360,7 +363,7 @@ export function createDispatcher(backend: unknown, options: DispatcherOptions = 
             headers: responseHeaders,
             get status() { return responseStatus; },
             set status(code: number) { responseStatus = code; },
-            send: (body: any) => { responseBody = body; },
+            send: (body: any) => { responseBody = body; bodySent = true; },
           },
         };
 
@@ -389,7 +392,8 @@ export function createDispatcher(backend: unknown, options: DispatcherOptions = 
         const result = await runHandler(`${apiNamespace}.${method}`, () => apiMethod(...args));
         // JSON.stringify drops an `undefined` result, and a JSON-RPC 2.0 success
         // response must carry `result`, so a `Promise<void>` method answers `null`.
-        const value = responseBody ?? result ?? null;
+        // A body passed to `context.response.send()` wins over the return value.
+        const value = (bodySent ? responseBody : result) ?? null;
         trace?.result?.(apiNamespace, method, value);
 
         return {
