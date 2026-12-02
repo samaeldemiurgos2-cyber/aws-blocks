@@ -17,16 +17,17 @@ import {
 const NotAuthorized = 'NotAuthorizedException';
 
 const ENV = process.env.BLOCKS_TEST_ENV || 'local';
-const isSandbox = ENV === 'sandbox' || ENV === 'production';
+// Sandbox only: these tests create and delete users with the Cognito admin API,
+// which must never run against a production pool.
+const isSandbox = ENV === 'sandbox';
 
-// Cognito pool IDs from CDK outputs. These are provisioned during sandbox deploy
-// and must be extracted from the deployed stack. For now, we'll skip sandbox tests
-// if these aren't available (admin BB doesn't exist yet).
+// Cognito pool IDs of the deployed sandbox stack. Nothing exports them yet, so
+// each suite below skips until its variable is set by hand or by CI.
 const COGNITO_POOL_ID = process.env.TEST_AUTHC_POOL_ID;
 const COGNITO_MFA_POOL_ID = process.env.TEST_AUTHC_MFA_POOL_ID;
 
 // AWS SDK client for admin operations (AdminCreateUser, AdminSetUserPassword, etc.)
-const cognitoClient = isSandbox && COGNITO_POOL_ID
+const cognitoClient = isSandbox && (COGNITO_POOL_ID || COGNITO_MFA_POOL_ID)
 	? new CognitoIdentityProviderClient({
 			region: process.env.AWS_REGION || 'us-east-1',
 			credentials: undefined, // Uses AWS_PROFILE env var
@@ -105,7 +106,7 @@ async function adminAddUserToGroup(poolId: string, username: string, groupName: 
 }
 
 export function authCognitoSandboxTests(getApi: () => typeof apiType) {
-	describe('Auth (authC) Sandbox', { skip: !isSandbox || !COGNITO_POOL_ID || 'sandbox not deployed or pool ID not set' }, () => {
+	describe('Auth (authC) Sandbox', { skip: isSandbox && COGNITO_POOL_ID ? false : 'needs BLOCKS_TEST_ENV=sandbox and TEST_AUTHC_POOL_ID' }, () => {
 		// ── Sign-in with admin-created user ──────────────────────────────────
 
 		describe('signIn (admin-created user)', () => {
@@ -282,7 +283,7 @@ export function authCognitoSandboxTests(getApi: () => typeof apiType) {
 
 	// ── Phase D + E: MFA round-trip (authCMfa pool) ─────────────────────
 
-	describe('Auth (authCMfa) MFA Sandbox', { skip: !isSandbox || !COGNITO_MFA_POOL_ID || 'sandbox MFA pool not deployed' }, () => {
+	describe('Auth (authCMfa) MFA Sandbox', { skip: isSandbox && COGNITO_MFA_POOL_ID ? false : 'needs BLOCKS_TEST_ENV=sandbox and TEST_AUTHC_MFA_POOL_ID' }, () => {
 		describe('TOTP round-trip', () => {
 			test('setUpTOTP + verifyTOTPSetup + updateMFAPreference enables TOTP', async () => {
 				const api = getApi();

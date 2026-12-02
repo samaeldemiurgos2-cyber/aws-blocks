@@ -10,7 +10,7 @@
     "synth": "cdk synth --quiet",
     "deploy": "cdk deploy --require-approval never --outputs-file ./cdk.outputs.json",
     "destroy": "cdk destroy --force",
-    "test": "echo 'Tests run via test:mock / test:synth / test:e2e (deploy first)'",
+    "test": "npm run build -w @guide/bb-queue && tsx --test test/mock.test.ts test/synth.test.ts",
     "test:mock": "tsx --test test/mock.test.ts",
     "test:synth": "tsx --test test/synth.test.ts",
     "test:e2e": "tsx --test test/e2e.test.ts"
