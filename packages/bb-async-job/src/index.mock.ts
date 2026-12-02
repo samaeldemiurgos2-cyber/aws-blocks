@@ -10,7 +10,6 @@ import type {
 	AsyncJobOptions,
 	SubmitOptions,
 	BatchSubmitResult,
-	AsyncJobState,
 	AsyncJobStatus,
 	WaitUntilCompleteOptions,
 } from './types.js';
