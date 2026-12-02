@@ -41,17 +41,17 @@ class NonIdentifierNamesGoldenTest {
 
         val decoded = BlocksJson.decodeFromString(SampleTypeX.serializer(), payload)
 
-        decoded.`run { error("x") } || id` shouldBe "ab"
+        decoded.runErrorXId shouldBe "ab"
         decoded.`$` shouldBe "dollar"
-        decoded.`${x}` shouldBe "template"
+        decoded.x shouldBe "template"
         decoded.y shouldBe "interpolation"
         decoded.unnamed shouldBe "comment"
-        decoded.`q"uote` shouldBe "quote"
-        decoded.`s'ingle` shouldBe "single"
+        decoded.qUote shouldBe "quote"
+        decoded.sIngle shouldBe "single"
         decoded.semiColon shouldBe "semi"
         decoded.backTick shouldBe "tick"
         decoded.newLine shouldBe "newline"
-        decoded.`with space` shouldBe 3
+        decoded.withSpace shouldBe 3
         decoded.`9lives` shouldBe true
         decoded.kind shouldBe SampleTypeX.Kind.SpAce
         json(BlocksJson.encodeToString(SampleTypeX.serializer(), decoded)) shouldBe json(payload)
@@ -87,7 +87,7 @@ class NonIdentifierNamesGoldenTest {
         val removed = BlocksJson.decodeFromString(serializer, remove)
 
         created shouldBe Ns.DoAction.Input.CreAte(tiTle = "hello")
-        removed shouldBe Ns.DoAction.Input.ReMove(`${id}` = "42")
+        removed shouldBe Ns.DoAction.Input.ReMove(id = "42")
         json(BlocksJson.encodeToString(serializer, created)) shouldBe json(create)
         json(BlocksJson.encodeToString(serializer, removed)) shouldBe json(remove)
     }

@@ -92,14 +92,42 @@ class EnumConstantNamingTest : FunSpec({
     test("a value DEX can't hold is rebuilt, even though Kotlin could") {
         // d8 rejects these: "Field name 'C#' cannot be represented in dex format". Kotlin itself
         // compiles the backticked form, so only an Android build catches it.
-        val source = generate(enumParamSpec("c#", "a+b", "sign in", "e\u00a0f"))
+        val source = generate(
+            enumParamSpec(
+                "c#", "a+b", "sign in", "e\u00a0f", "zero\u200bwidth", "end\ufff0",
+                "ogham\u1680space", "math\u205fspace", "wide\u3000space", "bom\ufeffmark",
+            ),
+        )
 
         source shouldContain "C"
         source shouldContain "@SerialName(\"c#\")"
         source shouldContain "AB"
         source shouldContain "SignIn"
         source shouldContain "EF"
+        source shouldContain "ZeroWidth"
+        source shouldContain "End"
+        source shouldContain "OghamSpace"
+        source shouldContain "MathSpace"
+        source shouldContain "WideSpace"
+        source shouldContain "BomMark"
         source shouldNotContain "`"
+    }
+
+    test("a rebuilt value that opens with a digit keeps its underscore") {
+        // `1-week` is declarable as `1Week` (backticked); `1 week` isn't, so it's synthesized as
+        // `_1Week` rather than taking `1Week` and pushing `1-week` to `1Week2`.
+        val source = generate(enumParamSpec("1 week", "30 days", "4K HDR", "18+", "1-week", "1.0", "16:9", "10"))
+
+        source shouldContain "@SerialName(\"1 week\")\n      _1Week"
+        source shouldContain "@SerialName(\"30 days\")\n      _30Days"
+        source shouldContain "@SerialName(\"4K HDR\")\n      _4kHdr"
+        source shouldContain "@SerialName(\"18+\")\n      _18"
+        source shouldContain "@SerialName(\"1-week\")\n      `1Week`"
+        source shouldNotContain "1Week2"
+        // `1.0` and `16:9` aren't declarable in Kotlin at all, so they take their words, as on main.
+        source shouldContain "@SerialName(\"1.0\")\n      `10`"
+        source shouldContain "@SerialName(\"16:9\")\n      `169`"
+        source shouldContain "@SerialName(\"10\")\n      `102`"
     }
 
     test("a value keeps the name the spec wrote when an identifier can hold it") {
