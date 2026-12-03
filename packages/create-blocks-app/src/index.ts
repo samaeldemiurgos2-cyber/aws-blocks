@@ -123,7 +123,7 @@ export function resolveStampedVersions(cliPkg: { devDependencies?: Record<string
     if (typeof range !== 'string' || range === '' || range === '*') {
       throw new Error(
         `Internal error: create-blocks-app lists ${name} with the range "${range}", which pins nothing. ` +
-        'This is a bug, please report it at https://github.com/aws-devtools-labs/aws-blocks/issues',
+        'This is a bug, please report it at https://github.com/aws/cdk-blocks/issues',
       );
     }
     versions[name] = range;
@@ -131,7 +131,7 @@ export function resolveStampedVersions(cliPkg: { devDependencies?: Record<string
   if (Object.keys(versions).length === 0) {
     throw new Error(
       `Internal error: create-blocks-app lists no ${UMBRELLA_PKG} or @aws-cdk-blocks/* devDependencies, so it cannot pin the versions it scaffolds. ` +
-      'This is a bug, please report it at https://github.com/aws-devtools-labs/aws-blocks/issues',
+      'This is a bug, please report it at https://github.com/aws/cdk-blocks/issues',
     );
   }
   return versions;
@@ -155,7 +155,7 @@ export function stampBlocksVersions(deps: Record<string, string> | undefined, ve
     if (!stamp) {
       throw new Error(
         `Internal error: create-blocks-app has no version to pin ${name} to. ` +
-        'This is a bug, please report it at https://github.com/aws-devtools-labs/aws-blocks/issues',
+        'This is a bug, please report it at https://github.com/aws/cdk-blocks/issues',
       );
     }
     deps[name] = stamp;
@@ -1257,7 +1257,7 @@ async function integrateWithExistingProject(targetDir: string, templateName = 'd
 
 /** The guide section with the TypeScript steps below, also for apps scaffolded before templates split their tsconfig. */
 const TYPESCRIPT_STEPS_URL =
-  'https://github.com/aws-devtools-labs/aws-blocks/blob/main/docs/guides/upgrading-older-apps.md#keep-node-types-out-of-the-frontend';
+  'https://github.com/aws/cdk-blocks/blob/main/docs/guides/upgrading-older-apps.md#keep-node-types-out-of-the-frontend';
 
 /** The dependencies of a project's package.json. */
 interface PackageDeps {
