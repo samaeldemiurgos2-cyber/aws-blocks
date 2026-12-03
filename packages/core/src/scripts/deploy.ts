@@ -22,7 +22,8 @@ import { resolveDeploymentTarget } from './deployment-target.js';
 import { trackCommand } from '../telemetry/trackCommand.js';
 import { getCdkTelemetryEnv, getFrameworkSinkEnv } from './cdk-telemetry-env.js';
 import { runStreaming, buildCdkDeployArgs, buildCdkSynthArgs, formatDeploySignal } from './deploy-stream.js';
-import { topLevelStackNodes } from './sandbox.js';
+import { inVerifiedAccount, topLevelStackNodes } from './sandbox.js';
+import { failedCreateClients, reportFailedCreateLeftovers } from './failed-create.js';
 import { generateDeployClient } from './deploy-client-codegen.js';
 import { createDeployRecorder } from './deploy-history.js';
 import { type InvalidationProbe, waitForLiveBuild, type WaitForLiveResult } from './wait-live.js';
@@ -583,6 +584,16 @@ async function runDeploy(options: DeployOptions) {
       // `console.error(error)`.
       if (phase !== 'bootstrap') cdkOutput.printRetained();
       console.log('\n❌ Deployment failed.');
+      // A first deploy that failed and rolled back keeps the resources with a RETAIN removal
+      // policy, in no stack, and the next deploy fails on their names: say which ones, and how
+      // to delete them. Its own AWS calls go only to the account the credential check verified.
+      if (phase === 'deploy') {
+        await reportFailedCreateLeftovers({
+          stacks: topLevelStackNodes(assemblyDir).filter((stack) => inVerifiedAccount(stack, verified?.account)),
+          clients: () => failedCreateClients(options.projectRoot),
+          invocation: options.invocation,
+        });
+      }
       registerFrameworkFromSink(frameworkSink);
       throw error;
     } finally {

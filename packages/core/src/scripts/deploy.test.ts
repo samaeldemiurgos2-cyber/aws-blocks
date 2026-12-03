@@ -366,6 +366,40 @@ await replace(moduleUrl('wait-live'), {
     return { live: true, attempts: 1, elapsedMs: 0, reason: 'live' };
   },
 });
+// What CloudFormation has of the stacks after a deploy that failed, and the reads the deploy made of it.
+// ROLLED_BACK: the first create of the app stack rolled back and kept the Aurora cluster it had created.
+const stackReads = [];
+let stackClientsClosed = 0;
+await replace(moduleUrl('failed-create'), {
+  failedCreateClients: async () => ({
+    region: 'eu-west-1',
+    cfnFor: (region) => ({
+      send: async (command) => {
+        const name = command.input.StackName;
+        stackReads.push(command.constructor.name + ' ' + name + ' ' + region);
+        // CDK deploys the monitoring stack after the app stack: the failed deploy never created it.
+        if (name.includes('CfMonitoring')) throw new Error('Stack with id ' + name + ' does not exist');
+        if (command.constructor.name === 'DescribeStacksCommand') {
+          const StackStatus = process.env.ROLLED_BACK ? 'ROLLBACK_COMPLETE' : 'UPDATE_ROLLBACK_COMPLETE';
+          return { Stacks: [{ StackId: 'stack-id-of-demo-prod', StackStatus }] };
+        }
+        return {
+          StackEvents: [
+            {
+              LogicalResourceId: 'mainAuroraCluster',
+              ResourceType: 'AWS::RDS::DBCluster',
+              ResourceStatus: 'DELETE_SKIPPED',
+              PhysicalResourceId: 'demo-prod-demo-main',
+            },
+          ],
+        };
+      },
+    }),
+    destroy: () => {
+      stackClientsClosed++;
+    },
+  }),
+});
 const { deploy } = await import(moduleUrl('deploy'));
 `;
   const onDeployed = `${prelude}
@@ -437,6 +471,12 @@ if (process.env.UNBOOTSTRAPPED) {
 assertTidy();
 `;
   const failure = `${prelude}
+const printed = [];
+const print = console.log;
+console.log = (...args) => {
+  printed.push(args.join(' '));
+  print(...args);
+};
 await assert.rejects(deploy({ cdkAppPath: 'unused', projectRoot: process.cwd() }), new RegExp(process.env.FAIL + ' failed'));
 // A failed deploy still leaves its synth in the output directory; a synth that wrote no
 // manifest leaves the earlier one there.
@@ -444,6 +484,21 @@ assert.equal(published(), process.env.FAIL === 'deploy' ? 1 : 0);
 assert.deepEqual(cdkSteps, process.env.FAIL === 'deploy' ? ['synth', 'deploy'] : ['synth']);
 // The shared outputs document is the other deploy's still: only a deploy that succeeded replaces it.
 assert.deepEqual(sharedOutputs(), theirs);
+if (process.env.FAIL === 'deploy' && process.env.VERIFIED) {
+  // After a failed cdk deploy, each stack is read in its own Region; only a stack whose first create rolled back has its events read.
+  const appStack = ['DescribeStacksCommand demo-prod eu-west-1'];
+  if (process.env.ROLLED_BACK) appStack.push('DescribeStackEventsCommand stack-id-of-demo-prod eu-west-1');
+  assert.deepEqual(stackReads, [...appStack, 'DescribeStacksCommand demo-prod-CfMonitoring-0a1b2c3d us-east-1']);
+  assert.equal(stackClientsClosed, 1);
+} else {
+  // A failed synth changed no stack, and without a verified account the deploy makes no AWS call of its own.
+  assert.deepEqual(stackReads, []);
+}
+// After the failure banner: the cluster that the rollback kept, by name, in the Region of its stack.
+const output = printed.join('\\n');
+const kept = output.indexOf('aws rds describe-db-clusters --region eu-west-1 --db-cluster-identifier demo-prod-demo-main');
+assert.equal(kept !== -1, Boolean(process.env.FAIL === 'deploy' && process.env.VERIFIED && process.env.ROLLED_BACK), output);
+if (kept !== -1) assert.ok(output.indexOf('Deployment failed.') < kept, output);
 assertTidy();
 `;
 
@@ -484,6 +539,15 @@ assertTidy();
       run(failure, { FAIL: step });
     });
   }
+
+  it('names the resources that the rollback of a failed first deploy kept', () => {
+    run(failure, { FAIL: 'deploy', VERIFIED: '1', ROLLED_BACK: '1' });
+  });
+
+  it('names no kept resource after a failed update, and reads no stack after a failed synth', () => {
+    run(failure, { FAIL: 'deploy', VERIFIED: '1' });
+    run(failure, { FAIL: 'synth', VERIFIED: '1', ROLLED_BACK: '1' });
+  });
 
   it('stops before it generates or builds anything while another command of the checkout synthesizes', () => {
     run(`${prelude}
