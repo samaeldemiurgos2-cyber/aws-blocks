@@ -6,6 +6,7 @@ import assert from 'node:assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { fileURLToPath } from 'url';
 import semver from 'semver';
 import {
   VERIFIED_NITRO_RANGE,
@@ -17,6 +18,7 @@ import {
 } from './nitro.js';
 import { IPX_LAMBDA_HANDLER_SOURCE, IPX_LAMBDA_PACKAGE_JSON } from './ipx_lambda_template.js';
 import { looksLikeSvg } from './ipx_allowlist.js';
+import { getProjectPackageInfo } from './shared/package_info.js';
 
 /**
  * Regression tests for the Nitro adapter internals that have caused
@@ -232,6 +234,135 @@ void describe('patchNitroHandlerForApiGateway', () => {
   });
 });
 
+/**
+ * The patcher rewrites request-shape expressions in Nitro's aws-lambda
+ * handlers by pattern, so a Nitro release that words them differently leaves
+ * the handler unpatched without an error. These tests take the handlers from
+ * the nitropack installed for the Nuxt test app (the one the Hosting E2E
+ * deploys), patch them, and call them with the event of each door.
+ */
+void describe('patchNitroHandlerForApiGateway — the installed nitropack handlers', () => {
+  const nuxtTestApp = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../../../test-apps/hosting-ssr-nuxt',
+  );
+  // Bytes that are not valid UTF-8: decoding them to a string loses them.
+  const bytes = Buffer.from([0xff, 0xfe, 0x00, 0x80, 0x41]);
+
+  type LocalCall = { url: string; method: string; body: unknown };
+  type Handler = (event: unknown, second: unknown, third: unknown) => Promise<unknown>;
+
+  let tmp: string;
+  let restoreStderr: () => void;
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nitro-installed-'));
+    const original = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (() => true) as typeof process.stderr.write;
+    restoreStderr = () => {
+      process.stderr.write = original;
+    };
+  });
+  afterEach(() => {
+    restoreStderr();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  /**
+   * Patch `file` as it would sit in a built server bundle and return the
+   * handler it exports, with Nitro's runtime replaced by stubs that record
+   * what the handler passes to `nitroApp.localCall`.
+   */
+  const patchedHandler = (file: string): { handler: Handler; calls: LocalCall[] } => {
+    const nitropack = getProjectPackageInfo('nitropack', nuxtTestApp);
+    assert.ok(nitropack, `nitropack is not installed for ${nuxtTestApp}; run npm ci at the repo root`);
+    const bundle = path.join(tmp, 'chunks', 'nitro', 'nitro.mjs');
+    fs.mkdirSync(path.dirname(bundle), { recursive: true });
+    fs.copyFileSync(path.join(nitropack.rootPath, 'dist/presets/aws-lambda/runtime', file), bundle);
+    patchNitroHandlerForApiGateway(tmp);
+
+    const calls: LocalCall[] = [];
+    const stubs: Record<string, unknown> = {
+      useNitroApp: () => ({
+        localCall: async (call: LocalCall) => {
+          calls.push(call);
+          return { status: 200, headers: {}, body: '' };
+        },
+      }),
+      withQuery: (input: string) => input,
+      normalizeLambdaIncomingHeaders: (headers: unknown) => headers,
+      normalizeLambdaOutgoingHeaders: () => ({}),
+      normalizeLambdaOutgoingBody: async () => ({ type: 'text', body: '' }),
+      normalizeCookieHeader: () => [],
+    };
+    const importRe = /import\s*(?:\{([\s\S]*?)\}\s*from\s*)?"[^"]+";/g;
+    const source = fs.readFileSync(bundle, 'utf-8');
+    const names = Array.from(source.matchAll(importRe)).flatMap((match) =>
+      (match[1] ?? '')
+        .split(',')
+        .map((name) => name.trim())
+        .filter(Boolean),
+    );
+    for (const name of names) {
+      assert.ok(
+        name in stubs,
+        `${file} of nitropack@${nitropack.version} imports ${name}, which this test does not stub: ` +
+          'the handler changed, so check the patcher against it',
+      );
+    }
+    const body = source
+      .replace(importRe, '')
+      .replace('export async function handler', 'async function handler')
+      .replace('export const handler', 'const handler');
+    const awslambda = {
+      streamifyResponse: (fn: unknown) => fn,
+      HttpResponseStream: { from: (stream: unknown) => stream },
+    };
+    const handler = new Function(...names, 'awslambda', `${body}\nreturn handler;`)(
+      ...names.map((name) => stubs[name]),
+      awslambda,
+    ) as Handler;
+    return { handler, calls };
+  };
+
+  const events = [
+    {
+      door: 'a REST API (payload 1.0)',
+      event: { path: '/api/upload', httpMethod: 'POST', requestContext: { httpMethod: 'POST' } },
+      method: 'POST',
+    },
+    {
+      door: 'an ALB Lambda target',
+      event: { path: '/api/upload', httpMethod: 'PUT', requestContext: { elb: {} } },
+      method: 'PUT',
+    },
+    {
+      door: 'payload 2.0 (HTTP API, Function URL)',
+      event: { rawPath: '/api/upload', requestContext: { http: { method: 'PATCH' } } },
+      method: 'PATCH',
+    },
+  ];
+
+  for (const file of ['aws-lambda.mjs', 'aws-lambda-streaming.mjs']) {
+    for (const { door, event, method } of events) {
+      void it(`${file}: gives the app the path, method and body bytes of ${door}`, async () => {
+        const { handler, calls } = patchedHandler(file);
+        // The second argument is the context of the buffered handler and the
+        // response stream of the streaming one.
+        await handler(
+          { ...event, headers: {}, body: bytes.toString('base64'), isBase64Encoded: true },
+          { write: () => true, end: () => undefined },
+          {},
+        );
+        assert.strictEqual(calls.length, 1);
+        assert.strictEqual(calls[0].url, '/api/upload');
+        assert.strictEqual(calls[0].method, method);
+        assert.ok(Buffer.isBuffer(calls[0].body), 'a base64 body must reach the app as bytes, not a string');
+        assert.deepStrictEqual(calls[0].body, bytes);
+      });
+    }
+  }
+});
+
 void describe('warnIfNitroOutOfRange', () => {
   let tmp: string;
   let stderrChunks: string[];
@@ -269,6 +400,15 @@ void describe('warnIfNitroOutOfRange', () => {
 
   void it('does NOT warn when nitropack is in the verified range', () => {
     writeNitropack('2.13.0');
+    warnIfNitroOutOfRange(tmp);
+    assert.ok(
+      !stderrChunks.join('').includes('outside the version range'),
+      `unexpected warning; stderr: ${stderrChunks.join('')}`,
+    );
+  });
+
+  void it('does NOT warn for nitropack 2.14, the Nitro that Nuxt 4.7 installs', () => {
+    writeNitropack('2.14.0');
     warnIfNitroOutOfRange(tmp);
     assert.ok(
       !stderrChunks.join('').includes('outside the version range'),

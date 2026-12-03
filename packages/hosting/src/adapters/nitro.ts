@@ -153,12 +153,12 @@ const SWR_STALE_WINDOW_SECONDS = 31536000;
 /**
  * Verified Nitro version range. The aws-lambda handler patcher
  * (`patchNitroHandlerForApiGateway`) and the dep-store materializer
- * have been exercised against Nitro 2.10–2.13; the range below
+ * have been exercised against Nitro 2.10–2.14; the range below
  * encodes that. Exported for the X.1 cross-adapter version-pin test.
  *
  * "Verified" means **believed compatible**, not tested against every
  * release. The upper bound is the next minor we have NOT validated
- * (`<2.14.0`) rather than the whole 2.x line (`<3.0.0`): a breaking
+ * (`<2.15.0`) rather than the whole 2.x line (`<3.0.0`): a breaking
  * change can land in a minor, and a too-wide range would overstate the
  * compatibility we've actually confirmed. Bump the ceiling in lockstep
  * with verifying a new minor.
@@ -172,7 +172,7 @@ const SWR_STALE_WINDOW_SECONDS = 31536000;
  * warns (not throws) on zero patches; the version warning is what flags an
  * unverified nitropack so a genuine signature drift is investigated.
  */
-export const VERIFIED_NITRO_RANGE = '>=2.10.0 <2.14.0';
+export const VERIFIED_NITRO_RANGE = '>=2.10.0 <2.15.0';
 
 /**
  * Warn when the installed `nitropack` is outside {@link VERIFIED_NITRO_RANGE}.

@@ -38,6 +38,7 @@ import {
   VERIFIED_OPENNEXT_RANGE,
 } from './nextjs.js';
 import { VERIFIED_NITRO_RANGE } from './nitro.js';
+import { getProjectPackageInfo } from './shared/package_info.js';
 import { VERIFIED_ASTRO_RANGE } from './astro.js';
 import { VERIFIED_SVELTEKIT_RANGE } from './sveltekit.js';
 
@@ -103,6 +104,23 @@ void describe('adapter version pins (X.1)', () => {
     assert.strictEqual(
       pkg.devDependencies?.['@opennextjs/aws'],
       `~${OPENNEXT_FALLBACK_VERSION}`,
+    );
+  });
+
+  void it('covers the nitropack the Nuxt test app installs', () => {
+    // The Nuxt Hosting E2E deploys with this nitropack, so it is the version
+    // the adapter is checked against on every change. A dependency update
+    // that takes it past the range fails here until the range follows.
+    const nuxtTestApp = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../../../test-apps/hosting-ssr-nuxt',
+    );
+    const version = getProjectPackageInfo('nitropack', nuxtTestApp)?.version;
+    assert.ok(version, `nitropack is not installed for ${nuxtTestApp}; run npm ci at the repo root`);
+    assert.ok(
+      semver.satisfies(version, VERIFIED_NITRO_RANGE),
+      `test-apps/hosting-ssr-nuxt installs nitropack@${version}, outside VERIFIED_NITRO_RANGE (${VERIFIED_NITRO_RANGE}). ` +
+        'Check that the Nuxt Hosting E2E passes with it, then widen the range in nitro.ts.',
     );
   });
 });
