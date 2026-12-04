@@ -98,9 +98,10 @@ jobs:
       # nuxt, nuxt-buffered and sveltekit legs), and other PRs' runs delete
       # theirs in the same accounts. So each leg uses the account
       # `account-offset` after the PR's own (see .github/actions/e2e-slot),
-      # spreading every run's deletes over three accounts. The offsets put at
-      # most two 2-API legs on one account, and the fewest REST APIs (4,
-      # against 7 and 5) on offset 0, which also takes the PR's Sandbox,
+      # spreading every run's deletes, and its CloudFront Function creates,
+      # over every account. The offsets put at most two of a run's REST APIs
+      # on one account (one 2-API leg, or two 1-API legs), and only
+      # astro-default404 on offset 0, which also takes the PR's Sandbox,
       # Production, Telemetry and Compute Smoke stacks.
       # A leg's offset must stay fixed: changing it moves the leg's stack to
       # another account, and the old account's cleanup-stacks.yml leg then
@@ -117,7 +118,7 @@ jobs:
           - framework: spa
             app-dir: test-apps/hosting-spa
             script: test:e2e:hosting-spa
-            account-offset: 1
+            account-offset: 5
           # The same SPA suite behind the regional ALB door (HOSTING_FRONT_DOOR),
           # then a redeploy of the kept sandbox. The other built-in doors are
           # covered by template tests and run as follow-up lanes.
@@ -125,7 +126,7 @@ jobs:
             app-dir: test-apps/hosting-spa
             script: test:e2e:hosting-spa
             front-door: alb
-            account-offset: 2
+            account-offset: 5
           - framework: nextjs
             app-dir: test-apps/hosting-ssr
             script: test:e2e:hosting-ssr
@@ -137,7 +138,7 @@ jobs:
           - framework: astro
             app-dir: test-apps/hosting-ssr-astro
             script: test:e2e:hosting-ssr-astro
-            account-offset: 2
+            account-offset: 6
           - framework: astro-default404
             app-dir: test-apps/hosting-ssr-astro-default404
             script: test:e2e:hosting-ssr-astro-default404
@@ -145,28 +146,28 @@ jobs:
           - framework: sveltekit
             app-dir: test-apps/hosting-ssr-sveltekit
             script: test:e2e:hosting-ssr-sveltekit
-            account-offset: 0
+            account-offset: 4
           - framework: preview
             app-dir: test-apps/hosting-preview
             script: test:e2e:hosting-preview
-            account-offset: 1
+            account-offset: 6
           # Same suite with the SSR server on AWS Lambda Web Functions
           # (compute.type: 'web-function'); the app reads HOSTING_COMPUTE_TYPE.
           - framework: sveltekit-web-function
             app-dir: test-apps/hosting-ssr-sveltekit
             script: test:e2e:hosting-ssr-sveltekit
             compute-type: web-function
-            account-offset: 2
+            account-offset: 7
           - framework: nextjs-web-function
             app-dir: test-apps/hosting-ssr
             script: test:e2e:hosting-ssr
             compute-type: web-function
-            account-offset: 0
+            account-offset: 7
           - framework: nuxt-web-function
             app-dir: test-apps/hosting-ssr-nuxt
             script: test:e2e:hosting-ssr-nuxt
             compute-type: web-function
-            account-offset: 1
+            account-offset: 8
           # The nuxt suite with `awsLambda.streaming` left unset (Nitro's
           # default; the app reads HOSTING_NITRO_STREAMING), so the server is
           # a buffered handler behind the CloudFront door.
@@ -174,7 +175,7 @@ jobs:
             app-dir: test-apps/hosting-ssr-nuxt
             script: test:e2e:hosting-ssr-nuxt
             nitro-streaming: 'off'
-            account-offset: 1
+            account-offset: 3
     env:
       BLOCKS_STACK_SUFFIX: pr-${{ github.event.pull_request.number || github.run_id }}-${{ matrix.framework }}
       HOSTING_COMPUTE_TYPE: ${{ matrix.compute-type || 'lambda' }}

@@ -7,7 +7,7 @@ Infrastructure for CI that is deployed once and not torn down between test runs:
 
 ## Persistent test VPCs
 
-The VPCs are persistent because a VPC takes 2–3 minutes to create, its deletion can fail while Lambda ENIs linger for 10–20 minutes, and concurrent CI runs that each create a VPC hit the VPCs-per-Region quota. That quota is 5 by default; the E2E pool accounts request 20 (step 4 of [More E2E accounts](#more-e2e-accounts)).
+The VPCs are persistent because a VPC takes 2–3 minutes to create, its deletion can fail while Lambda ENIs linger for 10–20 minutes, and concurrent CI runs that each create a VPC hit the VPCs-per-Region quota. That quota is 5 by default; the E2E pool accounts request 20 (step 5 of [More E2E accounts](#more-e2e-accounts)).
 
 ### Stacks
 
@@ -126,7 +126,7 @@ GITHUB_OIDC_PROVIDER_ARN=arn:aws:iam::<e2e-account-id>:oidc-provider/token.actio
   npm run deploy:oidc
 ```
 
-Add the `RoleArn` output to the `AWS_ROLE_ARNS` secret (step 5 of
+Add the `RoleArn` output to the `AWS_ROLE_ARNS` secret (step 6 of
 [More E2E accounts](#more-e2e-accounts)).
 
 ### Agent bench (account 1)
@@ -164,9 +164,9 @@ can't assume `blocks-github-e2e` and jobs in `e2e` can't assume
 PR E2E jobs are spread over a pool of E2E accounts, all behind the same `e2e`
 GitHub environment. `.github/actions/e2e-slot` maps each PR to one account (PR
 number mod the number of accounts); runs without a PR use account 1. The E2E
-Hosting legs add a fixed per-leg offset (0 to 2) to the PR number, so one
-run's Hosting stacks, and their REST API deletes (one every 30 seconds per
-account), use three accounts. Every pool
+Hosting legs add a fixed per-leg offset (0 to 8) to the PR number, so one
+run's Hosting stacks, their REST API deletes (one every 30 seconds per
+account) and their CloudFront Function creates use every account. Every pool
 account runs this stack unchanged, so every account's role has the same
 permissions and trusts the same `e2e` environment. The pool spreads quota; it
 does not separate the accounts from each other, so give every pool account the
@@ -182,17 +182,30 @@ To add an account:
    as in account 1. The role can only read `blocks/supabase-e2e-*` in that
    region.
 3. Verify the `E2E_FROM_EMAIL` address as an SES identity in `us-east-1`.
-4. Request the same quota increases as the other accounts, in `us-east-1`:
+   SES mails a confirmation link to that address; the identity works once it
+   is clicked.
+4. Activate the Bedrock models the E2E apps call, as for the bench above:
+   invoke each one once as a principal that can subscribe (the account's
+   Admin console role), because the test functions can only invoke.
+   `test-apps/comprehensive` calls Claude Sonnet 4.6, Opus 4.8 and Haiku 4.5
+   (the `BedrockModels` presets) and Titan Text Embeddings V2 (its
+   KnowledgeBase). Isengard accounts don't submit the Anthropic use case
+   form: Bedrock rejects it with `Internal Accounts should not submit use case
+   details`.
+5. Request the same quota increases as the other accounts, in `us-east-1`:
    VPCs per Region (20), Internet gateways per Region (20), Cognito rate of
    UserRead requests (240) and IAM roles per account (3000, which
    `cleanup-stacks.yml` warns against). Edge-optimized REST APIs stay at 120;
    that limit can't be raised, which is why the pool exists.
-5. Append the new `RoleArn` to the `AWS_ROLE_ARNS` secret, a JSON array in pool
+6. Append the new `RoleArn` to the `AWS_ROLE_ARNS` secret, a JSON array in pool
    order (account 1 first). Set it in the `e2e` environment and as a Dependabot
    secret (Dependabot runs only get Dependabot secrets).
-6. Raise `E2E_ACCOUNTS` in `.github/actions/e2e-slot`. `cleanup-stacks.yml`
+7. Raise `E2E_ACCOUNTS` in `.github/actions/e2e-slot`. `cleanup-stacks.yml`
    builds one cleanup leg per account from that count, and its legs fail if
-   `AWS_ROLE_ARNS` has a different length.
+   `AWS_ROLE_ARNS` has a different length. `scripts/ci/e2e-slot.test.mjs`
+   asserts the count, and that the E2E Hosting legs' `account-offset` values
+   in `pr-e2e-hosting.yml` cover every account, so spread them over the new
+   ones in the same change.
 
 Changing the count moves most open PRs to a different account. Their old
 stacks stay behind, and the cleanup leg of the old account removes them. Before

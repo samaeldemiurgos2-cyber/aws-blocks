@@ -44,16 +44,16 @@ function slot(prNumber, offset = action.inputs.offset.default) {
 
 describe('e2e-slot', () => {
 	it('maps a PR to PR number mod the pool size', () => {
-		assert.equal(ACCOUNTS, 3, 'update the cases below for the new pool size');
-		assert.deepEqual(slot('1203'), { status: 0, index: '0', account: '1', accounts: '3' });
-		assert.deepEqual(slot('1204'), { status: 0, index: '1', account: '2', accounts: '3' });
+		assert.equal(ACCOUNTS, 9, 'update the cases below for the new pool size');
+		assert.deepEqual(slot('1206'), { status: 0, index: '0', account: '1', accounts: '9' });
+		assert.deepEqual(slot('1207'), { status: 0, index: '1', account: '2', accounts: '9' });
 	});
 
 	it('adds the offset before the mod', () => {
-		assert.equal(slot('1203', '2').index, '2');
-		assert.equal(slot('1204', '2').index, '0');
-		assert.equal(slot('1204', '5').index, '0');
-		assert.equal(slot('1203', '08').index, '2'); // decimal, not octal
+		assert.equal(slot('1206', '2').index, '2');
+		assert.equal(slot('1213', '2').index, '0');
+		assert.equal(slot('1207', '17').index, '0');
+		assert.equal(slot('1206', '08').index, '8'); // decimal, not octal
 	});
 
 	it('uses account 1, plus the offset, without a PR', () => {

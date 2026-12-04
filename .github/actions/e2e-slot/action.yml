@@ -33,7 +33,7 @@ runs:
         # cleanup-stacks.yml matrix is built from it, and cleanup runs fail if
         # AWS_ROLE_ARNS (e2e environment and Dependabot secrets) has a
         # different length.
-        E2E_ACCOUNTS: '3'
+        E2E_ACCOUNTS: '9'
         PR_NUMBER: ${{ github.event.pull_request.number }}
         OFFSET: ${{ inputs.offset }}
       run: |
