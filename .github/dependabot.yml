@@ -78,6 +78,12 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # Next.js 16.5 fails the OpenNext 4.1 build (`Could not resolve
+      # "@next/safe-image-optimization-wasm32"`), and test-apps/hosting-ssr pins
+      # @opennextjs/aws ~4.1.14. Remove this rule together with the one in the
+      # templates entry when OpenNext moves to 4.2.2 (opennextjs/opennextjs-aws#1384).
+      - dependency-name: "next"
+        versions: [">=16.5.0"]
     versioning-strategy: increase
     groups:
       aws-sdk:
@@ -148,6 +154,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # The nextjs template stays on Next.js 16.4 (~16.4.3) until it moves to
+      # @opennextjs/aws 4.2.2, as in the root entry.
+      - dependency-name: "next"
+        versions: [">=16.5.0"]
     groups:
       templates:
         patterns:
