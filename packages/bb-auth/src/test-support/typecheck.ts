@@ -7,6 +7,7 @@
  * through the workspace `node_modules` exactly as an app's would.
  */
 
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,11 @@ export function writeFiles(dir: string, files: Record<string, string>): string[]
  * bundler resolution, default conditions → the mock entry's types). Returns
  * the formatted diagnostics; empty means it compiles.
  */
-export function typecheck(rootFiles: readonly string[], paths: Record<string, string[]> = {}): string[] {
+export function typecheck(
+	rootFiles: readonly string[],
+	paths: Record<string, string[]> = {},
+	createHost: (options: ts.CompilerOptions) => ts.CompilerHost = ts.createCompilerHost,
+): string[] {
 	const options: ts.CompilerOptions = {
 		strict: true,
 		noEmit: true,
@@ -56,11 +61,51 @@ export function typecheck(rootFiles: readonly string[], paths: Record<string, st
 		esModuleInterop: true,
 		...(Object.keys(paths).length > 0 ? { paths } : {}),
 	};
-	const program = ts.createProgram(rootFiles, options);
+	const program = ts.createProgram(rootFiles, options, createHost(options));
 	return ts.getPreEmitDiagnostics(program).map((d) => {
 		const msg = ts.flattenDiagnosticMessageText(d.messageText, '\n');
 		if (!d.file || d.start === undefined) return msg;
 		const { line, character } = d.file.getLineAndCharacterOfPosition(d.start);
 		return `${d.file.fileName.slice(PACKAGE_DIR.length + 1)}:${line + 1}:${character + 1} ${msg}`;
 	});
+}
+
+/** Share declaration parses between snippets in one suite, never Programs, resolutions, or diagnostics. */
+export function createSnippetChecker() {
+	const registry = ts.createDocumentRegistry(ts.sys.useCaseSensitiveFileNames, ts.sys.getCurrentDirectory());
+	let previous: (() => void)[] = [];
+	const dispose = () => {
+		for (const release of previous) release();
+		previous = [];
+	};
+	function check(files: readonly string[], paths: Record<string, string[]> = {}) {
+		const current: (() => void)[] = [];
+		try {
+			const diagnostics = typecheck(files, paths, (options) => {
+				const host = ts.createCompilerHost(options);
+				const read = host.getSourceFile;
+				host.getSourceFile = (name, format, onError, fresh) => {
+					if (fresh || typeof format === 'number' || !/\.d\.[cm]?ts$/i.test(name)) {
+						return read(name, format, onError, fresh);
+					}
+					const text = host.readFile(name);
+					if (text === undefined) return undefined;
+					const version = createHash('sha256').update(text).digest('hex');
+					const snapshot = ts.ScriptSnapshot.fromString(text);
+					const source = registry.acquireDocument(name, options, snapshot, version, ts.ScriptKind.TS, format);
+					current.push(() => registry.releaseDocument(name, options, ts.ScriptKind.TS, format.impliedNodeFormat));
+					return source;
+				};
+				return host;
+			});
+			// Retain just this check's declarations until the next check acquires what it needs.
+			dispose();
+			previous = current;
+			return diagnostics;
+		} catch (error) {
+			for (const release of current) release();
+			throw error;
+		}
+	}
+	return { check, dispose };
 }

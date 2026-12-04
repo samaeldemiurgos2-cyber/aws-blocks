@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import ts from 'typescript';
-import { PACKAGE_DIR, REPO_ROOT, removeScratch, scratchDir, typecheck, writeFiles } from './test-support/typecheck.js';
+import { createSnippetChecker, PACKAGE_DIR, REPO_ROOT, removeScratch, scratchDir, writeFiles } from './test-support/typecheck.js';
 
 /** The docs that show an app with two `Auth` blocks; pending changesets are scanned too (they are consumed on release). */
 const DOCS = [
@@ -78,8 +78,10 @@ function asModule(code: string): string {
 }
 
 describe('two-block snippets load in the mock runtime', () => {
+	const { check: typecheck, dispose } = createSnippetChecker();
 	const dirs: string[] = [];
 	after(() => {
+		dispose();
 		for (const d of dirs) removeScratch(d);
 	});
 

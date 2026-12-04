@@ -13,7 +13,7 @@ import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { PACKAGE_DIR, removeScratch, scratchDir, typecheck, writeFiles } from './test-support/typecheck.js';
+import { createSnippetChecker, PACKAGE_DIR, removeScratch, scratchDir, writeFiles } from './test-support/typecheck.js';
 
 interface Recipe {
 	readonly title: string;
@@ -41,8 +41,10 @@ function readRecipes(): Recipe[] {
 }
 
 describe('README recipes compile', () => {
+	const { check: typecheck, dispose } = createSnippetChecker();
 	const dirs: string[] = [];
 	after(() => {
+		dispose();
 		for (const d of dirs) removeScratch(d);
 	});
 
