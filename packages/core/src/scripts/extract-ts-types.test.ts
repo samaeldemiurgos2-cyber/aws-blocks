@@ -5,7 +5,7 @@
  * Tests for extract-ts-types.ts — verifies that `new ApiNamespace(...)`
  * calls and indirect calls (e.g., auth.createApi()) produce proper type info.
  */
-import { describe, it } from 'node:test';
+import { before, describe, it } from 'node:test';
 import assert from 'node:assert';
 import { CodegenTagError, describeOrWarn, extractMethodTypes, extractSkipCodegenMethods, type JsonSchema } from './extract-ts-types.js';
 import { writeFileSync, mkdirSync, rmSync } from 'fs';
@@ -1662,28 +1662,35 @@ describe('extractMethodTypes — warnings of a named type reused from the cache'
 });
 
 describe('extractMethodTypes — tuples', () => {
-	function tupleTypes(source: string) {
+	let types: ReturnType<typeof extractMethodTypes>;
+	before(() => {
 		const dir = createTempProject({
 			'tsconfig.json': JSON.stringify({
 				compilerOptions: { target: 'ESNext', module: 'ESNext', moduleResolution: 'bundler', strict: true },
 			}),
-			'index.ts': `${API_NS_MOCK}\n${source}`,
+			'index.ts': `
+				${API_NS_MOCK}
+				interface Where { between?: [start: string, end: string] }
+				interface Point { x: number; y: number }
+				export const api = new ApiNamespace(null, 'api', () => ({
+					async coords(range: [number, number]): Promise<[number, number, string]> { return [0, 0, '']; },
+					async query(where: Where, pair: readonly [string, boolean]): Promise<void> {},
+					async page(cursor: [string, number?]): Promise<void> {},
+					async log(entry: [string, ...number[]], tags: [...string[], string], none: []): Promise<void> {},
+					async segment(): Promise<[Point, Point]> { return [{ x: 0, y: 0 }, { x: 1, y: 1 }]; },
+				}));
+			`,
 		});
 		try {
-			return extractMethodTypes(join(dir, 'index.ts'));
+			types = extractMethodTypes(join(dir, 'index.ts'));
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
-	}
+	});
 
 	// OpenRPC 1.3.2 schemas are JSON Schema draft-07, where `items: false` allows no elements at all: a
 	// fixed tuple is closed by `maxItems` instead.
 	it('describes a fixed tuple positionally (prefixItems), not as an object with "0", "1" and length', () => {
-		const types = tupleTypes(`
-			export const api = new ApiNamespace(null, 'api', () => ({
-				async coords(range: [number, number]): Promise<[number, number, string]> { return [0, 0, '']; },
-			}));
-		`);
 		const method = types.get('api.coords');
 		assert.ok(method);
 		assert.deepStrictEqual(method.params[0]?.schema, {
@@ -1701,12 +1708,6 @@ describe('extractMethodTypes — tuples', () => {
 	});
 
 	it('describes a readonly tuple, named members and a tuple nested in an object the same way', () => {
-		const types = tupleTypes(`
-			interface Where { between?: [start: string, end: string] }
-			export const api = new ApiNamespace(null, 'api', () => ({
-				async query(where: Where, pair: readonly [string, boolean]): Promise<void> {},
-			}));
-		`);
 		const method = types.get('api.query');
 		assert.ok(method);
 		const between: JsonSchema = {
@@ -1726,11 +1727,6 @@ describe('extractMethodTypes — tuples', () => {
 	});
 
 	it('counts optional elements in maxItems only, and describes them as nullable', () => {
-		const types = tupleTypes(`
-			export const api = new ApiNamespace(null, 'api', () => ({
-				async page(cursor: [string, number?]): Promise<void> {},
-			}));
-		`);
 		assert.deepStrictEqual(types.get('api.page')?.params[0]?.schema, {
 			type: 'array',
 			prefixItems: [{ type: 'string' }, { oneOf: [{ type: 'number' }, { type: 'null' }] }],
@@ -1740,11 +1736,6 @@ describe('extractMethodTypes — tuples', () => {
 	});
 
 	it('describes a tuple with a rest element as an array of its element types', () => {
-		const types = tupleTypes(`
-			export const api = new ApiNamespace(null, 'api', () => ({
-				async log(entry: [string, ...number[]], tags: [...string[], string], none: []): Promise<void> {},
-			}));
-		`);
 		const params = types.get('api.log')?.params;
 		assert.deepStrictEqual(params?.[0]?.schema, {
 			type: 'array',
@@ -1756,12 +1747,6 @@ describe('extractMethodTypes — tuples', () => {
 	});
 
 	it('keeps a named type in a tuple, so it is hoisted like any other use', () => {
-		const types = tupleTypes(`
-			interface Point { x: number; y: number }
-			export const api = new ApiNamespace(null, 'api', () => ({
-				async segment(): Promise<[Point, Point]> { return [{ x: 0, y: 0 }, { x: 1, y: 1 }]; },
-			}));
-		`);
 		const result = types.get('api.segment')?.returnType;
 		assert.strictEqual(result?.prefixItems?.length, 2);
 		assert.strictEqual(result?.prefixItems?.[0]?.title, 'Point');
