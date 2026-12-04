@@ -21,6 +21,37 @@ import {
 } from './test-support/auth-store-races.js';
 
 describe('auth-state store races: named scenarios', () => {
+	test('a request queued by a long promise chain is explored before the run settles', async () => {
+		await scenario(
+			{
+				initial: { a: null },
+				ops: [
+					{
+						label: 'deferred sign-in',
+						ns: 'a',
+						steps: [
+							{
+								name: 'schedule',
+								run(r) {
+									// No I/O or timers: the request is already scheduled, but not yet in world.pending.
+									let chain = Promise.resolve();
+									for (let i = 0; i < 512; i++) chain = chain.then(() => {});
+									void chain.then(() =>
+										r.submit('a', { action: 'signIn', username: 'alice', password: 'ok' }, false),
+									);
+								},
+							},
+						],
+					},
+				],
+			},
+			(r) =>
+				getAuthStateSnapshot(r.api('a'))?.user?.username === 'a:alice'
+					? undefined
+					: 'the run settled before the sign-in response was delivered',
+		);
+	});
+
 	test('a page mounted signed in; the session expires; signing in again returns an MFA step, and the step is shown', {
 		timeout: 120_000,
 	}, async () => {

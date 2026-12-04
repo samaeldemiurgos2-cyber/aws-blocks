@@ -54,6 +54,7 @@
 
 import assert from 'node:assert';
 import { describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { Window } from 'happy-dom';
 import type { AuthAction, AuthState, AuthUser } from '../index.js';
 import type { AuthActionInput, AuthStateApi } from '../ui.js';
@@ -112,11 +113,11 @@ const otherTab = new BroadcastChannelShim('blocks-auth');
 
 /**
  * Let pending promise continuations run (no timers involved). The store's
- * longest chain is a few hops; `explore` flushes deeper before it calls a run
- * settled, so a chain longer than `ticks` cannot hide.
+ * longest chain is a few hops; `explore` waits a full event-loop turn before
+ * it calls a run settled, so a longer chain cannot hide.
  */
-async function flush(ticks = 12) {
-	for (let i = 0; i < ticks; i++) await Promise.resolve();
+async function flush() {
+	for (let i = 0; i < 12; i++) await Promise.resolve();
 }
 
 // ---------------------------------------------------------------------------
@@ -710,7 +711,9 @@ async function explore(cfg: RunConfig, inspect?: (r: Run) => void, deadline = Nu
 			}
 			let events = run.enabled();
 			if (events.length === 0) {
-				await flush(200);
+				// All modeled I/O is scheduler-controlled. Let already-queued promise chains
+				// drain, then include any re-reads they enqueued before declaring this path done.
+				await setImmediate();
 				events = run.enabled();
 				if (events.length === 0) break;
 			}
@@ -1018,4 +1021,4 @@ export async function scenario(cfg: Omit<RunConfig, 'mode'>, expect: (r: Run) =>
 
 export const signUp: AuthActionInput = { action: 'signUp', username: 'alice', password: 'pw' };
 
-export { type Run, type RunConfig, assertAllHeld, describeState, explore, getAuthStateSnapshot, initials, modes, ops };
+export { assertAllHeld, describeState, explore, getAuthStateSnapshot, initials, modes, ops, type Run, type RunConfig };
