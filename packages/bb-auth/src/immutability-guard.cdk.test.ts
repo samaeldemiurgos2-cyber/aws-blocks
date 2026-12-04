@@ -349,10 +349,16 @@ describe('permitted changes pass both layers', () => {
 describe('each service-immutable property is refused by both layers', () => {
 	for (const [name, scenario] of Object.entries(GUARDED)) {
 		describe(name, () => {
-			let failed: GuardSynthResult | undefined;
+			let failed: { result: GuardSynthResult; baselineFile: string; pristine: string } | undefined;
 			let rebaselined: { result: GuardSynthResult; dir: string } | undefined;
 			const synthFailing = () => {
-				failed ??= synthGuarded({ build: asBuild(scenario.build), appDir: deployedAppDir() });
+				if (!failed) {
+					const dir = deployedAppDir();
+					const baselineFile = defaultBaselineFile(dir);
+					const pristine = readFileSync(baselineFile, 'utf8');
+					const result = synthGuarded({ build: asBuild(scenario.build), appDir: dir });
+					failed = { result, baselineFile, pristine };
+				}
 				return failed;
 			};
 			/** The same change with the escape hatch — gives layer 2 the variant template. */
@@ -372,7 +378,7 @@ describe('each service-immutable property is refused by both layers', () => {
 			};
 
 			test('layer 1: synth fails, naming the property, old → new, why, and the remedy', () => {
-				const result = synthFailing();
+				const { result } = synthFailing();
 				assert.strictEqual(result.ok, false, 'synth must fail');
 				assert.match(
 					result.stderr,
@@ -385,11 +391,13 @@ describe('each service-immutable property is refused by both layers', () => {
 			});
 
 			test('layer 1: the baseline is left untouched by the failed synth', () => {
-				synthFailing();
-				const dir = deployedAppDir();
-				const pristine = readFileSync(defaultBaselineFile(dir), 'utf8');
-				synthGuarded({ build: asBuild(scenario.build), appDir: dir });
-				assert.strictEqual(readFileSync(defaultBaselineFile(dir), 'utf8'), pristine);
+				const { result, baselineFile, pristine } = synthFailing();
+				assert.strictEqual(result.ok, false, 'synth must fail');
+				assert.strictEqual(
+					readFileSync(baselineFile, 'utf8'),
+					pristine,
+					`failed synth must leave the baseline unchanged: ${baselineFile}`,
+				);
 			});
 
 			test('escape hatch: BLOCKS_AUTH_REBASELINE=<fullId> passes and rewrites the baseline', () => {

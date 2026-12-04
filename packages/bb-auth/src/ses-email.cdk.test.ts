@@ -31,9 +31,15 @@ function poolOf(synth: SynthesizedAuth): CfnResourceJson {
 
 const SENDER = "{ fromAddress: 'no-reply@example.com' }";
 
+// The upgrade compares the same two templates whose individual sender settings we check below.
+let defaultSender: SynthesizedAuth | undefined;
+let sesSender: SynthesizedAuth | undefined;
+const withoutEmail = () => (defaultSender ??= synthIdentity("new Auth(stack, 'auth')"));
+const withEmail = () => (sesSender ??= synthIdentity(`new Auth(stack, 'auth', { email: ${SENDER} })`));
+
 describe('email: the pool sends through SES', () => {
 	test("fromAddress alone: DEVELOPER sending from that identity, in the pool's own Region", () => {
-		const pool = poolOf(synthIdentity(`new Auth(stack, 'auth', { email: ${SENDER} })`));
+		const pool = poolOf(withEmail());
 		assert.deepStrictEqual(pool.Properties?.EmailConfiguration, {
 			EmailSendingAccount: 'DEVELOPER',
 			From: 'no-reply@example.com',
@@ -81,22 +87,19 @@ describe('email: the pool sends through SES', () => {
 	});
 
 	test('unset: no EmailConfiguration (Cognito default sender)', () => {
-		const pool = poolOf(synthIdentity("new Auth(stack, 'auth')"));
+		const pool = poolOf(withoutEmail());
 		assert.strictEqual(pool.Properties?.EmailConfiguration, undefined);
 	});
 });
 
 describe('email: adding it to a deployed pool is an in-place update', () => {
-	const before = synthIdentity("new Auth(stack, 'auth')");
-	const after = synthIdentity(`new Auth(stack, 'auth', { email: ${SENDER} })`);
-
 	test('same resources, logical ids and physical names', () => {
-		assert.deepStrictEqual(diffIdentity(before.identity, after.identity), []);
+		assert.deepStrictEqual(diffIdentity(withoutEmail().identity, withEmail().identity), []);
 	});
 
 	test('EmailConfiguration is the only pool property that changes', () => {
-		const a = { ...(poolOf(before).Properties ?? {}) };
-		const b = { ...(poolOf(after).Properties ?? {}) };
+		const a = { ...(poolOf(withoutEmail()).Properties ?? {}) };
+		const b = { ...(poolOf(withEmail()).Properties ?? {}) };
 		delete b.EmailConfiguration;
 		assert.deepStrictEqual(b, a);
 	});
@@ -104,7 +107,7 @@ describe('email: adding it to a deployed pool is an in-place update', () => {
 	test('no IAM change: Cognito sends through its own service-linked role, not the backend role', () => {
 		const policies = (s: SynthesizedAuth) =>
 			JSON.stringify(Object.values(s.template.Resources).filter((r) => r.Type === 'AWS::IAM::Policy'));
-		assert.strictEqual(policies(after), policies(before));
+		assert.strictEqual(policies(withEmail()), policies(withoutEmail()));
 	});
 });
 
