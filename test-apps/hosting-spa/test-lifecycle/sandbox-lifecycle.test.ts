@@ -13,11 +13,11 @@
  * No fixture touches AWS: the stand-in deploy only sleeps.
  */
 
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -37,8 +37,11 @@ const HOSTING_APPS = [
 ];
 const LIFECYCLE_FILES = ['sandbox-lifecycle.ts', 'global-setup.ts', 'global-teardown.ts'];
 
+const scratch = mkdtempSync(join(tmpdir(), 'blocks-lifecycle-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
 function eventsFile(): string {
-  return join(mkdtempSync(join(tmpdir(), 'blocks-lifecycle-')), 'events.log');
+  return join(mkdtempSync(join(scratch, 'run-')), 'events.log');
 }
 
 function allEvents(file: string): string[] {
@@ -55,14 +58,14 @@ function secrets(file: string): string[] {
   return allEvents(file).filter((e) => e.startsWith('secret '));
 }
 
-/** Run one fixture project with Playwright; return its exit status and output. */
+/** Run one fixture project with Playwright; keep its event log path, exit status, and output together. */
 function playwright(fixture: string, file: string, env: Record<string, string> = {}) {
   const out = spawnSync(
     'npx',
     ['playwright', 'test', '--config', join(fixtures, fixture, 'playwright.config.ts'), '--output', join(dirname(file), 'results')],
     { cwd: join(fixtures, fixture), encoding: 'utf-8', env: { ...process.env, ...env, LIFECYCLE_EVENTS: file } },
   );
-  return { status: out.status, output: `${out.stdout}${out.stderr}` };
+  return { file, status: out.status, output: `${out.stdout}${out.stderr}` };
 }
 
 test('deploying in beforeAll: the hook times out and every retry redeploys', () => {
@@ -73,29 +76,37 @@ test('deploying in beforeAll: the hook times out and every retry redeploys', () 
   assert.deepStrictEqual(events(file), ['deploy', 'destroy', 'deploy', 'destroy']);
 });
 
+// The lifecycle and generated-secret checks only read the same local fixture's log.
+// These top-level tests run sequentially by default. Whichever runs first (including
+// with --test-name-pattern) waits for spawnSync and saves the outcome, even on failure.
+let localRun: ReturnType<typeof playwright> | undefined;
+function successfulLocalRun(): string {
+  localRun ??= playwright('global-deploy', eventsFile(), { BLOCKS_TEST_SUPPORT_SECRET: '' });
+  assert.strictEqual(localRun.status, 0, localRun.output);
+  return localRun.file;
+}
+
 test('deploying in globalSetup: one deploy, the retry reuses it, one teardown', () => {
-  const file = eventsFile();
-  const run = playwright('global-deploy', file);
-  assert.strictEqual(run.status, 0, run.output);
-  assert.deepStrictEqual(events(file), ['deploy', 'test retry=0', 'test retry=1', 'destroy']);
+  assert.deepStrictEqual(events(successfulLocalRun()), ['deploy', 'test retry=0', 'test retry=1', 'destroy']);
 });
 
 test('globalSetup gives the deploy and every worker the same per-run test-support secret', () => {
   // Unset (a local run): globalSetup generates one, and every process sees it.
-  const file = eventsFile();
-  const run = playwright('global-deploy', file, { BLOCKS_TEST_SUPPORT_SECRET: '' });
-  assert.strictEqual(run.status, 0, run.output);
-  const seen = secrets(file).map((e) => e.split(' ')[2]);
-  assert.strictEqual(seen.length, 3, JSON.stringify(secrets(file))); // the deploy, then the first try and the retry
-  assert.strictEqual(new Set(seen).size, 1, `different secrets: ${JSON.stringify(seen)}`);
+  const recorded = secrets(successfulLocalRun());
+  assert.deepStrictEqual(recorded.map((e) => e.split(' ')[1]), ['deploy', 'worker', 'worker']);
+  const seen = recorded.map((e) => e.split(' ')[2]);
+  assert.strictEqual(new Set(seen).size, 1, `different fingerprints: ${JSON.stringify(seen)}`);
   assert.match(seen[0], /^hex64:[0-9a-f]{8}$/);
 
   // Set (CI): that value is kept, not replaced.
   const ciFile = eventsFile();
   const ci = playwright('global-deploy', ciFile, { BLOCKS_TEST_SUPPORT_SECRET: 'c'.repeat(64) });
   assert.strictEqual(ci.status, 0, ci.output);
-  const ciSeen = new Set(secrets(ciFile).map((e) => e.split(' ')[2]));
-  assert.deepStrictEqual([...ciSeen], [`hex64:${createHash('sha256').update('c'.repeat(64)).digest('hex').slice(0, 8)}`]);
+  const expected = `hex64:${createHash('sha256').update('c'.repeat(64)).digest('hex').slice(0, 8)}`;
+  assert.deepStrictEqual(events(ciFile), ['deploy', 'test retry=0', 'test retry=1', 'destroy']);
+  assert.deepStrictEqual(secrets(ciFile), [
+    `secret deploy ${expected}`, `secret worker ${expected}`, `secret worker ${expected}`,
+  ]);
 });
 
 test('deploying in globalSetup: teardown still runs when the deploy fails', () => {
