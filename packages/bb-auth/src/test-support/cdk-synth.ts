@@ -23,10 +23,9 @@
  */
 
 import assert from 'node:assert';
-import { spawnSync } from 'node:child_process';
-import { rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { nextProbeId, runCdkProbe } from './cdk-probe.js';
 
 /** One resource in a synthesized CloudFormation template. */
 export interface CfnResourceJson {
@@ -101,7 +100,10 @@ export interface CdkSynthOptions {
 /** The harness's default API URL (a literal, so resolved callback URLs are readable). */
 export const HARNESS_API_URL = 'https://abc123.execute-api.us-east-1.amazonaws.com/prod/cdk-blocks/api';
 
-let probeCounter = 0;
+/** Match the CDK output paths that select serial mode in `test/run-unit.cjs`. */
+export function hasExplicitCdkOutput(): boolean {
+	return Boolean(process.env.CDK_OUTDIR || process.env.CDK_PERF_COUNTERS_FILE);
+}
 
 /**
  * Synth `options.build` under `--conditions=cdk` in a child process and return
@@ -111,10 +113,52 @@ let probeCounter = 0;
  * Fails the calling test (with the child's stderr) if the probe exits non-zero.
  */
 export function synthUnderCdkConditions(options: CdkSynthOptions): CdkSynthResult {
-	const probe = join(
-		dirname(fileURLToPath(import.meta.url)),
-		`.cdk-synth-probe.${process.pid}.${probeCounter++}.mjs`,
+	return synthCasesUnderCdkConditions(options.imports, [options])[0];
+}
+
+/**
+ * Run builds with the same module imports in one CDK process. Each build gets its own app, stack and report.
+ * With an explicit CDK output, run a separate process for each build instead.
+ */
+export function synthCasesUnderCdkConditions(
+	imports: string,
+	cases: readonly Omit<CdkSynthOptions, 'imports'>[],
+): CdkSynthResult[] {
+	if (cases.length > 1 && hasExplicitCdkOutput()) {
+		return cases.map((options) => synthInOneProcess(imports, [options])[0]);
+	}
+	return synthInOneProcess(imports, cases);
+}
+
+function synthInOneProcess(imports: string, cases: readonly Omit<CdkSynthOptions, 'imports'>[]): CdkSynthResult[] {
+	const probe = join(dirname(fileURLToPath(import.meta.url)), `.cdk-synth-probe.${nextProbeId()}.mjs`);
+	// The stack trees are separate, but CDK's asset cache is process-wide. Don't reuse staged assets across apps.
+	const builds = cases.map(probeCase).join('\ncdk.AssetStaging.clearAssetHashCache();\n');
+	const result = runCdkProbe(
+		probe,
+		`
+import * as cdk from 'aws-cdk-lib';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
+import { finalizeConfigRegistry, DEFAULT_NODE_RUNTIME, BlocksPresets } from '@aws-cdk-blocks/core/cdk';
+${imports}
+
+${builds}
+`,
+		{ cwd: undefined, env: process.env },
 	);
+	assert.strictEqual(result.status, 0, `real-CDK probe failed (build dist first: npm run build)\n${result.stderr}`);
+	const marker = '__CDK_SYNTH__';
+	const reports = result.stdout.split('\n').filter((line) => line.startsWith(marker));
+	assert.strictEqual(
+		reports.length,
+		cases.length,
+		`missing synth report\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+	);
+	return reports.map((line) => JSON.parse(line.slice(marker.length)) as CdkSynthResult);
+}
+
+function probeCase(options: Omit<CdkSynthOptions, 'imports'>): string {
 	const presetLine = [
 		options.preset ? `stack.defaults = BlocksPresets.${options.preset};` : '',
 		options.secretsStore
@@ -123,15 +167,7 @@ export function synthUnderCdkConditions(options: CdkSynthOptions): CdkSynthResul
 	].join('\n');
 	const apiUrl = options.apiUrl === undefined ? HARNESS_API_URL : options.apiUrl;
 	const computeLine = apiUrl === null ? '' : `stack._defaultCompute = { apiUrl: ${JSON.stringify(apiUrl)} };`;
-	writeFileSync(
-		probe,
-		`
-import * as cdk from 'aws-cdk-lib';
-import * as lambda from 'aws-cdk-lib/aws-lambda';
-import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
-import { finalizeConfigRegistry, DEFAULT_NODE_RUNTIME, BlocksPresets } from '@aws-cdk-blocks/core/cdk';
-${options.imports}
-
+	return `{
 // Path metadata on, as the CDK CLI does, so each resource names its construct path.
 const app = new cdk.App({ context: { 'aws:cdk:enable-path-metadata': true, ...${JSON.stringify(options.context ?? {})} } });
 const stack = new cdk.Stack(app, 'TestStack');
@@ -164,22 +200,5 @@ const warnings = Annotations.fromStack(stack)
 	.findWarning('*', Match.anyValue())
 	.map((m) => ({ path: m.id, message: String(m.entry.data) }));
 console.log('__CDK_SYNTH__' + JSON.stringify({ template, config, report, warnings }));
-`,
-	);
-	try {
-		const result = spawnSync(process.execPath, ['--conditions=cdk', probe], {
-			encoding: 'utf8',
-			maxBuffer: 64 * 1024 * 1024,
-		});
-		assert.strictEqual(
-			result.status,
-			0,
-			`real-CDK probe failed (build dist first: npm run build)\n${result.stderr}`,
-		);
-		const marker = result.stdout.split('__CDK_SYNTH__')[1];
-		assert.ok(marker, `probe produced no synth report\n${result.stdout}\n${result.stderr}`);
-		return JSON.parse(marker.trim()) as CdkSynthResult;
-	} finally {
-		rmSync(probe, { force: true });
-	}
+}`;
 }
