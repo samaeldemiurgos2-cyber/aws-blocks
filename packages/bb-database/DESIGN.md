@@ -288,6 +288,8 @@ The role exists before the first file runs because a file may grant to it: `GRAN
 
 **The admin connection.** The functions connect as the cluster admin. On DSQL that is `admin` with an admin token. On Aurora it is the master user `postgres`, which the express configuration creates with IAM authentication and no password. The template does not name `EnableIAMDatabaseAuthentication` or `MasterUserAuthenticationType`. Express sets both, and naming them makes CloudFormation modify the cluster after the create.
 
+**The cluster's tags.** Both cluster resources are typed L1 constructs, so the template gives them the tags of their scopes: tags added with `Tags.of()`, the `blocks:deployment-type` tag of every stack, and the `app` tag of `defaults.appIdentity`. An `aurora` cluster needs one to be created. The service fails the create of an express-configuration cluster with `(Service: Rds, Status Code: 500)` when the cluster has no tag besides CloudFormation's own `aws:cloudformation:*` tags. Stack tags count too, but only a deploy that sets them, as `cdk deploy` does, supplies any.
+
 **Migrations run before handler code.** A CDK aspect runs at synth, after all constructs exist. It makes every Lambda function that assumes the stack's execution role depend on each block's custom resource. A deploy therefore applies a block's migrations before any new handler code runs.
 
 ## 6. Cluster binding

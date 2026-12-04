@@ -368,6 +368,23 @@ describe('DatabaseCluster type aurora (CDK)', () => {
 		template.hasResourceProperties('AWS::CloudFormation::CustomResource', { clusterEndpoint: Match.anyValue() });
 	});
 
+	test('the cluster carries Tags.of() tags in the template and keeps its logical id', () => {
+		const { stack } = setup();
+		const parent = new Scope('ledger');
+		new DatabaseCluster(parent, 'main', { type: 'aurora' });
+		cdk.Tags.of(stack).add('blocks:deployment-type', 'production');
+		cdk.Tags.of(parent).add('cost-center', 'payments');
+		const clusters = Template.fromStack(stack).findResources('AWS::RDS::DBCluster');
+		// A changed logical id would replace the cluster.
+		assert.deepStrictEqual(Object.keys(clusters), ['ledgermainAuroraClusterFBFEFB7D']);
+		const [cluster] = Object.values(clusters);
+		assert.deepStrictEqual(cluster.Properties.Tags, [
+			{ Key: 'blocks:deployment-type', Value: 'production' },
+			{ Key: 'cost-center', Value: 'payments' },
+		]);
+		assert.strictEqual(cluster.Properties.WithExpressConfiguration, true);
+	});
+
 	test('production defaults retain with deletion protection and backups from pointInTimeRecovery; snapshot is a valid policy', () => {
 		const prod = setup(BlocksPresets.production);
 		new DatabaseCluster(prod.parent, 'main', { type: 'aurora', maxCapacity: 8 });
