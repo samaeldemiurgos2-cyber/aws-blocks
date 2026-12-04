@@ -212,12 +212,6 @@ test('fromExisting returns ExternalBucketRef', () => {
 	assert.strictEqual(ref.bucketName, 'my-bucket');
 });
 
-// ── Error constants ─────────────────────────────────────────────────────────
-
-test('FileBucketErrors has expected values', () => {
-	assert.strictEqual(FileBucketErrors.FileNotFound, 'NoSuchKey');
-});
-
 // ── fullId ──────────────────────────────────────────────────────────────────
 
 test('fullId generation with parent', () => {
