@@ -1,0 +1,5 @@
+# Running Auth unit tests
+
+After building the repository, run `npm test -w packages/bb-auth` from the root. Node runs up to two files at a time. Each file gets a private working directory before its modules load, so clearing local mock data does not affect other files. Resolve read-only fixtures relative to the module; write mock project data relative to the working directory. The parent runner cleans up after the file processes exit, even on failure.
+
+Runs that regenerate migration fixtures or specify CDK or native-spec output stay serial. Outside file isolation, the guard and BlocksStack synth helpers resolve a relative `CDK_OUTDIR` from `packages/bb-auth/dist/`, as before. An explicit working directory passed to the guard helper takes precedence.

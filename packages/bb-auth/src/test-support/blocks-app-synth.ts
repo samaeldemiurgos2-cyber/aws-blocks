@@ -15,10 +15,9 @@
  * not a dependency of this package, and its bundling is irrelevant here).
  */
 
-import { spawnSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { baselineProbeCwd, DIST_DIR, nextProbeId, runCdkProbe } from './cdk-probe.js';
 import type { CfnTemplateJson } from './cdk-synth.js';
 
 export interface BlocksAppSynthOptions {
@@ -50,29 +49,25 @@ export interface BlocksAppSynthResult {
 	stderr: string;
 }
 
-const DIST_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
-let counter = 0;
-
 export function synthBlocksApp(options: BlocksAppSynthOptions): BlocksAppSynthResult {
-	const n = `${process.pid}.${counter++}`;
+	const n = nextProbeId();
 	const probe = join(DIST_DIR, `.blocks-app-probe.${n}.mjs`);
 	const backend = join(DIST_DIR, `.blocks-app-backend.${n}.mjs`);
 	const handlerPath = join(options.appDir, 'cdk-blocks', 'index.handler.ts');
-	writeFileSync(
-		backend,
-		// `@aws-cdk-blocks/bb-auth` is imported only when the build uses it, so an
-		// app without `Auth` proves the stack-level check needs no bb-auth code.
-		`
+	// `@aws-cdk-blocks/bb-auth` is imported only when the build uses it, so an
+	// app without `Auth` proves the stack-level check needs no bb-auth code.
+	const backendSource = `
 ${/\bAuth\b/.test(options.build) ? `import { Auth${/\bstubIdp\b/.test(options.build) ? ', stubIdp' : ''} } from '@aws-cdk-blocks/bb-auth';` : ''}
 ${/\bAppSetting\b/.test(options.build) ? "import { AppSetting } from '@aws-cdk-blocks/bb-app-setting';" : ''}
 export default (stack) => {
 ${options.build}
 };
-`,
-	);
-	writeFileSync(
-		probe,
-		`
+`;
+	try {
+		writeFileSync(backend, backendSource);
+		const result = runCdkProbe(
+			probe,
+			`
 import * as cdk from 'aws-cdk-lib';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
@@ -110,20 +105,16 @@ const template = Template.fromStack(stack).toJSON();
 const infos = Annotations.fromStack(stack).findInfo('*', Match.anyValue()).map((m) => String(m.entry.data));
 console.log('__BLOCKS_APP_SYNTH__' + JSON.stringify({ template, infos }));
 `,
-	);
-	try {
-		const result = spawnSync(process.execPath, ['--conditions=cdk', probe], {
-			encoding: 'utf8',
-			maxBuffer: 64 * 1024 * 1024,
-			cwd: DIST_DIR,
-			env: { ...process.env, BLOCKS_AUTH_REBASELINE: '', ...options.env },
-		});
+			{
+				cwd: baselineProbeCwd(),
+				env: { ...process.env, BLOCKS_AUTH_REBASELINE: '', ...options.env },
+			},
+		);
 		const marker = result.stdout.split('__BLOCKS_APP_SYNTH__')[1];
 		if (result.status !== 0 || !marker) return { ok: false, infos: [], stderr: result.stderr };
 		const parsed = JSON.parse(marker.trim()) as { template: CfnTemplateJson; infos: string[] };
 		return { ok: true, template: parsed.template, infos: parsed.infos, stderr: result.stderr };
 	} finally {
-		rmSync(probe, { force: true });
 		rmSync(backend, { force: true });
 	}
 }

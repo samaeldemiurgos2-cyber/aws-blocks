@@ -62,7 +62,7 @@
     "build": "tsc --build && npm run build:lambda",
     "build:lambda": "esbuild immutability-guard-lambda/index=src/cdk/immutability-guard-lambda.ts idp-registration-lambda/index=src/idp-registration-lambda.ts --bundle --platform=node --target=node22 --conditions=aws-runtime --outdir=dist --format=cjs --external:@aws-sdk/*",
     "pretest": "npm run build:lambda",
-    "test": "node --test --test-concurrency=1 dist/*.test.js && node --conditions=aws-runtime --test --test-concurrency=1 dist/session-secret.aws-runtime.test.js dist/user-agent.aws-runtime.test.js"
+    "test": "node test/run-unit.cjs --test dist/*.test.js test/run-unit.test.cjs && node test/run-unit.cjs --conditions=aws-runtime --test dist/session-secret.aws-runtime.test.js dist/user-agent.aws-runtime.test.js"
   },
   "dependencies": {
     "@aws-cdk-blocks/auth-common": "^1.0.0",

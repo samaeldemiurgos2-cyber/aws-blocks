@@ -12,11 +12,10 @@
  * a failing synth is returned rather than failing the test.
  */
 
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { baselineProbeCwd, DIST_DIR, nextProbeId, runCdkProbe } from './cdk-probe.js';
 import type { CfnTemplateJson } from './cdk-synth.js';
 
 export interface GuardSynthResult {
@@ -38,12 +37,9 @@ export interface GuardSynthOptions {
 	appDir?: string;
 	/** Extra environment for the child (e.g. `BLOCKS_AUTH_REBASELINE`). */
 	env?: Record<string, string>;
-	/** Working directory of the child. @default the package's `dist/` */
+	/** Working directory of the child. @default the file's private working directory, or the package's `dist/` outside isolation */
 	cwd?: string;
 }
-
-const DIST_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
-let counter = 0;
 
 /** A fresh, empty app directory under the OS temp dir. */
 export function freshAppDir(): string {
@@ -56,9 +52,9 @@ export function defaultBaselineFile(appDir: string, fullId = 'TestStack-auth'): 
 }
 
 export function synthGuarded(options: GuardSynthOptions): GuardSynthResult {
-	const probe = join(DIST_DIR, `.guard-synth-probe.${process.pid}.${counter++}.mjs`);
+	const probe = join(DIST_DIR, `.guard-synth-probe.${nextProbeId()}.mjs`);
 	const handlerPath = options.appDir ? join(options.appDir, 'cdk-blocks', 'index.handler.ts') : '';
-	writeFileSync(
+	const result = runCdkProbe(
 		probe,
 		`
 import * as cdk from 'aws-cdk-lib';
@@ -94,25 +90,19 @@ const infos = Annotations.fromStack(stack).findInfo('*', Match.anyValue()).map((
 const warnings = Annotations.fromStack(stack).findWarning('*', Match.anyValue()).map((m) => String(m.entry.data));
 console.log('__GUARD_SYNTH__' + JSON.stringify({ template, infos, warnings }));
 `,
-	);
-	try {
-		const result = spawnSync(process.execPath, ['--conditions=cdk', probe], {
-			encoding: 'utf8',
-			maxBuffer: 64 * 1024 * 1024,
-			cwd: options.cwd ?? DIST_DIR,
+		{
+			cwd: baselineProbeCwd(options.cwd),
 			env: { ...process.env, BLOCKS_AUTH_REBASELINE: '', ...options.env },
-		});
-		const marker = result.stdout.split('__GUARD_SYNTH__')[1];
-		if (result.status !== 0 || !marker) return { ok: false, infos: [], warnings: [], stderr: result.stderr };
-		const parsed = JSON.parse(marker.trim()) as { template: CfnTemplateJson; infos: string[]; warnings: string[] };
-		return {
-			ok: true,
-			template: parsed.template,
-			infos: parsed.infos,
-			warnings: parsed.warnings,
-			stderr: result.stderr,
-		};
-	} finally {
-		rmSync(probe, { force: true });
-	}
+		},
+	);
+	const marker = result.stdout.split('__GUARD_SYNTH__')[1];
+	if (result.status !== 0 || !marker) return { ok: false, infos: [], warnings: [], stderr: result.stderr };
+	const parsed = JSON.parse(marker.trim()) as { template: CfnTemplateJson; infos: string[]; warnings: string[] };
+	return {
+		ok: true,
+		template: parsed.template,
+		infos: parsed.infos,
+		warnings: parsed.warnings,
+		stderr: result.stderr,
+	};
 }
