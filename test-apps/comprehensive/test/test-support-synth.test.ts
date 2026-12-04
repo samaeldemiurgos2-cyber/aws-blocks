@@ -94,7 +94,9 @@ function synth(testEnv: string | undefined): ProbeResult {
 			env.BLOCKS_TEST_SUPPORT_SECRET = E2E_SECRET;
 			env.E2E_FROM_EMAIL = E2E_SENDER;
 		}
-		execFileSync('npx', ['tsx', '-C', 'cdk', 'test/test-support-synth.probe.ts', out], { cwd: APP_ROOT, env, stdio: 'pipe' });
+		execFileSync(process.execPath, ['--conditions=cdk', '--import', 'tsx', 'test/test-support-synth.probe.ts', out], {
+			cwd: APP_ROOT, env, stdio: 'pipe',
+		});
 		return JSON.parse(readFileSync(out, 'utf-8'));
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

@@ -4,7 +4,7 @@
 /**
  * Synth probe for `test-support-synth.test.ts` (plumbing, not a test).
  *
- * Run as `tsx -C cdk test/test-support-synth.probe.ts <out.json>` with or
+ * Run as `node --conditions=cdk --import tsx test/test-support-synth.probe.ts <out.json>` with or
  * without `BLOCKS_TEST_ENV`. It synthesizes the comprehensive stack exactly as
  * `cdk synth` would (`cdk-blocks/index.cdk.ts`), then writes a summary: the
  * synthesized template, the RPC namespaces recorded on the stack's compute, and

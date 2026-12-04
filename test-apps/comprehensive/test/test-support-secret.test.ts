@@ -23,7 +23,7 @@ const APP_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Run `code` (an ES module body) with tsx in the app root and return its stdout. */
 function runModule(code: string, env: NodeJS.ProcessEnv): string {
-	return execFileSync('npx', ['tsx', '--input-type=module', '-e', code], {
+	return execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], {
 		cwd: APP_ROOT,
 		env: { ...process.env, NODE_OPTIONS: '', ...env },
 		encoding: 'utf-8',
@@ -63,7 +63,7 @@ describe('test-support secret: per-run, from the environment', () => {
 	});
 
 	test('the backend refuses to load as an e2e build without a secret', () => {
-		const result = spawnSync('npx', ['tsx', '--input-type=module', '-e', `await import('./cdk-blocks/index.ts');`], {
+		const result = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', `await import('./cdk-blocks/index.ts');`], {
 			cwd: APP_ROOT,
 			env: { ...process.env, NODE_OPTIONS: '', BLOCKS_TEST_ENV: 'local', BLOCKS_TEST_SUPPORT_SECRET: '' },
 			encoding: 'utf-8',
