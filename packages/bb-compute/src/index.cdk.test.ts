@@ -27,11 +27,16 @@ function stubFactory(root: unknown): unknown {
 	return new LambdaCompute(root as never, 'DefaultCompute');
 }
 
+// Bundle a real application entry, not the Compute construct's CDK implementation.
+const appEntries = {
+	backendHandlerPath: join(import.meta.dirname, '__fixtures__', 'handler.js'),
+	backendCDKPath: join(import.meta.dirname, '__fixtures__', 'backend.js'),
+};
+
 async function makeStack(): Promise<cdk.Stack> {
 	const app = new cdk.App();
 	const stack = await BlocksStack.create(app, 'ComputeSelStack', {
-		backendHandlerPath: `${process.cwd()}/dist/index.cdk.js`,
-		backendCDKPath: `${process.cwd()}/dist/index.cdk.js`,
+		...appEntries,
 		defaults: BlocksPresets.production,
 		defaultComputeFactory: stubFactory as never,
 	} as never);
@@ -74,8 +79,7 @@ describe('Compute under defaults.permissionsBoundary', () => {
 		try {
 			const app = new cdk.App({ outdir });
 			const stack = (await BlocksStack.create(app, 'ComputeBoundary', {
-				backendHandlerPath: `${process.cwd()}/dist/index.cdk.js`,
-				backendCDKPath: `${process.cwd()}/dist/index.cdk.js`,
+				...appEntries,
 				defaults: { ...BlocksPresets.production, permissionsBoundary: GUARD_BOUNDARY },
 				defaultComputeFactory: stubFactory as never,
 			} as never)) as unknown as cdk.Stack;
