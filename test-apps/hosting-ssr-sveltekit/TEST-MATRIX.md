@@ -1,8 +1,5 @@
 # SvelteKit — Per-framework Hosting Test Matrix
 
-> Append this section to `docs/01-test-matrix.md` in
-> **osama-rizk/ssr-hosting-foundations** (after the Nuxt/Astro matrices).
->
 > Runtime: `@sveltejs/adapter-node` on Lambda via the Lambda Web Adapter
 > (`http-server` compute), fronted by CloudFront + S3. Same topology as the
 > Astro SSR (`@astrojs/node`) and Nuxt `node-server` paths.
@@ -39,14 +36,6 @@
 | SK3.3 | Cookie round-trip via hooks | `GET /api/whoami` | `Set-Cookie: sk_visit=…`; value readable next request | API → Lambda | `hooks.server` runs on every dynamic request; cookies survive CF → Lambda. |
 | SK3.4 | Server redirect | `GET /redirect` | 30x, `location` → `/about` | API → Lambda | `redirect()` from server `load` returns a real 30x (built from `x-forwarded-host`/`-proto`). |
 | SK3.5 | `error()` returns real status | `GET /error-demo` | 500, `+error.svelte` body, no leaked stack (`/var/task`, `.js:line:col`) | API → Lambda | Framework error boundary surfaces the correct status without leaking internals. |
-
-### SK4 — base path (variant app, `paths.base` set)
-
-| ID | What we test | Request | Expected | Layer | Why |
-|---:|---|---|---|---|---|
-| SK4.1 | Bare root redirects to base | `GET /` (base `/app`) | 308 → `/app/` | VR | `manifest.basePath` canonical-form redirect. |
-| SK4.2 | base path resolves | `GET /app/ssr` | 200, SSR page | VR + prefixed behaviors | Behaviors prefixed with base. |
-| SK4.3 | base stripped before S3 | `GET /app/_app/immutable/<hash>.js` | 200 from S3 key without `/app` | VR (KVS router strip) | S3 keys are stored un-prefixed. |
 
 ### Not applicable to SvelteKit
 

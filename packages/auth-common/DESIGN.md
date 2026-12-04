@@ -8,11 +8,11 @@ Design document for the auth common package. For usage, see [README.md](./README
 
 ## Purpose
 
-All auth Building Blocks should look and work the same from the customer's perspective. This package defines:
+Every auth Building Block should look and work the same from the customer's perspective (`bb-auth` is the only one in this repository). This package defines:
 
-1. `BlocksAuth` — server-side interface all auth BBs implement
+1. `BlocksAuth` — server-side interface an auth BB implements
 2. Auth state machine types — drive a provider-agnostic Authenticator component
-3. UI components — `Authenticator`, `AuthenticatedContent`, `AccountMenuBar`, `StatusMessage` (a presentational status-line primitive; see the README), `onAuthChange`, `broadcastAuthChange`, plus the client-side notifier `submitAuthAction` and the auth-state store (`subscribeAuthState` / `getAuthStateSnapshot`)
+3. UI components — `Authenticator`, `AuthenticatedContent`, `AccountMenuBar`, `MfaSettings`, `StatusMessage` (a presentational status-line primitive; see the README), `onAuthChange`, `broadcastAuthChange`, plus the client-side notifier `submitAuthAction` and the auth-state store (`subscribeAuthState` / `getAuthStateSnapshot`)
 4. `AuthErrors` — the canonical auth error-name vocabulary, plus the `isAuthError` / `isAuthErrorName` guards
 
 ## State Machine Design
@@ -208,7 +208,7 @@ The `broadcastAuthChange()` function fires both. `onAuthChange()` listens to bot
 
 ### One notifier, two views
 
-`setAuthState()` is a plain RPC. It runs in Node too (SSR, cookie-jar scripts, e2e clients), so it never touches the client state. `submitAuthAction(api, input)` is the single client-side notifier, and every built-in submit path goes through it (the `Authenticator` form and Enter key, the slot `submit` helper, the auto sign-in chain, `AccountMenuBar`'s Sign Out). It:
+`setAuthState()` is a plain RPC. It runs in Node too (SSR, cookie-jar scripts, e2e clients), so it never touches the client state. `submitAuthAction(api, input)` is the single client-side notifier, and every built-in submit path that can change who is signed in goes through it (the `Authenticator` form and Enter key, the slot `submit` helper, the auto sign-in chain, `AccountMenuBar`'s Sign Out). `MfaSettings` calls `setAuthState` directly, because its actions never change who is signed in. `submitAuthAction`:
 
 1. calls `setAuthState(input)` once and returns its result unchanged;
 2. on `retriable: true`, stops there — the caller keeps the current form and its hidden fields;
@@ -262,13 +262,13 @@ The model takes a failed request to have never reached the server; a request the
 
 ## Cookie Management
 
-All auth BBs manage session cookies via `BlocksContext`:
+The auth BB manages session cookies via `BlocksContext`:
 
 - **Setting cookies:** By default the BB sets an `HttpOnly`, `SameSite=Lax` cookie (`Secure` in production) on `context.response.headers` after successful authentication. When `crossDomain: true`, it switches to `SameSite=None; Secure; Partitioned`. See [D-007](https://github.com/aws/cdk-blocks/blob/main/docs/DECISIONS.md#d-007-auth-cookies-default-to-samesitelax-cross-domain-is-opt-in).
 - **Reading cookies:** `requireAuth`/`checkAuth`/`getCurrentUser` read the session cookie from `context.request.headers`
 - **Clearing cookies:** `signOut` clears the cookie via `Max-Age=0`
 
-The cookie contains a signed JWT. The BB handles token validation internally — customers never touch tokens directly.
+The cookie contains an HMAC-signed session id. The BB handles token validation internally — customers never touch tokens directly.
 
 ## Design-Token Layer (self-injecting theme)
 

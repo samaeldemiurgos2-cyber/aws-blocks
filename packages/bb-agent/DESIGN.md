@@ -49,16 +49,16 @@ compute abstraction (should one land) without touching call sites.
 
 The **client-facing** streaming surface is deliberately independent of *where*
 the agent loop runs. The runtime shows up at exactly one seam — the **transport**
-— so the same client code works over Lambda + Realtime today and other runtimes
+— so the same client code works over AgentCore + Realtime today and other runtimes
 later. (The backend methods below are *not* part of this abstraction — they are
 the current Realtime runtime's implementation, which a different runtime would
 replace, not reuse.)
 
 ```
   CLIENT (browser) — compute-agnostic          BACKEND (Agent BB) — current runtime
-  createChat({ transport, api })               stream() → submit job → { channelId }
+  createChat({ transport, api })               stream() → dispatch turn → { channelId }
     └─ sendMessage(msg)                         getChannel() → Realtime channel handle
-         fuses subscribe + run                  resume() → submit resume job
+         fuses subscribe + run                  resume() → dispatch resume turn
          (no subscribe-before-send race)        runAgent() (private) → publishes chunks
   transport = the ONE runtime-specific piece
 ```
@@ -69,11 +69,11 @@ replace, not reuse.)
   observer-only, decoupled produce/consume) drop to the primitives. This
   interface is the seam a future runtime implements — the app above it is
   unchanged.
-- `realtimeTransport(io)` is the Lambda + Realtime implementation of that seam. It
+- `realtimeTransport(io)` is the AgentCore + Realtime implementation of that seam. It
   bridges the callback-based Realtime channel (`subscribe(handler)` +
   `established`) into the `AsyncIterable` `ChunkStream` via a small
   single-consumer push queue (`ChunkQueue`), and maps `run` onto the app's
-  `stream`/`resume` RPCs (which submit the AsyncJob). A new runtime supplies a
+  `stream`/`resume` RPCs (which dispatch the turn to the AgentCore Runtime). A new runtime supplies a
   different transport here; nothing else on the client changes.
 
 The server methods (`stream()`/`getChannel()`/`resume()` and the private
@@ -102,7 +102,7 @@ Two storage backends, same FileBucket BB:
 - **AWS:** Strands' native `S3Storage` → FileBucket-provisioned S3 bucket
 - **Local:** Custom `FileBucketSnapshotStorage` → FileBucket mock (mirrors S3Storage key layout exactly)
 
-**Missing-snapshot parity (D-002/D-008).** A genuinely missing first-turn snapshot already comes back as `NoSuchKey`/`NoSuchBucket` → `null` (and a missing manifest as an empty one) from `S3Storage` itself, which Strands' `SessionManager` treats as "start fresh" — the same contract the local `FileBucketSnapshotStorage` honours (it returns `null` when `bucket.get` is falsy). So the deployed read paths are delegated to `S3Storage` **unchanged**: no wrapper is needed to start a true first turn fresh. A read that fails for any **other** reason — `AccessDenied`, a 5xx, a corrupt object — means the snapshot may exist and simply was not read, so it **rethrows and surfaces**. It must NOT degrade to a fresh start: `SessionManager` overwrites `snapshot_latest.json` after a fresh start, so swallowing a transient fault on turn N would silently overwrite an established conversation's saved history with a blank one (a single 503 on turn N erases turns 1..N-1). A read fault cannot be distinguished from a genuine first turn, which is exactly why it must not be treated as one. The diagnostic value is kept where it belongs: a rethrown restore error propagates into `runAgent`'s catch, which logs the deepest cause's `name`, `httpStatusCode` and `requestId` (flattened out of the non-enumerable `.cause` by `errorCauseShape`) at **`error`** level — above the deployed agent's default `error` log level, so the concrete production error shape is captured without a data-loss fallback. See the `createDeployedSnapshotStorage` JSDoc in `src/agent.aws.ts`, the `errorCauseShape` guard, and the rethrow regression tests plus the parity tripwire (`SessionManager does not read the manifest on a fresh-session restore`) in `index.test.ts`.
+**Missing-snapshot parity.** A genuinely missing first-turn snapshot already comes back as `NoSuchKey`/`NoSuchBucket` → `null` (and a missing manifest as an empty one) from `S3Storage` itself, which Strands' `SessionManager` treats as "start fresh" — the same contract the local `FileBucketSnapshotStorage` honours (it returns `null` when `bucket.get` is falsy). So the deployed read paths are delegated to `S3Storage` **unchanged**: no wrapper is needed to start a true first turn fresh. A read that fails for any **other** reason — `AccessDenied`, a 5xx, a corrupt object — means the snapshot may exist and simply was not read, so it **rethrows and surfaces**. It must NOT degrade to a fresh start: `SessionManager` overwrites `snapshot_latest.json` after a fresh start, so swallowing a transient fault on turn N would silently overwrite an established conversation's saved history with a blank one (a single 503 on turn N erases turns 1..N-1). A read fault cannot be distinguished from a genuine first turn, which is exactly why it must not be treated as one. The diagnostic value is kept where it belongs: a rethrown restore error propagates into `runAgent`'s catch, which logs the deepest cause's `name`, `httpStatusCode` and `requestId` (flattened out of the non-enumerable `.cause` by `errorCauseShape`) at **`error`** level — above the deployed agent's default `error` log level, so the concrete production error shape is captured without a data-loss fallback. See the `createDeployedSnapshotStorage` JSDoc in `src/agent.aws.ts`, the `errorCauseShape` guard, and the rethrow regression tests plus the parity tripwire (`SessionManager does not read the manifest on a fresh-session restore`) in `index.test.ts`.
 
 ## Untrusted tool output
 
@@ -183,7 +183,7 @@ Custom Strands model provider for local development. No network, no API keys, no
 - Streams word by word, matching the same `ModelStreamEvent` protocol as Bedrock/OpenAI
 - Triggers tool calls when the prompt mentions a tool name (or a `cannedTriggers` keyword) — splits camelCase names into words (e.g., "weather" matches `getWeather`) and emits Strands `toolUse` events. Matching is on word boundaries, not substrings, so "category" does not fire `getCat`.
 - Derives tool input from, in order of preference: the tool's `cannedExamples`, the schema `default` (from Zod `.default()`), the first `enum` value (for enum fields), then a generic placeholder by type (`'sample'` / `1` / `true` / `[]`)
-- After Strands executes the tool and sends the result back, returns a fixed acknowledgment (`"I called the tool and got a result."`)
+- After Strands executes the tool and sends the result back, returns an acknowledgment that carries the tool's output (`I called the tool. Output: <result> [canned tool response]`)
 - Token usage reports zeros (no real model call)
 
 `ModelConfig.cannedResponses` is forwarded to the lazily imported provider as `responses`. Inline dictionaries and JSON-file dictionaries replace only the built-in text lookup; tool-result summaries and tool selection still take priority, and the generic unmatched fallback remains. Inline phrase patterns use the existing phrase cache; file-backed phrases do not add cache entries. Selected custom text is streamed verbatim; default text keeps the existing word-by-word emission.

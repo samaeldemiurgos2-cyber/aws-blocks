@@ -136,7 +136,10 @@ type itself. Registrations accumulate, so the second call adds to the first.
 | bb-app-setting | `{ interfaceEndpoints: [SSM] }` |
 | bb-realtime | `{ interfaceEndpoints: [APIGATEWAY] }` |
 | bb-auth | `{ interfaceEndpoints: [SSM] }` |
-| bb-database | `{ requiresEgress: true }` on a `DatabaseCluster` and on a `Database` that owns its cluster (the cluster is reached over its public endpoint, so the Lambda needs egress); `{}` on a `Database` attached to a shared `DatabaseCluster` |
+| bb-database | `{ requiresEgress: true }` on a `DatabaseCluster` and on a `Database` that owns its cluster (the cluster is reached over its public endpoint, so the Lambda needs egress); `{}` on a `Database` attached to a shared `DatabaseCluster`; `{ interfaceEndpoints: [SECRETS_MANAGER, RDS_DATA] }` on a `LegacyDatabaseCluster` |
+| bb-secret | `{ interfaceEndpoints: [SECRETS_MANAGER] }` |
+| bb-container-compute | `{ requiresVpc: true, requiresEgress: true }`, registered with `registerVpcRequirements` |
+| bb-compute | `{}` |
 
 > CloudWatch Logs is always provisioned by `finalizeVpc` regardless of BB
 > declarations (Lambda needs it for log delivery from within a VPC). The SSM
@@ -155,7 +158,7 @@ SSM is *not* in this list — it is provisioned only when a BB in scope declares
 
 ### Collection and Provisioning
 
-After all BBs are constructed, `finalizeVpc` walks the construct tree, collects all registered gateway and interface endpoints, deduplicates by service name, and provisions them on the VPC. Each endpoint's construct id is `VpcGw`/`VpcIf` plus the alphanumerics of the service's full name by default; that name embeds CDK token sequence numbers, so the id can shift between synths. With `stableEndpointIds: true` the id comes from the service short name instead (`VpcGws3`, `VpcIflogs`), and the dedup key is the service name with its tokens removed, so two services that map to the same id fail synth with a duplicate construct id rather than one being skipped. It is opt-in because switching an existing stack replaces its endpoints, and that update fails (see VPC.md). Gateway endpoints are free; interface endpoints cost ~$7.20/month/AZ.
+After all BBs are constructed, `finalizeVpc` reads the registry, collects all registered gateway and interface endpoints, deduplicates by service name, and provisions them on the VPC. Each endpoint's construct id is `VpcGw`/`VpcIf` plus the alphanumerics of the service's full name by default; that name embeds CDK token sequence numbers, so the id can shift between synths. With `stableEndpointIds: true` the id comes from the service short name instead (`VpcGws3`, `VpcIflogs`), and the dedup key is the service name with its tokens removed, so two services that map to the same id fail synth with a duplicate construct id rather than one being skipped. It is opt-in because switching an existing stack replaces its endpoints, and that update fails (see VPC.md). Gateway endpoints are free; interface endpoints cost ~$7.20/month/AZ.
 
 ---
 
@@ -210,7 +213,7 @@ test-apps/vpc-smoke/
 - Per-BB endpoint declarations in each BB's CDK constructor
 - Finalization: collect + deduplicate + provision endpoints
 - Lambda placement in private subnets + security group
-- `BlocksVpcOptions`: `{ vpc, subnets?, provisionEndpoints? }`
+- `BlocksVpcOptions`: `{ network, subnets?, provisionEndpoints?, stableEndpointIds? }`
 
 ### Phase 2: Per-handler VPC (after configurable compute)
 

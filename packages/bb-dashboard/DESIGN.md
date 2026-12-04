@@ -61,13 +61,11 @@ Design document for Dashboard. For usage, see [README.md](./README.md).
 
 ### D-DB-6: Compute-derived log group name
 
-**Decision:** The compute derives its own log group name (`/aws/lambda/${functionName}` for `LambdaCompute`) inside its `loggingWidgets` builder; the Dashboard never computes a log group name.
+**Decision:** The compute supplies its own log group (`LambdaCompute` queries the CDK-named group wired into its function) inside its `loggingWidgets` builder; the Dashboard never computes a log group name.
 
 **Rationale:**
-- **Standard pattern** — AWS Lambda always creates logs in `/aws/lambda/{FunctionName}` by default; a container compute would derive its own stream instead
-- **Zero configuration** — No `logGroupName` to pass anywhere; attaching a Logger to the compute is the only signal
+- **Zero configuration** — No `logGroupName` to pass anywhere
 - **Right owner** — The log group belongs to the compute's physical resources, so only the compute can name it correctly (see D-DB-8)
-- **Fallback** — A compute with no Logger attached reports no `logging` section, so no log widgets appear (expected behavior)
 
 ### D-DB-7: Scope, composition guidance, and cost model
 
@@ -81,15 +79,13 @@ Design document for Dashboard. For usage, see [README.md](./README.md).
 
 ## Multi-Compute Dashboard
 
-> No compute selector is exposed yet. The dashboard is
+> No compute selector is exposed. The dashboard is
 > organized **by compute** — it renders each compute as a group (health always;
 > logs always; traces only when the app contains a `Tracer`) and app-wide metrics
 > sections after them, one per `MetricsSource`. It exposes `logs` / `traces`
 > display toggles but **no public `computes` option**: it always covers every
-> compute in the app (`getComputes()` at finalize), which is complete today
-> because there is exactly one compute. A `computes` selector arrives with the
-> multi-compute customer surface — exposing it now would leak the internal
-> `Compute` type before customers can construct one (see D-DB-10). There are no
+> compute in the app (`getComputes()` at finalize). Whether to add a `computes`
+> selector is an open decision (see D-DB-10). There are no
 > `logger` / `tracer` options — the dashboard reads compute state directly.
 
 ### The two axes: compute-scoped vs app-scoped observability
@@ -99,7 +95,7 @@ The four sections split cleanly by what they derive from:
 | Section | Scope | Derives from | On the dashboard |
 |---|---|---|---|
 | Health (Invocations/Errors/Duration, or CPU/Memory for containers) | **compute** | the compute's own service/function metrics | grouped under its compute |
-| Logs | **compute** | the compute's log group (`/aws/lambda/{fn}`, or the container's stream) | grouped under its compute |
+| Logs | **compute** | the compute's own log group | grouped under its compute |
 | Traces | **compute** | X-Ray filtered to the compute's function/service | grouped under its compute |
 | Metrics | **app** | a CloudWatch namespace (EMF; defaults to the Metrics BB's `fullId`) | one app-wide section, **not** per compute |
 
@@ -132,7 +128,7 @@ render and asks each to self-report through a **single public entry**,
 `{ label, health, logging?, tracing? }`. `health` and `logging` are **always**
 present (logs are always captured for a compute); `tracing` is present only when
 tracing is enabled on the compute. The `tracerEnabled` flag is **private** on
-`Compute` — flipped only by `enableTracing()` (which the framework calls on
+`ComputeBase` — flipped only by `enableTracing()` (which the framework calls on
 every compute when the app contains a `Tracer`), never settable from outside —
 and the per-kind builders (`healthWidgets` / `loggingWidgets` / `tracingWidgets`)
 are `protected`, so a caller cannot obtain trace widgets for an untraced compute.
@@ -162,8 +158,8 @@ renders every compute in the app, resolved by enumerating `getComputes()` at the
 finalize pass (see D-DB-11). It does expose `logs` / `traces` display toggles.
 
 **Rationale:**
-- **Nothing is lost today.** There is exactly one compute (the default), so "cover every compute" is complete. `getComputes()` at finalize also means a compute constructed after the Dashboard is still included — no construction-order gap.
-- **Don't leak an internal type early.** `Compute` is `@internal` and not customer-instantiable. A public `computes?: Compute[]` option would leak that type through the public API before a customer could construct a compute to pass — a worse experience than not having the option. It stays out until the multi-compute customer surface lands.
+- **Every compute is covered.** `getComputes()` at finalize returns every compute in the app, so a compute constructed after the Dashboard is still included — no construction-order gap.
+- **A `computes` option is an open decision.** `Compute` (`@aws-cdk-blocks/bb-compute`) is public and customer-instantiable, so an app can have several computes. Whether to add a `computes?: Compute[]` option that restricts the dashboard to some of them, or to keep covering all of them, is not decided.
 - **The seam is ready.** Because the body is built at finalize over `getComputes()` (D-DB-11), adding `computes?: Compute[]` later is a pure addition: resolve `options.computes ?? getComputes(this)`, where an explicit list restricts (and orders) the rendered computes and omitting it keeps the default. A `TODO(multi-compute)` in `index.cdk.ts` records this intended behavior.
 - Logs/traces are **not** a compute selector — they are per-section display toggles (`logs` / `traces`), applied uniformly to every rendered compute (see D-DB-8).
 
@@ -192,7 +188,7 @@ Creates a single CloudWatch Dashboard resource:
 - **Dashboard name:** Derived from `scope.fullId` (e.g., `myapp-dashboard`)
 - **Dashboard body:** JSON-serialized widget array (built from observability BB inputs)
 - **CfnOutput:** Dashboard console URL exported as `{id}Url`
-- **Removal policy:** DESTROY (matches sandbox behavior of other BBs)
+- **Removal policy:** Not set, so the CloudFormation default applies and the dashboard is deleted with the stack
 
 ### Auto-Generated Widgets (when observability BBs are connected)
 
@@ -271,7 +267,7 @@ Unless `routePath` is `false`, the Dashboard registers a `GET` RawRoute:
 
 The Dashboard CDK construct does **not** require additional IAM permissions beyond what the stack already has for `cdk deploy`. CloudWatch Dashboards are read-only views — they display data from metrics/logs/traces that already exist.
 
-No runtime IAM permissions are needed because the Dashboard BB has no runtime component (it's infrastructure-only during synthesis).
+No runtime IAM permissions are needed: the runtime entry only mounts the redirect route and calls no AWS API.
 
 ## Mock Implementation
 
@@ -400,11 +396,11 @@ Dashboard intentionally does **not** walk the scope tree to auto-discover BBs be
 | Decision | Trade-off |
 |----------|-----------|
 | Explicit BB params over auto-discovery | More typing for the developer, but predictable and type-safe |
-| CDK-only (no runtime) | Cannot dynamically update dashboard, but zero runtime cost |
+| Dashboard body built at synth | Cannot dynamically update dashboard, but the runtime only serves a redirect |
 | CloudWatch Dashboard over custom UI | Limited layout flexibility, but zero maintenance and native AWS integration |
 | No metric auto-registration | Dashboard doesn't know metric names until deploy; mitigated by `metricConfigs` option; custom metrics appear after the namespace has data |
 | Console URL requires AWS login | Not embeddable without sharing; but zero security risk |
-| Browser export exists despite no browser use case | Maintains pattern consistency across all BBs; exports only type definitions with no runtime code |
+| Browser export exists despite no browser use case | Maintains pattern consistency across all BBs; exports type definitions and an inert stub `Dashboard` class |
 
 ## Testing Strategy
 
@@ -413,15 +409,7 @@ Dashboard intentionally does **not** walk the scope tree to auto-discover BBs be
 - Widget builder functions produce correct CloudWatch Dashboard JSON format
 - Health widgets are always generated for every compute section
 - Metrics widgets only appear when the `metrics` option is provided (one section per `MetricsSource`)
-- Logging/trace widgets only appear when the compute's section reports them (Logger/Tracer attached)
+- Logging widgets always appear; trace widgets only appear when the compute's section reports them (the app contains a Tracer)
 - Per-source `metricConfigs` create pre-configured metric widgets
 - Widget layout collapses rows correctly when conditions are not met
 - Mock logs expected console message and route returns null URL
-
-### E2E Tests (`test-apps/comprehensive/`)
-
-1. **Minimal Dashboard** — Create dashboard with no observability BBs, verify Lambda widgets only in synthesized template
-2. **Full Observability Stack** — Create with Logger + Metrics + Tracer, verify all widget types present in dashboard body
-3. **Route** — Verify redirect route returns 302 to correct URL structure after deploy
-4. **CfnOutput** — Verify dashboard URL is exported as CloudFormation output with expected format
-5. **MetricNames** — Provide `metricConfigs`, verify metric widgets exist even before metrics are emitted

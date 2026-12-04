@@ -14,7 +14,7 @@ first-class type — rather than inlining a Lambda in core — lets one app run 
 multiple compute targets (Lambda, containers, customer-owned) and target
 namespaces and handlers at specific ones.
 
-`Compute` (the abstract base) lives in `@aws-cdk-blocks/core` because it is a
+`ComputeBase` (the abstract base) lives in `@aws-cdk-blocks/core` because it is a
 framework primitive: `Scope`, the base every block extends, resolves the compute
 a handler runs on, so the type it resolves to must be visible to core. The
 concrete `LambdaCompute` lives in its own package so core never depends on a
@@ -24,7 +24,7 @@ supplies the implementation.
 
 ## Infrastructure (CDK)
 
-`LambdaCompute extends Compute` and, in its constructor, provisions and owns:
+`LambdaCompute extends ComputeBase` and, in its constructor, provisions and owns:
 
 - **A `NodejsFunction`** — 2048 MB memory, 15-minute timeout, `NODE_ENV=production`,
   bundled with `--conditions=aws-runtime` so blocks resolve their runtime (not
@@ -34,8 +34,7 @@ supplies the implementation.
 - **A CloudWatch log group** for the function (`logGroup`), passed as the
   function's `logGroup` so its retention follows the stack-wide
   `defaults.logRetention` instead of AWS's infinite default. It is a single
-  framework-owned group (not a second `/aws/lambda/<fn>` group), so `bb-logger`
-  reconfigures it and `bb-dashboard` reads its name via `scope.handlerLogGroup`.
+  framework-owned group (not a second `/aws/lambda/<fn>` group).
   Named `logGroup` (not `handlerLogGroup`) to avoid clashing with the inherited
   `Scope.handlerLogGroup` accessor. `RemovalPolicy.DESTROY` — the handler's
   operational stdout is not durable state.
@@ -90,12 +89,12 @@ Public surface (CDK layer):
 |--------|------|-------------|
 | `fn` | `NodejsFunction` | The function backing this compute. |
 | `logGroup` | `LogGroup` | The function's CloudWatch log group (retention from the `logRetention` option, else `defaults.logRetention`). |
-| `apiHandler()` | `IFunction` | The function the stack's shared REST API gateway integrates (the `Compute` contract; returns `fn`). |
-| `setEnv(key, value)` | `void` | Inject a runtime env var onto the function — the `Compute` contract the framework calls instead of `handler.addEnvironment` directly. |
+| `apiHandler()` | `IFunction` | The function the stack's shared REST API gateway integrates (the `ComputeBase` contract; returns `fn`). |
+| `setEnv(key, value)` | `void` | Inject a runtime env var onto the function — the `ComputeBase` contract the framework calls instead of `handler.addEnvironment` directly. |
 | `LambdaCompute.isLambdaCompute(x)` | `x is LambdaCompute` | Type guard keyed on a `Symbol.for` brand, so it holds across duplicate copies of this package (where `instanceof` fails). Event blocks use it to narrow a resolved compute to Lambda. |
 
 `fn`, `logGroup`, `apiHandler`, and `isLambdaCompute` exist only on the CDK layer (they are `aws-cdk-lib`
-constructs/contracts); `setEnv` is part of the `Compute` contract present in every
+constructs/contracts); `setEnv` is part of the `ComputeBase` contract present in every
 layer (a no-op in the non-CDK layers — see below).
 
 ## Options
@@ -155,7 +154,7 @@ from options:
 
 `LambdaCompute` does not take the backend entry path or stack name as a
 constructor argument. Both are resolved from the owning `BlocksStack` /
-`BlocksBackend` through the `Compute` (→ `Scope`) accessors:
+`BlocksBackend` through the `ComputeBase` (→ `Scope`) accessors:
 
 - `backendHandlerPath` → the function's `entry`;
 - `backendStackName` → the function's `BLOCKS_STACK_NAME` env var.
@@ -181,7 +180,7 @@ exports:
 |-----------|-------|------|
 | `cdk` | `index.cdk.ts` | Provisions the `NodejsFunction` (above) and exposes it via `apiHandler()` for the stack's shared REST API gateway. The only layer that touches `aws-cdk-lib`. |
 | `aws-runtime` | `index.aws.ts` | An **inert handle**. At runtime the infrastructure already exists and the handler already runs on it, so the compute provisions nothing; it constructs (so the import succeeds and `{ compute }` references resolve) and `setEnv` is a no-op — config is injected at synth. |
-| `default` / `types` | `index.mock.ts` | Local dev runs the backend in-process with no Lambda, so it reuses the same inert handle. Also backs the public `types`, so the customer-facing type is the CDK-free `Compute` handle. |
+| `default` / `types` | `index.mock.ts` | Local dev runs the backend in-process with no Lambda, so it reuses the same inert handle. Also backs the public `types`, so the customer-facing type is the CDK-free `LambdaCompute` handle. |
 | `browser` | `index.browser.ts` | A stub. The backend module is type-imported by frontends; this keeps `aws-cdk-lib` out of the browser bundle. |
 
 The runtime, mock, and browser layers extend the runtime `Scope` (not the CDK
@@ -210,8 +209,8 @@ framework's default compute. It slots into the broader model as follows:
 - **Resource ownership.** The default compute owns the Lambda function that backs
   a stack's `handler`; `gateway` / `apiUrl` resolve to the stack-level shared
   REST API that integrates the compute's `apiHandler()`.
-- **Other compute types.** Sibling packages provide container and
-  customer-owned `Compute` implementations; event blocks that need
+- **Other compute types.** A sibling package (`bb-container-compute`) provides the
+  container `ComputeBase` implementation; event blocks that need
   compute-specific delivery narrow on the concrete type.
 
 The broader multi-compute model also covers request routing across computes,
@@ -235,7 +234,7 @@ supplies a concrete factory through a normal `import`.
   exposed via `@aws-cdk-blocks/core/cdk/internal`): just the factory *type*.
 
   ```ts
-  export type DefaultComputeFactory = (root: BlocksStack | BlocksBackend) => Compute;
+  export type DefaultComputeFactory = (root: BlocksStack | BlocksBackend) => ComputeBase;
   ```
 
   `create()` reads the factory from its **props** — core defines

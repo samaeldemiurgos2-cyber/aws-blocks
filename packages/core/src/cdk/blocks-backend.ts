@@ -240,6 +240,11 @@ function checkStackNameAllowsResourceGroups(scope: Construct, stackName: string,
 	);
 }
 
+/**
+ * Shared infra setup — provisions the stack-level resources that are NOT owned
+ * by a compute: the shared execution role, resource groups, and console-redirect
+ * routes.
+ */
 export function setupBlocksInfra(scope: Construct, props: BlocksBackendProps, id?: string) {
 	// Belt and braces for callers that reach here without create().
 	assertBlocksDefaults(props, 'BlocksBackend');

@@ -27,11 +27,10 @@ Creates one `aws-cdk-lib/aws-ssm.StringParameter` per AppSetting instance:
 - **Parameter name:** Taken from `options.name`
 - **Parameter type:** String (standard tier, 4 KB limit, free)
 - **Initial value:** Serialized form of `options.value` (JSON string for objects, raw string for strings)
-- **Removal policy:** DESTROY (parameter cleaned up on stack deletion)
 - **Permissions granted to the shared execution role (`this.executionRole`):**
   - `ssm:GetParameter` on the parameter ARN
-  - `ssm:PutParameter` on the parameter ARN
-- **Environment variable:** SSM parameter name passed to the Lambda handler via `BLOCKS_SSM_PARAM_{ID}` so the AWS runtime can discover the parameter
+  - `ssm:PutParameter` on the parameter ARN (not granted to a setting created with `AppSetting.fromExisting()`, which is read-only)
+- **Config key:** The parameter name is also registered as `BLOCKS_SSM_PARAM_{ID}`, which is part of existing deployed config. The AppSetting runtime does not read it: it resolves the parameter as `options.name`, or `/{fullId}` when no name is given
 
 ### SecureString Parameters (`secret: true`)
 
@@ -42,7 +41,7 @@ CloudFormation cannot natively create SSM SecureString parameters. The CDK imple
   - On `Create`: generates a **random** secret via `crypto.randomBytes(32).toString('base64url')` and calls `PutParameterCommand` with `Type: 'SecureString'`, `Overwrite: false` (no serialized initial value — secrets never come from source)
   - On `Delete`: calls `DeleteParameterCommand` to clean up the parameter
   - On `Update`: generates a random secret for newly added names (same as `Create`) **and** deletes parameters for names removed since the previous deployment (not a no-op). Existing values are left untouched **unless the secret's `keyId` changed** (i.e. `kmsKeyArn` was added/changed/removed) — in that case it reads the current value (`GetParameter` with decryption) and rewrites it under the new key (`Overwrite: true`), so the value survives a key rotation and the handler's new key-scoped grant stays consistent
-  - Granted `ssm:GetParameter`/`ssm:PutParameter`/`ssm:DeleteParameter` scoped to the parameter ARN, plus `kms:Encrypt`/`kms:Decrypt` (scoped by the `kms:ViaService` condition to `ssm.{region}`) so it can create, read-when-re-keying, and re-encrypt SecureStrings under either the default `aws/ssm` key or a customer-managed key
+  - Granted `ssm:GetParameter`/`ssm:PutParameter`/`ssm:DeleteParameter`/`ssm:AddTagsToResource` scoped to the parameter ARN, plus `kms:Encrypt`/`kms:Decrypt` (scoped by the `kms:ViaService` condition to `ssm.{region}`) so it can create, read-when-re-keying, and re-encrypt SecureStrings under either the default `aws/ssm` key or a customer-managed key
   - Runs with an explicit 2-minute timeout (not Lambda's 3 s default): it handles every secret in the stack serially, and a slow cold start or throttled SSM retries would otherwise fail the custom resource and roll the deploy back
   - A single shared Lambda + `CustomResource` is created per stack; each secret is appended to the resource's `Parameters` list as `{ name, keyId? }` — the optional `keyId` carries the customer-managed KMS key ARN and is passed as `KeyId` on `PutParameter`
 

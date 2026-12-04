@@ -17,10 +17,12 @@ never contend for a single VPC's per-service private-DNS interface endpoints
 
 | Stack | Consumed by | CI lane |
 |-------|-------------|---------|
-| `BlocksTestVpc` | `test-apps/vpc-smoke/` | E2E VPC Smoke (`blocks-test-vpc`) |
+| `BlocksTestVpc` | `test-apps/vpc-smoke/` | E2E VPC Smoke (`blocks-test-vpc`); the suite's tests are switched off |
 | `BlocksComputeTestVpc` | `test-apps/compute-smoke/` | E2E Compute Smoke (`blocks-test-compute`) |
 
-### Deploy (one-time)
+### Deploy
+
+The E2E VPC Smoke and E2E Compute Smoke jobs deploy their stack on every run. Deploy by hand in a new account:
 
 ```bash
 cd test-infra
@@ -203,5 +205,5 @@ includes it, no cleanup leg sweeps it.
 the bench is only added on request.
 
 Renaming or moving the repo invalidates both trust policies: the `sub`
-condition carries the repo slug, so every job fails at "Configure AWS
+condition carries the owner and repository names with their immutable ids, so every job fails at "Configure AWS
 credentials" until this stack is redeployed in each E2E account.

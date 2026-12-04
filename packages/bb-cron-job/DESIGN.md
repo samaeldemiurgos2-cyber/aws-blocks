@@ -11,7 +11,7 @@ Design document for CronJob. For usage, see [README.md](./README.md).
 
 CronJob provides scheduled task execution on a cron or rate schedule. It targets periodic jobs like cleanup, report generation, data sync, and cache warming.
 
-**Key distinction from AsyncJob:** CronJob has no runtime methods — the constructor defines the schedule and handler. AsyncJob has `.submit()` and `.submitBatch()`. CronJob is a pure infrastructure declaration; AsyncJob is a programmable runtime primitive.
+**Key distinction from AsyncJob:** CronJob has no runtime methods — the constructor defines the schedule and handler. AsyncJob has `.submit()`, `.submitBatch()`, `.getStatus()` and `.waitUntilComplete()`. CronJob is a pure infrastructure declaration; AsyncJob is a programmable runtime primitive.
 
 ## Architecture
 
@@ -149,7 +149,7 @@ Per backend root (shared):
 
 - **IAM Role** — `BlocksSchedulerRole` with `lambda:InvokeFunction` on each Lambda target and `sqs:SendMessage` on each container runner's queue. Repeated use of one function is deduplicated.
 
-**Removal policy:** DESTROY (sandbox). Schedules are deleted when the stack is destroyed.
+Schedules are deleted when the stack is destroyed.
 
 No `fromExisting()` — wrapping an existing EventBridge schedule is not supported. CronJob owns the schedule lifecycle.
 
@@ -217,7 +217,7 @@ CronJob and AsyncJob are complementary primitives:
 | Aspect | CronJob | AsyncJob |
 |--------|---------|----------|
 | **Trigger** | Time-based (EventBridge schedule) | Event-based (code calls `.submit()`) |
-| **Runtime methods** | None (infrastructure-only) | `.submit()`, `.submitBatch()` |
+| **Runtime methods** | None (infrastructure-only) | `.submit()`, `.submitBatch()`, `.getStatus()`, `.waitUntilComplete()` |
 | **AWS service** | EventBridge Scheduler | SQS |
 | **Delivery guarantee** | At-least-once (EventBridge) | At-least-once (SQS) |
 | **Retry mechanism** | Serverless: Lambda async invoke retry (2 retries for handler errors by default). Container: SQS redelivery (3 attempts) + DLQ | SQS visibility timeout + DLQ |

@@ -14,7 +14,7 @@ Design document for Tracer. For usage, see [README.md](./README.md).
 
 ### Why No Error Constants
 
-Tracer should never throw or affect application behavior. If X-Ray is unavailable or tracing is disabled, all operations are silent no-ops. Errors within `startSegment` are recorded on the segment and re-thrown to the caller — the tracing layer does not swallow application errors. The only constructor validation (`RangeError` for `samplingRate` out of bounds) is a programming error, not a runtime condition worth an error constant.
+Tracer should never throw or affect application behavior. If X-Ray is unavailable or tracing is disabled, all operations are silent no-ops. Errors within `startSegment` are recorded on the segment and re-thrown to the caller — the tracing layer does not swallow application errors. The only constructor validation (`RangeError` for `samplingRate` out of bounds, raised by the mock only) is a programming error, not a runtime condition worth an error constant.
 
 ### Why Segment Is an Interface (Not a Class)
 

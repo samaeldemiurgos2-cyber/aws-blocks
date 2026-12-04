@@ -4,7 +4,7 @@
 
 `Compute` is the one customer-facing compute surface. It is a thin **selector**:
 the customer states `type`, and `Compute` owns the concrete, `Scope`-backed
-backing compute for that type, exposing it via a `compute` getter. There is no
+backing compute for that type, exposing it via the `resolve()` method. There is no
 capability inference.
 
 ## The selector

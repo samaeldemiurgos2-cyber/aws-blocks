@@ -138,14 +138,6 @@ export type AssetProxyOptions = ProxyRules & {
 };
 
 /**
- * The shared serving source (see the module doc): defines
- * `blocksServe(uri, headers)` (the request path and headers, any name case),
- * which resolves to `{ statusCode, headers, body, isBase64Encoded }`.
- *
- * @param opts the prefix to strip, the SPA fallback, and the app's rules and error pages.
- * @returns the source, to inline ahead of an envelope handler.
- */
-/**
  * The path-form image endpoint prefixes: `/_ipx` plus any configured ones,
  * normalized (one leading slash, no trailing slash) and deduplicated.
  *
@@ -156,6 +148,14 @@ export const imagePathPrefixes = (prefixes: readonly string[] = []): string[] =>
   ...new Set(['/_ipx', ...prefixes].map((p) => `/${trimTrailingSlashes(p.replace(/^\/+/, ''))}`).filter((p) => p !== '/')),
 ];
 
+/**
+ * The shared serving source (see the module doc): defines
+ * `blocksServe(uri, headers)` (the request path and headers, any name case),
+ * which resolves to `{ statusCode, headers, body, isBase64Encoded }`.
+ *
+ * @param opts the prefix to strip, the SPA fallback, the app's rules and error pages, and `maxRangeBytes`, which must be a positive integer.
+ * @returns the source, to inline ahead of an envelope handler.
+ */
 export const assetProxyCoreJs = (opts: AssetProxyOptions & { maxRangeBytes: number }): string => {
   const pageKey = (page: string | undefined): string => JSON.stringify((page ?? '').replace(/^\/+/, ''));
   if (!Number.isSafeInteger(opts.maxRangeBytes) || opts.maxRangeBytes < 1) {

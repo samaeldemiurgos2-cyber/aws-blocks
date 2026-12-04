@@ -3,7 +3,7 @@
 Design document for Logger. For usage, see [README.md](./README.md).
 
 **Package:** `@aws-cdk-blocks/bb-logger`
-**Type:** Composite (optional infrastructure)
+**Type:** Runtime-only (no infrastructure)
 **AWS Service:** Amazon CloudWatch Logs (via Lambda's built-in log integration)
 
 ## Infrastructure (CDK)

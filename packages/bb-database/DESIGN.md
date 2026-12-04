@@ -213,7 +213,7 @@ It does not run on AWS. The lint is a separate call, `lintMigrationFiles`. The l
 
 **The binary.** `@aws/dsql-lint` installs a native binary per platform as an optional dependency: macOS, Linux and Windows on x64, and macOS and Linux on arm64. The migration function does not ship it.
 
-**Fixable findings.** dsql-lint marks some findings as fixable: `serial_type`, `index_async`, `foreign_key_not_valid`, `check_not_valid`, `sequence_cache_missing` and `alter_add_unique_collapse`. The block treats them like every other finding. The file stops with the linter's message and suggestion, and the author makes the change (section 5.2). For the identity and sequence rules, the block adds the cache trade-off to the suggestion, which recommends `CACHE 1`.
+**Fixable findings.** dsql-lint marks some findings as fixable: `serial_type`, `index_async`, `foreign_key_not_valid`, `check_not_valid` and `sequence_cache_missing`. The block treats them like every other finding. The file stops with the linter's message and suggestion, and the author makes the change (section 5.2). For the identity and sequence rules, the block adds the cache trade-off to the suggestion, which recommends `CACHE 1`.
 
 **The block's own rule.** The block rejects `GRANT … ON SCHEMA public`. dsql-lint 0.2.20 and PGlite both accept it, and DSQL rejects it at run time, because `public` is a system schema that custom roles use without a grant.
 

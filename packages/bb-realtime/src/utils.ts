@@ -209,6 +209,9 @@ export interface ChannelTokenClaims {
 	sub: string | undefined;
 }
 
+/** Default lifetime of a connect token: the API Gateway maximum connection duration (2 hours). */
+export const CONNECT_TOKEN_TTL_SECONDS = 7200;
+
 /**
  * Mint a channel token. HMAC-SHA256 signed payload with channel path, expiry,
  * issue time, a unique id, and (when given) the principal it is bound to.
@@ -231,9 +234,6 @@ export interface ChannelTokenClaims {
  * for a connection opened with a connect token bound to the same principal.
  * Tokens minted before `iat` and `jti` existed are refused by the validator.
  */
-/** Default lifetime of a connect token: the API Gateway maximum connection duration (2 hours). */
-export const CONNECT_TOKEN_TTL_SECONDS = 7200;
-
 export function mintChannelToken(
 	channel: string,
 	secret: string,

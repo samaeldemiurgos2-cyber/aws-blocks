@@ -48,7 +48,7 @@ For example, the line `new KVStore(scope, 'todos')` is a local store in developm
 
 ## Blocks
 
-Each CDK Block is an npm package. The umbrella package [`aws-cdk-blocks`](https://www.npmjs.com/package/aws-cdk-blocks) re-exports every CDK Block and the core runtime.
+Each CDK Block is an npm package. The umbrella package [`aws-cdk-blocks`](https://www.npmjs.com/package/aws-cdk-blocks) re-exports the core runtime and every CDK Block except `Hosting`, which is the `@aws-cdk-blocks/hosting` package.
 
 | Category | Blocks |
 | --- | --- |

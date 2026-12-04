@@ -8,7 +8,7 @@ documents the internals; see [`README.md`](./README.md) for usage.
 
 - Turn the "copy `bb-kv-store`, rename, and hand-wire six touchpoints" ritual into
   one command that produces a package which **builds and tests green immediately**.
-- Zero runtime dependencies — Node stdlib only, mirroring `create-blocks-app`.
+- Zero runtime dependencies — Node stdlib only.
 
 ## Auto-detected modes
 
@@ -38,7 +38,7 @@ and `TODO`s — deliberately not a specific data model — so any block starts c
 
 ## Contributor-mode wiring (the six touchpoints)
 
-`wireContributor` runs inside `try/finally`, so a mid-way failure still reports
+`wireContributor` runs inside `try/catch`, so a mid-way failure still reports
 what already landed. Each JSON/text edit records whether it actually changed
 anything (`… (already present)` otherwise). The touchpoints:
 

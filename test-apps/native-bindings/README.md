@@ -143,7 +143,7 @@ A deployed stack whose todos table is keyed on `userId` cannot be updated in pla
 ## Clearing Local Data
 
 ```bash
-rm -rf .cdk-blocks/local/data .bb-data
+rm -rf .cdk-blocks/local/data
 ```
 
 Then restart the dev server.

@@ -180,7 +180,7 @@ new AsyncJob(scope, 'reports', { compute: reports, timeoutSeconds: 60 * 30, hand
 The `options` parameter is a discriminated union on `type`, so each type offers only its own options and an unsupported attribute is a compile error:
 
 ```ts
-type ComputeType = 'serverless' | 'container' | 'vm' | 'kubernetes';
+type ComputeType = 'serverless' | 'container'; // 'vm' and 'kubernetes' are reserved for a future release
 
 type ComputeOptions =
   | ({ type: 'serverless' } & ServerlessComputeOptions)

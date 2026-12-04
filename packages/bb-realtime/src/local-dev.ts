@@ -22,6 +22,8 @@ export function getBroadcastBus(): EventEmitter | null {
 const SECRET_KEY = Symbol.for('@aws-cdk-blocks/bb-realtime.localTokenSecret');
 const secretHolder = globalThis as unknown as Record<symbol, string | undefined>;
 
+secretHolder[SECRET_KEY] ??= randomBytes(32).toString('base64url');
+
 /**
  * Per-process random secret for local-dev channel-token signing, shared with the
  * WebSocket server. It used to be a constant published in this repository, so
@@ -31,7 +33,6 @@ const secretHolder = globalThis as unknown as Record<symbol, string | undefined>
  * (like `bb-file-bucket`'s tokens) so duplicate copies of this module in one
  * process agree on it.
  */
-secretHolder[SECRET_KEY] ??= randomBytes(32).toString('base64url');
 export const LOCAL_TOKEN_SECRET: string = secretHolder[SECRET_KEY];
 
 const REVOKED_KEY = Symbol.for('@aws-cdk-blocks/bb-realtime.localRevokedPrincipals');

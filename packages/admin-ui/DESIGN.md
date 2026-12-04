@@ -2,11 +2,11 @@
 
 The dashboard has two axes.
 
-**Operations** (shipped): deployments and failure root-cause, logs search and Live Tail, resource
+**Operations**: deployments and failure root-cause, logs search and Live Tail, resource
 inventory, environments, cost. Every pillar reads AWS — CloudFormation, CloudWatch, Cost Explorer —
 and answers *what is deployed and how is it behaving*.
 
-**Developer** (this document): blocks declared in source, the data inside them, records edited behind
+**Developer**: blocks declared in source, the data inside them, records edited behind
 a lock, and a JSON-RPC playground. These read the project first and AWS second, and answer *what did
 I declare, what is in it, and does it work*.
 
@@ -19,7 +19,7 @@ deliberately do not inherit.
 
 ## Capability map
 
-| Console capability | Here today | Verdict |
+| Console capability | Here before the developer axis | Verdict |
 | --- | --- | --- |
 | Block discovery by parsing `cdk-blocks/**/*.ts` | absent | **Adopt**, with a generated type list |
 | Blocks grouped by category in the nav | absent | **Adopt** |
@@ -145,8 +145,10 @@ generator rather than silently becoming `unknown`. Anything block-shaped but unr
 reported as `UnknownConstruct`, and `BlockCategory` carries `'unknown'` so it renders as a gap.
 
 **D3 — Discovery never claims a resource exists.** `BlocksResponse` describes declarations only.
-Anything about what shipped comes from `/api/v1/resources`, and the join is one-way:
-`DiscoveredBlock.resourceGroupIds` is empty for an undeployed stage.
+Anything about what shipped comes from `/api/v1/resources`, and the join is one-way: the client makes
+it from `ResourceGroup.blockFullId`, which keeps `/api/v1/blocks` a credential-free source scan the
+doctor can rely on offline. `DiscoveredBlock` has no `resourceGroupIds` field, and a test asserts the
+property is absent.
 
 **D4 — One redaction choke point.** Every record leaving any provider passes through it. Adding a
 read path that bypasses it must be impossible by construction, not by convention — their ADR 0003 is
@@ -182,9 +184,9 @@ surfaced separately as `rpcError`.
 report is identical whether a human or a script asks. It separates "no credentials" from "nothing
 deployed" — both leave cloud mode unavailable, only one is worth fixing.
 
-**D12 — Real `--profile` plumbing.** Today `AWS_PROFILE` is read for display only and no client ever
-receives credentials, so a `--profile` flag would silently do nothing. Clients get an explicit
-`fromIni` provider, and `awsContext.profile` starts meaning what it says.
+**D12 — Real `--profile` plumbing.** Before this, `AWS_PROFILE` was read for display only and no client
+ever received credentials, so a `--profile` flag would silently have done nothing. Clients get an explicit
+`fromIni` provider, and `awsContext.profile` means what it says.
 
 **D13 — A flattened record's key is a field name, and redaction has to know that.** Found by running
 the data browser against a real AuthBasic `state.json`, not by any unit test. The browser turns an
@@ -248,7 +250,10 @@ shape, so that widening is named there as `ObservedRefusalCode` instead.
 **D18 — `STORE_NOT_FOUND` and `UNSUPPORTED_STORE` are their own refusals.** Folding either into
 `NOT_FOUND` would tell the user a *record* is missing when the *store* is, and the remedies are
 opposite: one offers "create it", the other means there is nothing to create it in. A store shape with
-no key model cannot address a record at all, so it has no neighbouring code and gets its own.
+no key model cannot address a record at all, so it has no neighbouring code and gets its own. A cloud
+write that fails for an environmental reason (`ACCESS_DENIED`, `CREDENTIALS_EXPIRED`, a dropped table)
+carries `WriteResponse.errorCode` instead, kept distinct from `refusalCode` on purpose: a refusal means
+change the request, an error means fix the environment.
 
 **D19 — One module owns the pair-key format.** The field order, the encoder and the decoder now live
 together in `pair-key.ts`. Encode and decode are inverses, and that is a stronger reason to keep them
@@ -366,23 +371,6 @@ whether the cloud-write unlock should cover a user-pool mutation (D24's reasonin
 automatically: this bypasses the app's own logic the way a DynamoDB write does, so it probably should be
 gated) plus a confirmation flow. That is a design question, so the code stays inert until it is
 answered rather than being connected on the strength of existing.
-
-### Corrections found by the Stage 7 audits
-
-**D3 is amended.** It described `DiscoveredBlock.resourceGroupIds` as the deployed-vs-declared join.
-Nothing ever wrote or read that field; the join is made client-side from `ResourceGroup.blockFullId`,
-which is what keeps `/api/v1/blocks` a credential-free source scan the doctor can rely on offline. The
-field has been removed under D17's own standard — a contract that advertises a value the server never
-sends is a lie in the type — and a test now asserts the property is absent rather than merely undefined.
-
-**D18 is amended.** It said `STORE_NOT_FOUND` is its own refusal, which was true on the local path
-only. The cloud writer classified its failures into `CloudWriteResult.errorCode` and the provider then
-discarded that classification for want of a contract field, so `ACCESS_DENIED`, `CREDENTIALS_EXPIRED`
-and a dropped table all reached the browser as an indistinguishable `{ ok: false, message }` — while the
-identical causes on the local path arrived properly coded, and the client's own wording for a missing
-store was unreachable in cloud mode. `WriteResponse` now carries `errorCode` alongside `refusalCode`,
-and the two are kept distinct on purpose: a refusal means change the request, an error means fix the
-environment.
 
 ## Theming
 
@@ -525,6 +513,8 @@ access rather than returning null. A theme preference must never be able to do t
 falls back to the default preference; the media-query read falls back to dark, matching `:root` and the
 server-rendered default so an unreadable signal causes no visible flip. Verified with the read throwing:
 the app renders, and `system` still follows the OS.
+
+## Navigation
 
 **D46 — A block's description is the one its own package README already publishes.** The nav cards need a
 sentence saying what each block type does, and the dashboard writes none of it. `scripts/sync-catalog.mjs`
@@ -751,6 +741,8 @@ already-reflowed content — a control that appeared not to work. A mouse click 
 full-height rail, which on a long page meant scrolling to the end of the document to find the control that
 expands the navigation again. The rail's contents now sit in a sticky column of `calc(100vh - 3rem)`, so the
 toggle is on screen at the top of the page, scrolled to the bottom, and everywhere between.
+
+## Environments
 
 **D74 — `local` is an environment in the selector, not a stage on the wire.** The provider's stage list is
 `['sandbox', 'production']` and every stage-to-stack path is closed over exactly those two: `resolveStackName`
@@ -1037,29 +1029,8 @@ exists to prevent.
 Every route keeps the existing envelope (`apiVersion`, a `<pillar>Source`/`<pillar>Error`/
 `<pillar>ErrorCode` triple, optional `awsContext`) and the bearer-token gate.
 
-| Method | Path | Response |
-| --- | --- | --- |
-| GET | `/api/v1/blocks` | `BlocksResponse` |
-| GET | `/api/v1/doctor` | `DoctorResponse` |
-| GET | `/api/v1/data/[fullId]?stage=&mode=&store=&cursor=&limit=` | `DataPageResponse` |
-| POST | `/api/v1/data/[fullId]/records` | `WriteResponse` — body `RecordWriteRequest` |
-| DELETE | `/api/v1/data/[fullId]/records` | `WriteResponse` — body `RecordDeleteRequest` |
-| GET | `/api/v1/writes/unlock` | `UnlockResponse` |
-| POST | `/api/v1/writes/unlock` | `UnlockResponse` — body `{ unlock: boolean }` |
-| GET | `/api/v1/rpc/methods` | `RpcMethodsResponse` |
-| POST | `/api/v1/rpc` | `RpcInvokeResponse` — body `RpcInvokeRequest` |
-
-Provider methods to be added alongside them, landing with the stage that implements each:
-
-```ts
-listBlocks(): Promise<BlocksResult>;
-readData(params: DataPageParams): Promise<DataPageResult>;
-writeRecord(params: RecordWriteParams): Promise<WriteResult>;
-deleteRecord(params: RecordDeleteParams): Promise<WriteResult>;
-listRpcMethods(): Promise<RpcMethodsResult>;
-invokeRpc(params: RpcInvokeParams): Promise<RpcInvokeResult>;
-diagnose(): Promise<DoctorResult>;
-```
+The routes are the directories under `app/api/v1/`, and the provider methods are declared on
+`DataProvider` in `src/server/data-provider.ts`.
 
 `ResourceInfo` gains `typeLabel`, `consoleUrl`, `directLink`; `ResourceGroup` gains `blockFullId`
 and `blockType`; `ApiError.code` gains `LOCKED` and `CONFLICT`. All optional, all additive.

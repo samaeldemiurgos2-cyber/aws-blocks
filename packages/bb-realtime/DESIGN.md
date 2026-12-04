@@ -297,17 +297,6 @@ channel.subscribe({
 
 **Backfill responsibility:** The Realtime BB does not provide message history. Backfill is the application's responsibility — typically by re-querying the data source from `onReconnect`. This is intentional: message history requires persistence and ordering guarantees that belong in the application layer, not the pub/sub transport.
 
-### Transparent auto-reconnect
-
-The client transport does not require the application to reconnect manually. On an unexpected
-drop it reconnects with exponential backoff (capped at `MAX_RECONNECT` attempts, `MAX_DELAY_MS`
-ceiling), resubscribes every active channel replaying its stored token, and re-arms the
-~9-minute keep-alive ping. `onReconnect` fires once the resubscribe is confirmed. Terminal vs
-reconnecting is decided by intent (`intentionalClose` / `subscriptions.size === 0`), not the
-close code — a legitimate drop can arrive as a clean `1000`/`1005`. Only when retries are
-exhausted, or a resubscribe is rejected (stale token past its TTL, revoked channel), does the
-transport surface `onDisconnect('error')` as the manual-recovery fallback.
-
 ### `refresh` — outliving token TTLs
 
 Auto-reconnect replays the *stored* tokens, which carry TTLs (connect ~2h, channel ~1h). A
