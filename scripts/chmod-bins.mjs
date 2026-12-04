@@ -7,7 +7,7 @@
  * `tsc` writes each output file without the execute permission, and npm sets it
  * only when it links a bin at install time. After a clean build, a bin that an
  * earlier install linked (`node_modules/.bin/<name>`) fails with "Permission
- * denied". The root `build` script runs this file last.
+ * denied". The root `build` and `build:e2e` scripts run this file last.
  *
  * Usage:
  *   node scripts/chmod-bins.mjs
