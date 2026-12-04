@@ -137,27 +137,37 @@ function discoverPackages(): string[] {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-type LoadResult = { ok: true; names: Set<string> } | { ok: false; error: string };
+type LoadResult = { ok: true; names: Set<string>; errors: Record<string, unknown> } | { ok: false; error: string };
 
 const cache = new Map<string, LoadResult>();
 
-/** Load `pkg` in a fresh Node process under `condition` (or none) and list its named exports. */
+/** Inspect one fresh import per package and condition. The browser parity checks also need error values. */
 function loadExports(pkg: string, condition: Condition | null): LoadResult {
 	const key = `${pkg}|${condition ?? 'default'}`;
 	const cached = cache.get(key);
 	if (cached) return cached;
 	const flags = condition ? ['--conditions', condition] : [];
-	const script = `import('${pkg}').then(m => console.log(JSON.stringify(Object.keys(m))))`;
+	const script = `
+		const mod = await import(${JSON.stringify(pkg)});
+		const names = Object.keys(mod);
+		const errors = ${condition === null || condition === 'browser'}
+			? Object.fromEntries(names.filter(name => name.endsWith('Errors')).map(name => [name, mod[name]]))
+			: {};
+		console.log(JSON.stringify({ names, errors }));
+	`;
 	let result: LoadResult;
 	try {
-		const out = execFileSync('node', [...flags, '--input-type=module', '-e', script], {
+		const out = execFileSync(process.execPath, [...flags, '--input-type=module', '-e', script], {
 			cwd: blocksDir,
 			encoding: 'utf-8',
 			stdio: ['ignore', 'pipe', 'pipe'],
 		});
-		const names = new Set(JSON.parse(out.trim().split('\n').pop() ?? '[]') as string[]);
+		const lastLine = out.trim().split('\n').at(-1);
+		assert.ok(lastLine, `${pkg}: no export snapshot`);
+		const snapshot: { names: string[]; errors: Record<string, unknown> } = JSON.parse(lastLine);
+		const names = new Set(snapshot.names);
 		names.delete('default');
-		result = { ok: true, names };
+		result = { ok: true, names, errors: snapshot.errors };
 	} catch (e) {
 		const stderr = String((e as { stderr?: unknown }).stderr ?? e);
 		const line = stderr.split('\n').find((l) => /Error/.test(l)) ?? stderr.trim().split('\n')[0];
@@ -320,15 +330,11 @@ test('bb-* discovery floor', () => {
 // import would resolve the server entry. Packages without an aws-runtime entry
 // are included.
 
-/** Load `pkg` under `condition` and return its `*Errors` constants with their values. */
-const getErrorConstants = (pkg: string, condition?: string): Record<string, unknown> => {
-	const flags = condition ? [`--conditions=${condition}`] : [];
-	const script = `import(${JSON.stringify(pkg)}).then(m => console.log(JSON.stringify(Object.fromEntries(Object.entries(m).filter(([k]) => k.endsWith('Errors'))))))`;
-	const out = execFileSync(process.execPath, [...flags, '--input-type=module', '-e', script], {
-		encoding: 'utf-8',
-	});
-	return JSON.parse(out.trim());
-};
+function getErrorConstants(pkg: string, condition: 'browser' | null = null): Record<string, unknown> {
+	const result = loadExports(pkg, condition);
+	if (!result.ok) assert.fail(`${pkg} ${condition ?? 'default'} entry failed to load: ${result.error}`);
+	return result.errors;
+}
 
 for (const { name, exports: entry } of buildingBlocks) {
 	test(`${name}: browser entry exports the same error constants`, () => {
