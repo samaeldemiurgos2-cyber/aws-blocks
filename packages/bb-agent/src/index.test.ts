@@ -1756,24 +1756,24 @@ describe('CannedProvider', () => {
 		assert.ok(textChunks[0].text.length > 0, 'block chunk should have content');
 	});
 
-	test("block mode flushes partial buffer on stream error", async () => {
+	test("block mode flushes partial buffer on stream error", { timeout: 5_000 }, async (t) => {
 		const scope = new Scope('test-block-err');
 		const agent = new Agent(scope, 'blkerr', {
 			systemPrompt: 'test',
-			model: { deployed: { provider: 'throwing' as any }, local: { provider: 'throwing' as any } },
+			model: { deployed: throwingModel(), local: throwingModel() },
 			streamingMode: 'block',
 		});
-		const chunks: any[] = [];
 		const result = await agent.stream('hello', { userId: 'test-user' });
 		const ch = await result.channel;
-		ch.subscribe((chunk: any) => { chunks.push(chunk); });
-		// Wait for the in-process turn to publish its error chunk
-		await new Promise(resolve => setTimeout(resolve, 2000));
-		const textChunks = chunks.filter((c: any) => c.type === 'text-delta');
-		const errorChunk = chunks.find((c: any) => c.type === 'error');
-		assert.ok(textChunks.length > 0, 'should flush partial block buffer before error');
-		assert.strictEqual(textChunks[0].text, 'partial text', 'flushed text should contain buffered content');
-		assert.ok(errorChunk, 'should receive an error chunk after buffer flush');
+		const textBeforeError = await new Promise<(string | undefined)[]>((resolve) => {
+			const text: (string | undefined)[] = [];
+			const sub = ch.subscribe((chunk) => {
+				if (chunk.type === 'text-delta') text.push(chunk.text);
+				if (chunk.type === 'error') resolve([...text]);
+			});
+			t.after(() => sub.unsubscribe());
+		});
+		assert.strictEqual(textBeforeError[0], 'partial text', 'should flush the partial block before the error chunk');
 	});
 
 	test("complete() rejects on error chunk", async () => {

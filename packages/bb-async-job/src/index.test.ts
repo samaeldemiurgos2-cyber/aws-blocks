@@ -3,12 +3,22 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate, setTimeout as sleep } from 'node:timers/promises';
 import { AsyncJob, AsyncJobErrors } from './index.mock.js';
 
-// Helper: wait for async job processing to complete
-async function waitForJobs(ms = 100) {
-	await sleep(ms);
+// A retry can be between attempts with no handler running. Only a completed or
+// dead-lettered entry is terminal. Keep a real deadline so a stuck job fails.
+async function waitForJobs<T>({ _queue }: AsyncJob<T>, expected: number, expectedFailures = 0) {
+	const deadline = performance.now() + 5_000;
+	while (_queue.totalCompleted + _queue.failed.length < expected) {
+		assert.ok(
+			performance.now() < deadline,
+			`expected ${expected} settled jobs, got ${_queue.totalCompleted} completed and ${_queue.failed.length} failed`,
+		);
+		await sleep(5);
+	}
+	assert.strictEqual(_queue.failed.length, expectedFailures);
+	assert.strictEqual(_queue.totalCompleted, expected - expectedFailures);
 }
 
 test('AsyncJob - submit calls handler with payload and context', async () => {
@@ -23,7 +33,7 @@ test('AsyncJob - submit calls handler with payload and context', async () => {
 	});
 
 	const { jobId } = await job.submit({ msg: 'hello' });
-	await waitForJobs();
+	await waitForJobs(job, 1);
 
 	assert.deepStrictEqual(receivedPayload, { msg: 'hello' });
 	assert.strictEqual(receivedCtx.jobId, jobId);
@@ -51,8 +61,9 @@ test('AsyncJob - submitBatch returns jobIds in order', async () => {
 	});
 
 	const { jobIds } = await job.submitBatch([{ n: 1 }, { n: 2 }, { n: 3 }]);
-	await waitForJobs();
+	await waitForJobs(job, 3);
 
+	assert.deepStrictEqual([...payloads].sort((a, b) => a - b), [1, 2, 3]);
 	assert.strictEqual(jobIds.length, 3);
 	assert.ok(jobIds.every(id => typeof id === 'string' && id.length > 0));
 });
@@ -83,7 +94,7 @@ test('AsyncJob - submitBatch auto-chunks batches larger than 10', async () => {
 
 	const items = Array.from({ length: 25 }, (_, i) => ({ n: i }));
 	const { jobIds, failed } = await job.submitBatch(items);
-	await waitForJobs();
+	await waitForJobs(job, items.length);
 
 	assert.strictEqual(jobIds.length, 25, 'a jobId per payload, no truncation');
 	assert.ok(jobIds.every(id => typeof id === 'string' && id!.length > 0));
@@ -135,8 +146,7 @@ test('AsyncJob - retries on handler failure up to maxRetries', async () => {
 	});
 
 	await job.submit({ x: 1 });
-	// Wait enough for all retries to complete
-	await waitForJobs(500);
+	await waitForJobs(job, 1, 1);
 
 	assert.strictEqual(attempts, 3, 'should have attempted exactly maxRetries times');
 });
@@ -155,7 +165,7 @@ test('AsyncJob - handler succeeds on retry', async () => {
 	});
 
 	await job.submit({ x: 1 });
-	await waitForJobs(500);
+	await waitForJobs(job, 1);
 
 	assert.ok(succeeded, 'handler should have eventually succeeded');
 	assert.strictEqual(attempts, 3);
@@ -170,7 +180,7 @@ test('AsyncJob - failed jobs appear in _queue.failed after exhausting retries', 
 	});
 
 	await job.submit({ key: 'val' });
-	await waitForJobs(500);
+	await waitForJobs(job, 1, 1);
 
 	assert.strictEqual(job._queue.failed.length, 1);
 	assert.deepStrictEqual(job._queue.failed[0].payload, { key: 'val' });
@@ -185,7 +195,7 @@ test('AsyncJob - tracks totalSubmitted and totalCompleted', async () => {
 
 	await job.submit({ a: 1 });
 	await job.submit({ a: 2 });
-	await waitForJobs();
+	await waitForJobs(job, 2);
 
 	assert.strictEqual(job._queue.totalSubmitted, 2);
 	assert.strictEqual(job._queue.totalCompleted, 2);
@@ -264,7 +274,7 @@ test('AsyncJob - schema validation passes for valid payload on submit', async ()
 	});
 
 	await job.submit({ name: 'Alice' });
-	await waitForJobs();
+	await waitForJobs(job, 1);
 	assert.ok(received, 'handler should have run for valid payload');
 });
 
@@ -324,7 +334,7 @@ test('AsyncJob - schema validation passes for valid batch on submitBatch', async
 	});
 
 	await job.submitBatch([{ name: 'Alice' }, { name: 'Bob' }]);
-	await waitForJobs();
+	await waitForJobs(job, 2);
 	assert.deepStrictEqual(received.sort(), ['Alice', 'Bob']);
 });
 
@@ -332,7 +342,8 @@ test('AsyncJob - schema validation passes for valid batch on submitBatch', async
 // Phase 2: delaySeconds
 // ---------------------------------------------------------------------------
 
-test('AsyncJob - submit with delaySeconds defers handler execution', async () => {
+test('AsyncJob - submit with delaySeconds defers handler execution', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 	let handlerRan = false;
 
 	const job = new AsyncJob(null as any, 'test', {
@@ -341,17 +352,19 @@ test('AsyncJob - submit with delaySeconds defers handler execution', async () =>
 
 	await job.submit({ x: 1 }, { delaySeconds: 1 });
 
-	// Handler should NOT have run yet
-	await waitForJobs(100);
+	t.mock.timers.tick(999);
+	await setImmediate();
 	assert.strictEqual(handlerRan, false, 'handler should not run before delay');
+	assert.strictEqual(job._queue.delayed.length, 1);
 
-	// Wait for delay to expire
-	await sleep(1200);
-	await waitForJobs(100);
+	t.mock.timers.tick(1);
+	await setImmediate();
 	assert.strictEqual(handlerRan, true, 'handler should run after delay');
+	assert.strictEqual(job._queue.totalCompleted, 1);
 });
 
-test('AsyncJob - submitBatch with delaySeconds defers all handlers', async () => {
+test('AsyncJob - submitBatch with delaySeconds defers all handlers', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 	const received: number[] = [];
 
 	const job = new AsyncJob(null as any, 'test', {
@@ -360,14 +373,15 @@ test('AsyncJob - submitBatch with delaySeconds defers all handlers', async () =>
 
 	await job.submitBatch([{ n: 1 }, { n: 2 }], { delaySeconds: 1 });
 
-	// Handlers should NOT have run yet
-	await waitForJobs(100);
+	t.mock.timers.tick(999);
+	await setImmediate();
 	assert.strictEqual(received.length, 0, 'handlers should not run before delay');
+	assert.strictEqual(job._queue.delayed.length, 2);
 
-	// Wait for delay to expire
-	await sleep(1200);
-	await waitForJobs(100);
-	assert.strictEqual(received.length, 2, 'both handlers should run after delay');
+	t.mock.timers.tick(1);
+	await setImmediate();
+	assert.deepStrictEqual(received.sort(), [1, 2], 'both payloads should be handled after the delay');
+	assert.strictEqual(job._queue.totalCompleted, 2);
 });
 
 test('AsyncJob - delayed job appears in _queue.delayed before processing', async (t) => {
