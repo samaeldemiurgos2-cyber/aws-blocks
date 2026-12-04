@@ -55,7 +55,7 @@
   "scripts": {
     "prebuild": "node ../../scripts/generate-version.mjs AsyncJob",
     "build": "tsc --build",
-    "test": "node --test --test-force-exit dist/**/*.test.js"
+    "test": "node --test dist/**/*.test.js"
   },
   "dependencies": {
     "@aws-cdk-blocks/bb-logger": "^1.0.0",

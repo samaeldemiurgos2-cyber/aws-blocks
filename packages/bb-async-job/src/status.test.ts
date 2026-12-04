@@ -120,7 +120,8 @@ test('AsyncJob - retries record processing twice then failed', async () => {
 	assert.match(status.error ?? '', /handler blew up/);
 });
 
-test('AsyncJob - queued is observable before the handler runs', async () => {
+test('AsyncJob - queued is observable before the handler runs', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
 	const job = new AsyncJob<{ n: number }>(null as any, 'status-delayed', {
 		trackStatus: true,
 		handler: async () => {},

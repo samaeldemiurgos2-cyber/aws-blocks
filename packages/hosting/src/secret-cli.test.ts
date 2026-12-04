@@ -296,6 +296,8 @@ function awsError(name: string, message: string): Error {
 
 void describe('runValueCli() — Secrets Manager edge cases', () => {
 	void it('restores a secret that remove scheduled for deletion, then sets it', async () => {
+		// Capture CLI messages without replacing stdout, which also carries the test runner's results.
+		const log = mock.method(console, 'log', () => {});
 		const calls = fakeSecretsManager((command) => {
 			if (command === 'CreateSecretCommand') {
 				throw awsError(
@@ -315,6 +317,8 @@ void describe('runValueCli() — Secrets Manager edge cases', () => {
 			if (stdin) Object.defineProperty(process, 'stdin', stdin);
 		}
 		assert.deepStrictEqual(calls, ['CreateSecretCommand', 'RestoreSecretCommand', 'PutSecretValueCommand']);
+		assert.match(String(log.mock.calls[0]?.arguments[0]), /'ZZ_DBG' was scheduled for deletion; restored it/);
+		assert.match(String(log.mock.calls[1]?.arguments[0]), /'ZZ_DBG' set/);
 	});
 
 	void it('reports a forced remove of a secret that does not exist as not set, and deletes nothing', async () => {

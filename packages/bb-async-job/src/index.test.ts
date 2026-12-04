@@ -370,7 +370,8 @@ test('AsyncJob - submitBatch with delaySeconds defers all handlers', async () =>
 	assert.strictEqual(received.length, 2, 'both handlers should run after delay');
 });
 
-test('AsyncJob - delayed job appears in _queue.delayed before processing', async () => {
+test('AsyncJob - delayed job appears in _queue.delayed before processing', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
 	const job = new AsyncJob(null as any, 'test', {
 		handler: async () => {},
 	});
@@ -385,7 +386,8 @@ test('AsyncJob - delayed job appears in _queue.delayed before processing', async
 // Phase 2: Console log format for delayed jobs
 // ---------------------------------------------------------------------------
 
-test('AsyncJob - delayed job logs correct format', async () => {
+test('AsyncJob - delayed job logs correct format', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout'] });
 	const logs: string[] = [];
 	const originalLog = console.log;
 	console.log = (...args: any[]) => { logs.push(args.join(' ')); };
