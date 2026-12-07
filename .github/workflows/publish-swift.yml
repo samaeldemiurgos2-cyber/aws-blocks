@@ -79,7 +79,24 @@ jobs:
         run: npm ci
 
       - name: Verify pending changesets
-        run: npx changeset status --since=origin/main
+        # `changeset status` exits 0 when no changesets are pending, so check the
+        # release plan it writes instead. No --since: a release takes every
+        # pending changeset, not only those added since a ref. The plan goes to
+        # RUNNER_TEMP so it is never committed with the release.
+        # status itself exits 1 only when packages changed against main with no
+        # changesets, which also means there is nothing to release.
+        run: |
+          PLAN="$RUNNER_TEMP/changeset-plan.json"
+          if ! npx changeset status --output="$PLAN"; then
+            echo "::error::No pending changesets — nothing to release."
+            exit 1
+          fi
+          RELEASES=$(PLAN="$PLAN" node -p 'require(process.env.PLAN).releases.length')
+          if [ "$RELEASES" = "0" ]; then
+            echo "::error::No pending changesets — nothing to release."
+            exit 1
+          fi
+          echo "Packages to release: $RELEASES"
 
       - name: Run changeset version
         env:
