@@ -3,22 +3,42 @@
 
 import { describe, test, after } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { execSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { execFileSync, execSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = join(__dirname, '..');
-const CDK_OUT = join(APP_ROOT, 'cdk.out');
+const cdkCli = createRequire(import.meta.url).resolve('aws-cdk/bin/cdk');
+const scratch = mkdtempSync(join(tmpdir(), 'blocks-pipeline-synth-'));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+const pipelineApp = 'cdk-blocks/pipeline.cdk.ts';
 
-function synth(appFile = 'cdk-blocks/pipeline.cdk.ts') {
-  rmSync(CDK_OUT, { recursive: true, force: true });
-  execSync(
-    `npx cdk synth --app "npx tsx -C cdk ${appFile}" --output cdk.out --quiet`,
-    { cwd: APP_ROOT, stdio: 'pipe', timeout: 120_000 }
-  );
+// Leave cdk.out itself absent so directory-creation assertions still exercise CDK.
+function freshOutputPath(): string {
+  return join(mkdtempSync(join(scratch, 'synth-')), 'cdk.out');
 }
+
+function synth(appFile: string): string {
+  const outdir = freshOutputPath();
+  execFileSync(
+    process.execPath,
+    [cdkCli, 'synth', '--app', `npx tsx -C cdk ${appFile}`, '--output', outdir, '--quiet'],
+    { cwd: APP_ROOT, stdio: 'pipe', timeout: 120_000 },
+  );
+  return outdir;
+}
+
+// Assertions inspect these assemblies read-only. Laziness also lets each test run on its own.
+function assemblyFixture(appFile: string): () => string {
+  let output: string | undefined;
+  return () => output ??= synth(appFile);
+}
+const pipelineAssembly = assemblyFixture(pipelineApp);
+const defaultAppAssembly = assemblyFixture('cdk-blocks/pipeline-default.cdk.ts');
 
 /**
  * Synthesize by running the app the way the CDK CLI does, with a fixed CLI
@@ -27,18 +47,19 @@ function synth(appFile = 'cdk-blocks/pipeline.cdk.ts') {
  * a value set here would not reach the app through it.
  */
 function synthWithCliEnvironment(appFile: string, cliEnv: { account: string; region: string }) {
-  rmSync(CDK_OUT, { recursive: true, force: true });
+  const outdir = freshOutputPath();
   execSync(`npx tsx -C cdk ${appFile}`, {
     cwd: APP_ROOT,
     stdio: 'pipe',
     timeout: 120_000,
     env: {
       ...process.env,
-      CDK_OUTDIR: CDK_OUT,
+      CDK_OUTDIR: outdir,
       CDK_DEFAULT_ACCOUNT: cliEnv.account,
       CDK_DEFAULT_REGION: cliEnv.region,
     },
   });
+  return outdir;
 }
 
 /** Recursively find all .template.json files under a directory. */
@@ -56,23 +77,21 @@ function findTemplates(dir: string): string[] {
 }
 
 describe('Pipeline synth integration', () => {
-  after(() => {
-    rmSync(CDK_OUT, { recursive: true, force: true });
-  });
 
   test('synth succeeds without errors (catches App-as-scope + path resolution + parasitic App bugs)', () => {
     // This single synth exercises ALL 3 regression classes:
     // 1. Pipeline.create(new App(), ...) — auto-Stack creation
     // 2. appFile: './index.cdk.ts' — caller-relative resolution
     // 3. Imported file creates its own App — beforeExit listener cleanup
-    assert.doesNotThrow(() => synth());
+    assert.doesNotThrow(pipelineAssembly);
   });
 
   test('produces cdk.out directory', () => {
-    assert.ok(existsSync(CDK_OUT), 'cdk.out should exist after synth');
+    assert.ok(existsSync(pipelineAssembly()), 'the assembly directory should exist after synth');
   });
 
   test('pipeline stack contains CodePipeline resource', () => {
+    const CDK_OUT = pipelineAssembly();
     const files = readdirSync(CDK_OUT);
     const pipelineTemplate = files.find(f => f.includes('pipeline-synth-test') && f.endsWith('.template.json'));
     assert.ok(pipelineTemplate, 'Pipeline stack template should exist');
@@ -88,6 +107,7 @@ describe('Pipeline synth integration', () => {
   });
 
   test('synth CodeBuild project declares Node.js 22 runtime by default (partialBuildSpec)', () => {
+    const CDK_OUT = pipelineAssembly();
     const files = readdirSync(CDK_OUT);
     const pipelineTemplate = files.find(f => f.includes('pipeline-synth-test') && f.endsWith('.template.json'));
     assert.ok(pipelineTemplate, 'Pipeline stack template should exist');
@@ -111,7 +131,7 @@ describe('Pipeline synth integration', () => {
   });
 
   test('stage stack contains Lambda function (BlocksStack imported correctly)', () => {
-    const allTemplates = findTemplates(CDK_OUT);
+    const allTemplates = findTemplates(pipelineAssembly());
     const stageTemplate = allTemplates.find(t => t.includes('beta'));
     if (!stageTemplate) {
       assert.fail('No beta stage template found');
@@ -129,17 +149,19 @@ describe('Pipeline synth integration', () => {
   });
 
   test('deterministic output (synth twice produces same result)', () => {
-    synth();
-    const templates1 = findTemplates(CDK_OUT)
-      .map(t => relative(CDK_OUT, t))
+    const first = pipelineAssembly();
+    const templates1 = findTemplates(first)
+      .map(t => relative(first, t))
       .sort();
-    const contents1 = templates1.map(t => readFileSync(join(CDK_OUT, t), 'utf-8'));
+    assert.ok(templates1.length > 0, 'expected synthesized templates');
+    const contents1 = templates1.map(t => readFileSync(join(first, t), 'utf-8'));
 
-    synth();
-    const templates2 = findTemplates(CDK_OUT)
-      .map(t => relative(CDK_OUT, t))
+    const second = synth(pipelineApp);
+    assert.notStrictEqual(second, first, 'compare independent assemblies');
+    const templates2 = findTemplates(second)
+      .map(t => relative(second, t))
       .sort();
-    const contents2 = templates2.map(t => readFileSync(join(CDK_OUT, t), 'utf-8'));
+    const contents2 = templates2.map(t => readFileSync(join(second, t), 'utf-8'));
 
     assert.deepStrictEqual(templates1, templates2, 'Template file list should be identical across synths');
     assert.deepStrictEqual(contents1, contents2, 'Template contents should be identical across synths');
@@ -147,15 +169,13 @@ describe('Pipeline synth integration', () => {
 });
 
 describe('Pipeline synth with default appFile', () => {
-  after(() => {
-    rmSync(CDK_OUT, { recursive: true, force: true });
-  });
 
   test('synth succeeds with default appFile (no explicit appFile or stageFactory)', () => {
-    assert.doesNotThrow(() => synth('cdk-blocks/pipeline-default.cdk.ts'));
+    assert.doesNotThrow(defaultAppAssembly);
   });
 
   test('default appFile produces pipeline stack with CodePipeline resource', () => {
+    const CDK_OUT = defaultAppAssembly();
     const files = readdirSync(CDK_OUT);
     const pipelineTemplate = files.find(f => f.includes('pipeline-default-test') && f.endsWith('.template.json'));
     assert.ok(pipelineTemplate, 'Pipeline default stack template should exist');
@@ -171,7 +191,7 @@ describe('Pipeline synth with default appFile', () => {
   });
 
   test('default appFile stage stack contains Lambda function', () => {
-    const allTemplates = findTemplates(CDK_OUT);
+    const allTemplates = findTemplates(defaultAppAssembly());
     const stageTemplate = allTemplates.find(t => t.includes('beta'));
     if (!stageTemplate) {
       assert.fail('No beta stage template found');
@@ -254,16 +274,12 @@ function collectStackArtifacts(assemblyDir: string): { artifactId: string; stack
 }
 
 describe('Deploy actions reference actual assembly stacks', () => {
-  after(() => {
-    rmSync(CDK_OUT, { recursive: true, force: true });
-  });
-
   test('synth pipeline for deploy-action validation', () => {
-    synth();
-    assert.ok(existsSync(CDK_OUT));
+    assert.ok(existsSync(join(pipelineAssembly(), 'manifest.json')));
   });
 
   test('every deploy action TemplatePath references an existing file in the assembly', () => {
+    const CDK_OUT = pipelineAssembly();
     const files = readdirSync(CDK_OUT);
     const pipelineTemplate = files.find(f => f.includes('pipeline-synth-test') && f.endsWith('.template.json'));
     assert.ok(pipelineTemplate, 'Pipeline stack template should exist');
@@ -295,6 +311,7 @@ describe('Deploy actions reference actual assembly stacks', () => {
   });
 
   test('every deploy action StackName matches a stack artifact in the assembly', () => {
+    const CDK_OUT = pipelineAssembly();
     const files = readdirSync(CDK_OUT);
     const pipelineTemplate = files.find(f => f.includes('pipeline-synth-test') && f.endsWith('.template.json'));
     assert.ok(pipelineTemplate, 'Pipeline stack template should exist');
@@ -325,7 +342,7 @@ describe('Deploy actions reference actual assembly stacks', () => {
   });
 
   test('every stack artifact in the assembly has an actual template file on disk', () => {
-    const stackArtifacts = collectStackArtifacts(CDK_OUT);
+    const stackArtifacts = collectStackArtifacts(pipelineAssembly());
     assert.ok(stackArtifacts.length > 0, 'Expected at least one stack artifact in the assembly');
 
     const missing: string[] = [];
@@ -353,27 +370,23 @@ describe('Pipeline synth when the app file passes CDK_DEFAULT_ACCOUNT / CDK_DEFA
   const CLI_ENV = { account: '111111111111', region: 'eu-west-1' };
 
   /** The environment of the app's stack (`pipeline-test-prod` in index-cli-env.cdk.ts) in the synthesized assembly. */
-  function appStackEnvironment(): string {
-    const stacks = collectStackArtifacts(CDK_OUT);
+  function appStackEnvironment(assembly: string): string {
+    const stacks = collectStackArtifacts(assembly);
     const appStack = stacks.find(s => s.stackName.endsWith('pipeline-test-prod'));
     assert.ok(appStack, `Expected the app's stack in the assembly, found: ${stacks.map(s => s.stackName).join(', ')}`);
     return appStack.environment;
   }
 
-  after(() => {
-    rmSync(CDK_OUT, { recursive: true, force: true });
-  });
-
   test("the app's stack takes the environment of a stage that sets env", () => {
-    synthWithCliEnvironment('cdk-blocks/pipeline-cli-env-stage.cdk.ts', CLI_ENV);
-    assert.strictEqual(appStackEnvironment(), 'aws://222222222222/ap-south-1');
+    const assembly = synthWithCliEnvironment('cdk-blocks/pipeline-cli-env-stage.cdk.ts', CLI_ENV);
+    assert.strictEqual(appStackEnvironment(assembly), 'aws://222222222222/ap-south-1');
   });
 
   test('an environment-agnostic pipeline whose stage sets no env synthesizes, with an environment-agnostic app stack', () => {
     // With the CLI's environment on the app's stack, synth fails with
     // PipelineStackMustHaveExplicitRegion: the agnostic pipeline stack would
     // deploy a stack pinned to an account and Region.
-    assert.doesNotThrow(() => synthWithCliEnvironment('cdk-blocks/pipeline-cli-env-agnostic.cdk.ts', CLI_ENV));
-    assert.strictEqual(appStackEnvironment(), 'aws://unknown-account/unknown-region');
+    const assembly = synthWithCliEnvironment('cdk-blocks/pipeline-cli-env-agnostic.cdk.ts', CLI_ENV);
+    assert.strictEqual(appStackEnvironment(assembly), 'aws://unknown-account/unknown-region');
   });
 });

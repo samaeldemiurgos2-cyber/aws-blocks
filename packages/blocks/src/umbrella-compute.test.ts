@@ -334,7 +334,8 @@ describe('shared gateway keeps the pre-move logical IDs', () => {
 
 // The `cloudfront` tier, end to end through the real LambdaCompute.
 describe('apiFrontDoor: cloudfront', () => {
-	const create = async (tier: 'apigateway' | 'cloudfront') => {
+	type Tier = 'apigateway' | 'cloudfront';
+	const synthTier = async (tier: Tier) => {
 		const stackApp = new cdk.App();
 		const stack = await BlocksStack.create(stackApp, 'TierStack', {
 			backendHandlerPath: handlerPath,
@@ -353,6 +354,9 @@ describe('apiFrontDoor: cloudfront', () => {
 		new cdk.CfnOutput(parent, 'PublicApiUrl', { value: backend.publicApiUrl });
 		return { stack: Template.fromStack(stack), parent: Template.fromStack(parent) };
 	};
+	// The assertions only read the finished templates. Keep one real stack and one embedded backend per tier.
+	const templates: Partial<Record<Tier, ReturnType<typeof synthTier>>> = {};
+	const templatesFor = (tier: Tier) => (templates[tier] ??= synthTier(tier));
 	const distributionIds = (template: Template) =>
 		Object.keys(template.findResources('AWS::CloudFront::Distribution'));
 	const restApi = (template: Template) =>
@@ -373,13 +377,13 @@ describe('apiFrontDoor: cloudfront', () => {
 	// Renaming the distribution's construct id or moving its scope replaces it: a new
 	// *.cloudfront.net domain, so the public URL moves and users are signed out.
 	test('keeps the distribution logical IDs for BlocksStack and BlocksBackend', async () => {
-		const { stack, parent } = await create('cloudfront');
+		const { stack, parent } = await templatesFor('cloudfront');
 		assert.deepStrictEqual(distributionIds(stack), ['ApiFrontDoorA48CED56']);
 		assert.deepStrictEqual(distributionIds(parent), ['BlocksApiFrontDoor9F3D9B2C']);
 	});
 
 	test('BlocksBackend.publicApiUrl resolves to the distribution', async () => {
-		const { parent } = await create('cloudfront');
+		const { parent } = await templatesFor('cloudfront');
 		const value = JSON.stringify(Object.values(parent.findOutputs('PublicApiUrl'))[0].Value);
 		assert.ok(value.includes('BlocksApiFrontDoor9F3D9B2C') && value.includes('DomainName'), value);
 		assert.ok(value.includes('/cdk-blocks/api'), value);
@@ -387,7 +391,7 @@ describe('apiFrontDoor: cloudfront', () => {
 	});
 
 	test('apigateway: BlocksBackend.publicApiUrl is the gateway URL', async () => {
-		const { parent } = await create('apigateway');
+		const { parent } = await templatesFor('apigateway');
 		const value = JSON.stringify(Object.values(parent.findOutputs('PublicApiUrl'))[0].Value);
 		assert.ok(value.includes('execute-api'), value);
 	});
@@ -396,16 +400,16 @@ describe('apiFrontDoor: cloudfront', () => {
 	// CloudFront layers; the gateway becomes REGIONAL only under `cloudfront`, so
 	// existing `apigateway` apps synthesize exactly as before.
 	test('the gateway is a REGIONAL endpoint under cloudfront and unchanged under apigateway', async () => {
-		const cloudfront = await create('cloudfront');
+		const cloudfront = await templatesFor('cloudfront');
 		assert.deepStrictEqual(restApi(cloudfront.stack).Properties.EndpointConfiguration, { Types: ['REGIONAL'] });
-		const apigateway = await create('apigateway');
+		const apigateway = await templatesFor('apigateway');
 		assert.strictEqual(restApi(apigateway.stack).Properties.EndpointConfiguration, undefined);
 	});
 
 	// CloudFront forwards with ALL_VIEWER_EXCEPT_HOST_HEADER, so the runtime only
 	// learns the public origin (e.g. for AuthOIDC's callback URL) from config.
 	test('publishes BLOCKS_PUBLIC_ORIGIN as the distribution URL, under cloudfront only', async () => {
-		const cloudfront = await create('cloudfront');
+		const cloudfront = await templatesFor('cloudfront');
 		assert.deepStrictEqual(
 			configValueAfterHttps(cloudfront.stack, 'BLOCKS_PUBLIC_ORIGIN'),
 			domainOf('ApiFrontDoorA48CED56'),
@@ -416,7 +420,7 @@ describe('apiFrontDoor: cloudfront', () => {
 			domainOf('BlocksApiFrontDoor9F3D9B2C'),
 			'backend',
 		);
-		const apigateway = await create('apigateway');
+		const apigateway = await templatesFor('apigateway');
 		assert.ok(!configBlob(apigateway.stack).includes('BLOCKS_PUBLIC_ORIGIN'));
 	});
 
