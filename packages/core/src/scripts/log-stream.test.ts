@@ -34,7 +34,7 @@ function fakeDeploy(env: NodeJS.ProcessEnv): { stdout: string; stderr: string } 
 	writeFileSync(script, FAKE_DEPLOY);
 	const child = spawnSync(process.execPath, [script], {
 		encoding: 'utf-8',
-		env: { PATH: process.env.PATH, ...env },
+		env: { PATH: process.env.PATH, CDK_DISABLE_CLI_TELEMETRY: '1', ...env },
 	});
 	assert.strictEqual(child.status, 0, child.stderr);
 	return { stdout: child.stdout, stderr: child.stderr };
@@ -70,7 +70,7 @@ function runHarness(body: string, env: NodeJS.ProcessEnv): { status: number | nu
 	writeFileSync(script, body);
 	const child = spawnSync(process.execPath, [script], {
 		encoding: 'utf-8',
-		env: { PATH: process.env.PATH, ...env },
+		env: { PATH: process.env.PATH, CDK_DISABLE_CLI_TELEMETRY: '1', ...env },
 		timeout: 30_000,
 	});
 	return { status: child.status, stdout: child.stdout, stderr: child.stderr };

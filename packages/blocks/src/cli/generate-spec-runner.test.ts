@@ -38,7 +38,7 @@ function runSpec(env: NodeJS.ProcessEnv) {
 		const child = spawnSync(
 			process.execPath,
 			runnerArgs(dir, runnerPath('generate-spec'), { args: [JSON.stringify({ backendPath, outputPath })] }),
-			{ cwd: dir, encoding: 'utf-8', env: { PATH: process.env.PATH, ...env } },
+			{ cwd: dir, encoding: 'utf-8', env: { PATH: process.env.PATH, CDK_DISABLE_CLI_TELEMETRY: '1', ...env } },
 		);
 		assert.strictEqual(child.status, 0, child.stderr);
 		// Packages installed above tmpdir() can declare native bindings; the line names them.

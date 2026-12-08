@@ -360,7 +360,7 @@ describe('blocks-generate-spec CLI output streams', () => {
 		try {
 			const child = spawnSync(process.execPath, [cliPath, indexPath, outputPath], {
 				encoding: 'utf-8',
-				env: { PATH: process.env.PATH, ...env },
+				env: { PATH: process.env.PATH, CDK_DISABLE_CLI_TELEMETRY: '1', ...env },
 			});
 			assert.strictEqual(child.status, 0, child.stderr);
 			const declarers = [...ambient.declarers, '@example/bb-iot'].sort().join(', ');

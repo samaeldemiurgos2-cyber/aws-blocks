@@ -2298,7 +2298,12 @@ await import(${JSON.stringify(pathToFileURL(runnerPath(runner)).href)});
 		const result = spawnSync(
 			process.execPath,
 			['--experimental-test-module-mocks', '--input-type=module', '-e', fixture],
-			{ cwd: root, encoding: 'utf-8', env: { PATH: process.env.PATH, HOME: root }, timeout: 15_000 },
+			{
+				cwd: root,
+				encoding: 'utf-8',
+				env: { PATH: process.env.PATH, HOME: root, CDK_DISABLE_CLI_TELEMETRY: '1' },
+				timeout: 15_000,
+			},
 		);
 		assert.strictEqual(result.status, failLive ? 1 : 0, result.stderr);
 	}

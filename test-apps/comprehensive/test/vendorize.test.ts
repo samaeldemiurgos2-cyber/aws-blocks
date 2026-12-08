@@ -32,6 +32,13 @@ const MONO_ROOT = join(APP_ROOT, '../..');
 const VENDOR_DIR = join(APP_ROOT, 'vendor');
 /** Standalone probe apps, one per vendorized block with deploy-time Lambdas (written by the tests, removed in cleanup). */
 const PROBES_DIR = join(APP_ROOT, '.vendorize-probes');
+/**
+ * The root lockfile as it was before the suite. Cleanup runs `npm install` to drop the
+ * vendored workspace again, and an npm other than the one that wrote the lockfile
+ * rewrites entries it did not need to touch, leaving a tracked file modified.
+ */
+const LOCK_PATH = join(MONO_ROOT, 'package-lock.json');
+const LOCK_BEFORE = readFileSync(LOCK_PATH);
 
 function synth(outputDir: string) {
   rmSync(outputDir, { recursive: true, force: true });
@@ -56,6 +63,7 @@ function cleanup() {
   pkg.workspaces = (pkg.workspaces as string[]).filter((w: string) => !w.startsWith('vendor/'));
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
   execSync('npm install', { cwd: MONO_ROOT, stdio: 'pipe' });
+  writeFileSync(LOCK_PATH, LOCK_BEFORE);
 }
 
 describe('vendorize', () => {

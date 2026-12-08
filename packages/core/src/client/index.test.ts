@@ -36,7 +36,7 @@ function runScript(scriptBody: string, env: Record<string, string>, cwd?: string
     return execSync(`node ${scriptPath}`, {
       cwd: cwd ?? tmp,
       encoding: 'utf-8',
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env },
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, CDK_DISABLE_CLI_TELEMETRY: '1', ...env },
       timeout: 10000,
     }).trim();
   } finally {
@@ -534,7 +534,7 @@ describe('Node.js client and a config.json an older deploy wrote', () => {
       );
       const { stdout } = await promisify(execFile)(process.execPath, ['test.mjs'], {
         cwd: dir,
-        env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env(stub) },
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, CDK_DISABLE_CLI_TELEMETRY: '1', ...env(stub) },
         timeout: 10_000,
       });
       return { stdout, calls };
