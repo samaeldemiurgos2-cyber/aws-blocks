@@ -23,7 +23,8 @@ self-starts the SQS pollers for the event handlers assigned to it.
   role's Lambda trust is unchanged. The task role is also
   granted read on the code asset (below) so the boot script can fetch it.
 - **Image & code delivery (no local Docker).** The task runs a **stock public
-  Node image** — `public.ecr.aws/docker/library/node:24-slim` by default, or the
+  Node image** — `public.ecr.aws/docker/library/node:24-trixie-slim` (Debian 13)
+  by default, or the
   customer's `image` — **verbatim via `fromRegistry`**. The default is pinned by
   its multi-arch index digest (`DEFAULT_CONTAINER_IMAGE` in
   `src/default-image.ts`), so every task start pulls the same image; a unit test

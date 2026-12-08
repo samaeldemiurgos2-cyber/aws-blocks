@@ -1,7 +1,7 @@
 name: Container default image digest
 # The ContainerCompute default image is pinned by digest
 # (packages/bb-container-compute/src/default-image.ts), so it no longer picks up
-# node:24-slim security patches on its own, and Dependabot doesn't track it.
+# node:24-trixie-slim security patches on its own, and Dependabot doesn't track it.
 # This checks weekly whether the pin is behind the tag and opens (or comments on)
 # one tracking issue when it is, so the bump happens deliberately.
 # On pull requests that touch the pin or the script, it verifies the pin against
@@ -89,12 +89,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          title='ContainerCompute default image digest is behind node:24-slim'
-          body="$(printf 'The pinned default image in `packages/bb-container-compute/src/default-image.ts` is behind the `node:24-slim` tag on ECR Public:\n\n```\n%s\n```\n\nTo bump: replace the digest in `DEFAULT_CONTAINER_IMAGE` with the `current` reference above, run the `@aws-cdk-blocks/bb-container-compute` tests, and add a changeset. Found by the scheduled `Container default image digest` workflow.' "$REPORT")"
+          title='ContainerCompute default image digest is behind node:24-trixie-slim'
+          body="$(printf 'The pinned default image in `packages/bb-container-compute/src/default-image.ts` is behind the `node:24-trixie-slim` tag on ECR Public:\n\n```\n%s\n```\n\nTo bump: replace the digest in `DEFAULT_CONTAINER_IMAGE` with the `current` reference above, run the `@aws-cdk-blocks/bb-container-compute` tests, and add a changeset. Found by the scheduled `Container default image digest` workflow.' "$REPORT")"
           # Dedup on a dedicated label, not a title search: issue search is
-          # full-text and tokenizes `node:24-slim`, so it can miss the open issue.
+          # full-text and tokenizes `node:24-trixie-slim`, so it can miss the open issue.
           label='container-default-image-digest'
-          gh label create "$label" --force --color ededed --description 'Scheduled check: the ContainerCompute default image pin is behind node:24-slim'
+          gh label create "$label" --force --color ededed --description 'Scheduled check: the ContainerCompute default image pin is behind node:24-trixie-slim'
           existing="$(gh issue list --state open --label "$label" --limit 1 --json number --jq '.[0].number // empty')"
           if [ -n "$existing" ]; then
             # Skip when the latest post already reports this upstream digest, so a

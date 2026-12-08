@@ -172,7 +172,7 @@ export interface ContainerComputeOptions {
 	 * (`registry/repo@sha256:<digest>`) rather than a tag that can be
 	 * re-pushed. CDK Blocks uses this value verbatim.
 	 *
-	 * @default `public.ecr.aws/docker/library/node:24-slim` — a stock, public,
+	 * @default `public.ecr.aws/docker/library/node:24-trixie-slim` — a stock, public,
 	 * AWS-hosted Node 24 image. Must be arm64-compatible (CDK Blocks runs Fargate on
 	 * Graviton); multi-arch images resolve automatically. The default is pinned
 	 * by digest, so it doesn't change between deploys. The default image runs

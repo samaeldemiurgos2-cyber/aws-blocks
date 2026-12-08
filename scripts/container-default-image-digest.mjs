@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Prints the current multi-arch index digest of the ContainerCompute default
-// image tag (node:24-slim) on ECR Public and compares it with the digest pinned in
+// image tag (node:24-trixie-slim) on ECR Public and compares it with the digest pinned in
 // packages/bb-container-compute/src/default-image.ts. Dependabot doesn't track
 // that constant, so this is the bump path: run it, paste the printed reference
 // into DEFAULT_CONTAINER_IMAGE, run the package's tests and add a changeset.
@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 const REGISTRY = 'public.ecr.aws';
 const REPOSITORY = 'docker/library/node';
-const TAG = '24-slim';
+const TAG = '24-trixie-slim';
 /** The two image-index media types. A digest is only the multi-arch index digest when the response is one of them. */
 export const INDEX_MEDIA_TYPES = [
 	'application/vnd.oci.image.index.v1+json',

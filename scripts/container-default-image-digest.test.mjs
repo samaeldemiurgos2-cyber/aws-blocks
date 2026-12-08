@@ -29,7 +29,7 @@ describe('readPinned', () => {
 		const source = [
 			"/** see {@link DEFAULT_CONTAINER_IMAGE} for 'x' */",
 			'export const DEFAULT_CONTAINER_IMAGE =',
-			`\t'public.ecr.aws/docker/library/node@${DIGEST}'; // node:24-slim`,
+			`\t'public.ecr.aws/docker/library/node@${DIGEST}'; // node:24-trixie-slim`,
 		].join('\n');
 		assert.equal(readPinned(source), `public.ecr.aws/docker/library/node@${DIGEST}`);
 	});
@@ -48,8 +48,8 @@ describe('pinnedDigest', () => {
 
 	for (const ref of [
 		undefined,
-		'public.ecr.aws/docker/library/node:24-slim',
-		`public.ecr.aws/docker/library/node:24-slim@${DIGEST}`,
+		'public.ecr.aws/docker/library/node:24-trixie-slim',
+		`public.ecr.aws/docker/library/node:24-trixie-slim@${DIGEST}`,
 		`public.ecr.aws/docker/library/node@sha256:${'a'.repeat(63)}`,
 		`docker.io/library/node@${DIGEST}`,
 	]) {
@@ -106,7 +106,7 @@ describe('run (exit codes, stubbed registry)', () => {
 	const INDEX_TYPE = INDEX_MEDIA_TYPES[0];
 	const PINNED = `public.ecr.aws/docker/library/node@${DIGEST}`;
 	const NEWER = `sha256:${'b'.repeat(64)}`;
-	const pinSource = (ref) => `export const DEFAULT_CONTAINER_IMAGE =\n\t'${ref}'; // node:24-slim\n`;
+	const pinSource = (ref) => `export const DEFAULT_CONTAINER_IMAGE =\n\t'${ref}'; // node:24-trixie-slim\n`;
 	const ARM64_INDEX = { manifests: [{ platform: { os: 'linux', architecture: 'arm64' } }] };
 
 	/** A registry stub. Each override replaces one response; the defaults describe a valid, current pin. */
@@ -118,7 +118,7 @@ describe('run (exit codes, stubbed registry)', () => {
 					? pinned()
 					: new Response(JSON.stringify(ARM64_INDEX), { headers: { 'content-type': INDEX_TYPE } });
 			}
-			if (url.endsWith('/manifests/24-slim') && init.method === 'HEAD') {
+			if (url.endsWith('/manifests/24-trixie-slim') && init.method === 'HEAD') {
 				return tag
 					? tag()
 					: new Response(null, { headers: { 'content-type': INDEX_TYPE, 'docker-content-digest': DIGEST } });
@@ -164,7 +164,7 @@ describe('run (exit codes, stubbed registry)', () => {
 	});
 
 	it('exits 3 when the pin is a tag, not a digest', async () => {
-		assert.equal((await exitCode({ source: pinSource('public.ecr.aws/docker/library/node:24-slim') })).code, 3);
+		assert.equal((await exitCode({ source: pinSource('public.ecr.aws/docker/library/node:24-trixie-slim') })).code, 3);
 	});
 
 	it("exits 3 when the pinned digest doesn't resolve (404)", async () => {

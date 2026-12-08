@@ -11,16 +11,19 @@
  *
  * **Pinned by digest.** The reference is `repository@sha256:<digest>`, the
  * digest form ECS documents for `image`, so every task start pulls the same
- * reviewed bytes — a re-pushed `24-slim` tag can't change what runs under the
+ * reviewed bytes — a re-pushed `24-trixie-slim` tag can't change what runs under the
  * shared execution role. The digest is the multi-arch index digest of the
- * `24-slim` tag; ECS resolves the arm64 manifest from the index. The tag isn't
+ * `24-trixie-slim` tag; ECS resolves the arm64 manifest from the index. The tag isn't
  * part of the reference (ECS documents `:tag` or `@digest`, not both), so it's
  * recorded here and in the bump script instead. The image is served from
  * ECR Public's mirror of the Docker official images, not Docker Hub, so pulls
  * aren't subject to Docker Hub rate limits.
  *
- * At this digest, `24-slim` was Node 24.23.0 (Debian slim) and the image's
- * default user is root. CDK Blocks doesn't run it as root: the task definition sets
+ * At this digest, `24-trixie-slim` was Node 24.23.0 (Debian 13 "trixie" slim)
+ * and the image's default user is root. The tag names the Debian release, so a
+ * digest bump stays on Debian 13; moving to a newer Debian release is a change
+ * of tag here and in the bump script. CDK Blocks doesn't run it as root: the
+ * task definition sets
  * the container user to {@link DEFAULT_CONTAINER_USER} (the image's built-in
  * `node` user) and boots from {@link DEFAULT_CONTAINER_APP_DIR}, which that user
  * owns, starting in {@link DEFAULT_CONTAINER_WORKDIR}. When bumping the digest,
@@ -31,7 +34,7 @@
  * bump that breaks it crash-loops there before merge.
  *
  * **Bumping it.** Dependabot doesn't track this constant. To pick up a newer
- * `24-slim` (security patches, Node minor releases), run
+ * `24-trixie-slim` (security patches, Node minor releases), run
  * `node scripts/container-default-image-digest.mjs` from the repo root; it
  * prints the current index digest and whether this constant matches, and
  * verifies the pinned digest resolves to an image index that lists linux/arm64.
@@ -45,7 +48,7 @@
  * @internal
  */
 export const DEFAULT_CONTAINER_IMAGE =
-	'public.ecr.aws/docker/library/node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f'; // node:24-slim
+	'public.ecr.aws/docker/library/node@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143'; // node:24-trixie-slim
 
 /**
  * Container user (`uid:gid`) the default image runs as: the unprivileged `node`

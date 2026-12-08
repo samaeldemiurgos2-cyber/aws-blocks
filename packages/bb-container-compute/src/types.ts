@@ -28,7 +28,7 @@ export interface ContainerComputeProps {
 	 * ECS pulls the image at every task start, and the container runs with the
 	 * stack's shared execution role, so pin a custom image by digest
 	 * (`registry/repo@sha256:<digest>`) rather than a tag that can be
-	 * re-pushed. The default, `public.ecr.aws/docker/library/node:24-slim`, is
+	 * re-pushed. The default, `public.ecr.aws/docker/library/node:24-trixie-slim`, is
 	 * pinned by digest (`DEFAULT_CONTAINER_IMAGE`), so it doesn't change between
 	 * deploys.
 	 *

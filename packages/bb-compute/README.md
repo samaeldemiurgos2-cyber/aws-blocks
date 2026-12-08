@@ -76,7 +76,7 @@ type is a compile error.
 | --- | --- | --- | --- |
 | `size` | `ContainerSize` | `{ vcpu: 0.5, memory: 1024 }` | A valid Fargate `{ vcpu, memory }` pair, memory in MB. Each vCPU value permits only a fixed set of memory values; an invalid pair doesn't type-check. |
 | `scaling` | `ContainerScaling` | one task, no autoscaling | `{ minInstances, maxInstances, strategy? }`. See [Scaling](#scaling). |
-| `image` | `string` | `public.ecr.aws/docker/library/node:24-slim`, pinned by digest | Public or ECR image URI, used verbatim. See [Container image](#container-image). |
+| `image` | `string` | `public.ecr.aws/docker/library/node:24-trixie-slim`, pinned by digest | Public or ECR image URI, used verbatim. See [Container image](#container-image). |
 | `logRetention` | `RetentionDays` | the stack's `defaults.logRetention` | How long the container's log group keeps logs. |
 
 The tasks run in the app's VPC (the one you provide via `defaults.vpc.network`,
@@ -159,8 +159,9 @@ CDK Blocks builds no image and deploying needs no local Docker. Your application
 code is shipped separately as an S3 asset and fetched at every task start, so
 `image` only supplies the runtime environment.
 
-The default image is ECR Public's mirror of the Docker official `node:24-slim`
-image, pinned by digest. The digest changes only with a CDK Blocks release.
+The default image is ECR Public's mirror of the Docker official
+`node:24-trixie-slim` image (Node 24 on Debian 13), pinned by digest. The digest
+changes only with a CDK Blocks release.
 
 - It runs as the unprivileged `node` user (uid/gid 1000), not root.
 - The process starts in `/home/node`, which that user owns, so a relative write
