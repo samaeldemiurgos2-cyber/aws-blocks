@@ -4,12 +4,12 @@
 // Kysely through DatabaseDialect, against the local engine of an aurora cluster.
 import assert from 'node:assert';
 import { describe, test } from 'node:test';
-import { isBlocksError } from '@aws-cdk-blocks/core';
+import { isBlocksError, Scope } from '@aws-cdk-blocks/core';
 import { type Generated, Kysely, sql as ksql } from 'kysely';
 import { Database, DatabaseCluster, DatabaseErrors, sql } from './index.mock.js';
 import { DatabaseDialect } from './kysely.js';
 import { migrations } from './test-support/fixtures.js';
-import { freshScope, installLocalTestHooks } from './test-support/lifecycle.js';
+import { installLocalTestHooks, scopeId } from './test-support/lifecycle.js';
 
 installLocalTestHooks({ mockDataPrefix: 'bbkysely' });
 
@@ -20,10 +20,13 @@ interface Schema {
 const DDL =
 	'CREATE TABLE acct (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, balance INTEGER NOT NULL DEFAULT 0);';
 
+// Reuse the local cluster, not its data: each case runs the migration in a new schema
+// and gets its own Database, Kysely instance, table and SERIAL sequence.
+let nextSchema = 0;
 function setup() {
-	const scope = freshScope('bbkysely');
+	const scope = new Scope(scopeId('bbkysely', 'shared'));
 	const cluster = new DatabaseCluster(scope, 'main', { type: 'aurora' });
-	const db = new Database(scope, 'bank', { cluster, migrationsPath: migrations({ '001.sql': DDL }) });
+	const db = new Database(scope, `bank${++nextSchema}`, { cluster, migrationsPath: migrations({ '001.sql': DDL }) });
 	const kysely = new Kysely<Schema>({ dialect: new DatabaseDialect(db) });
 	return { db, kysely };
 }
@@ -108,11 +111,16 @@ describe('Kysely through DatabaseDialect', () => {
 		assert.strictEqual(iso.rows[0]?.iso, 'serializable');
 
 		const trx = await kysely.startTransaction().execute();
-		await trx.updateTable('acct').set({ balance: 1 }).where('email', '=', 'a@x').execute();
-		const sp = await trx.savepoint('sp').execute();
-		await sp.updateTable('acct').set({ balance: 2 }).where('email', '=', 'b@x').execute();
-		await sp.rollbackToSavepoint('sp').execute();
-		await trx.commit().execute();
+		try {
+			await trx.updateTable('acct').set({ balance: 1 }).where('email', '=', 'a@x').execute();
+			const sp = await trx.savepoint('sp').execute();
+			await sp.updateTable('acct').set({ balance: 2 }).where('email', '=', 'b@x').execute();
+			await sp.rollbackToSavepoint('sp').execute();
+			await trx.commit().execute();
+		} catch (error) {
+			await trx.rollback().execute();
+			throw error;
+		}
 		assert.deepStrictEqual(await balances(kysely), [1, 0]);
 	});
 
