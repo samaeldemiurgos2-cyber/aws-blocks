@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -52,5 +52,22 @@ void describe('getProjectPackageInfo', () => {
     writePkg(app, '@nuxt/image', '1.0.0');
     assert.strictEqual(projectHasPackage('@nuxt/image', app), true);
     assert.strictEqual(projectHasPackage('@nuxt/not-installed', app), false);
+  });
+
+  void it('looks up a package nobody installed without logging an error', () => {
+    const logged = mock.method(console, 'error', () => undefined);
+    try {
+      assert.strictEqual(
+        getProjectPackageInfo('@opennextjs/not-installed', app),
+        undefined,
+      );
+      assert.strictEqual(
+        projectHasPackage('@opennextjs/not-installed', app),
+        false,
+      );
+      assert.strictEqual(logged.mock.callCount(), 0);
+    } finally {
+      logged.mock.restore();
+    }
   });
 });
