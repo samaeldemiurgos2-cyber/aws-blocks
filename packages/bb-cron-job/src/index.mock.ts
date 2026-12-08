@@ -227,7 +227,8 @@ function nextCronTime(fields: CronFields, after: Date, timezone?: string): Date 
 			fields.hour.includes(hour) &&
 			fields.month.includes(month + 1) &&
 			(fields.dayOfMonth.length === 0 || fields.dayOfMonth.includes(day)) &&
-			(fields.dayOfWeek.length === 0 || fields.dayOfWeek.includes(dow))
+			(fields.dayOfWeek.length === 0 || fields.dayOfWeek.includes(dow)) &&
+			!isFirstOfRepeatedLocalTime(candidate, timezone)
 		) {
 			return candidate;
 		}
@@ -236,6 +237,35 @@ function nextCronTime(fields: CronFields, after: Date, timezone?: string): Date 
 	}
 
 	return null;
+}
+
+/** Offset of `timezone` from UTC at `date`, in minutes. */
+function offsetMinutes(date: Date, timezone: string): number {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone: timezone,
+		year: 'numeric', month: 'numeric', day: 'numeric',
+		hour: 'numeric', minute: 'numeric', second: 'numeric',
+		hour12: false,
+	}).formatToParts(date);
+	const get = (type: string) => parseInt(parts.find(p => p.type === type)?.value ?? '0', 10);
+	// Some runtimes format midnight as hour 24.
+	const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour') % 24, get('minute'), get('second'));
+	return Math.round((asUtc - Math.floor(date.getTime() / 1000) * 1000) / 60_000);
+}
+
+/**
+ * True when `date` is the first of two instants that show the same local time because the
+ * clocks go back (daylight saving ends). EventBridge Scheduler skips that first one and
+ * runs a schedule once, at the second.
+ */
+function isFirstOfRepeatedLocalTime(date: Date, timezone?: string): boolean {
+	if (!timezone) return false;
+	const before = offsetMinutes(date, timezone);
+	const afterAnHour = offsetMinutes(new Date(date.getTime() + 3_600_000), timezone);
+	const shift = before - afterAnHour;
+	if (shift <= 0) return false;
+	// The shift lands inside the next `shift` minutes only when this local time repeats.
+	return offsetMinutes(new Date(date.getTime() + shift * 60_000), timezone) === afterAnHour;
 }
 
 function getComponents(date: Date, timezone?: string): { minute: number; hour: number; day: number; month: number; dow: number } {

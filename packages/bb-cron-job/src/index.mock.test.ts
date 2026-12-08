@@ -235,3 +235,52 @@ describe('CronJob mock – schedules that cannot match', () => {
 		assert.strictEqual(warn.mock.callCount(), 0);
 	});
 });
+
+describe('CronJob mock – daylight saving time', () => {
+	afterEach(() => {
+		mock.timers.reset();
+	});
+
+	/** Runs a cron schedule in `timezone` from `start` for `hours` hours; returns the fire times. */
+	function firesDuring(schedule: string, timezone: string, start: string, hours: number): string[] {
+		mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(start) });
+		const fired: string[] = [];
+		new CronJob(fakeScope, 'dst', {
+			schedule,
+			timezone,
+			handler: async (event) => {
+				fired.push(event.scheduledTime);
+			},
+		});
+		for (let i = 0; i < hours * 60; i++) mock.timers.tick(60_000);
+		return fired;
+	}
+
+	test('a time that repeats when clocks go back runs once, at the second occurrence', () => {
+		// 2026-11-01 in New York: 01:30 EDT (05:30Z) and 01:30 EST (06:30Z).
+		const fired = firesDuring('cron(30 1 * * ? *)', 'America/New_York', '2026-11-01T05:29:00Z', 3);
+		assert.deepStrictEqual(fired, ['2026-11-01T06:30:00Z']);
+	});
+
+	test('times around the repeated hour are not affected', () => {
+		const fired = firesDuring('cron(30 0,2 * * ? *)', 'America/New_York', '2026-11-01T03:00:00Z', 8);
+		assert.deepStrictEqual(fired, ['2026-11-01T04:30:00Z', '2026-11-01T07:30:00Z']);
+	});
+
+	test('a time that does not exist when clocks go forward is skipped', () => {
+		// 2026-03-08 in New York: 02:30 does not exist.
+		const fired = firesDuring('cron(30 2 * * ? *)', 'America/New_York', '2026-03-08T06:00:00Z', 6);
+		assert.deepStrictEqual(fired, []);
+	});
+
+	test('a schedule in UTC is unaffected', () => {
+		const fired = firesDuring('cron(30 1 * * ? *)', 'UTC', '2026-11-01T00:00:00Z', 3);
+		assert.deepStrictEqual(fired, ['2026-11-01T01:30:00Z']);
+	});
+
+	test('a repeated half-hour shift runs once (Lord Howe)', () => {
+		// 2026-04-05 in Lord Howe: at 02:00 local clocks go back to 01:30, so 01:45 happens at 14:45Z and again at 15:15Z.
+		const fired = firesDuring('cron(45 1 * * ? *)', 'Australia/Lord_Howe', '2026-04-04T14:00:00Z', 3);
+		assert.deepStrictEqual(fired, ['2026-04-04T15:15:00Z']);
+	});
+});
