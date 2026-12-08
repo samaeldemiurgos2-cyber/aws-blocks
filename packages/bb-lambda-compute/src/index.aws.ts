@@ -22,6 +22,12 @@ import { BB_NAME, BB_VERSION } from './version.js';
 export type { LambdaComputeProps } from './types.js';
 
 export class LambdaCompute extends Scope {
+	/**
+	 * The compute type, as on the CDK `LambdaCompute`. Local dev reads it to hold
+	 * the namespaces on this compute to Lambda's request limit.
+	 */
+	readonly type = 'serverless' as const;
+
 	constructor(scope: ScopeParent, id: string, _options?: LambdaComputeProps) {
 		super(id, { parent: scope, bbName: BB_NAME, bbVersion: BB_VERSION });
 	}

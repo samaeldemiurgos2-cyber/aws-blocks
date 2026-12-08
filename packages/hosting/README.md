@@ -575,8 +575,9 @@ from a file bucket. The same limits bind everything else these doors carry:
 - ALB: a Lambda target's request body and response are each capped at 1 MB,
   for server-rendered pages and API calls alike. The API forwarder returns text
   as UTF-8 (no base64 inflation) and times out after 30 seconds.
-- API Gateway: a 10 MB request payload, a 6 MB Lambda response, and a 29-second
-  integration timeout.
+- API Gateway: a request body somewhat under 6 MB (Lambda's invoke payload limit,
+  below API Gateway's 10 MB, binds for a Lambda behind it), a 6 MB Lambda
+  response, and a 29-second integration timeout.
 
 **ALB listener rules.** Consecutive paths bound for the same target share a
 rule: up to five path values (four alongside the stacked router's header

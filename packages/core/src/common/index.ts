@@ -50,10 +50,11 @@ export interface ScopeOptions {
    * - `Realtime` and `RawRoute` always run on the default compute, inside such
    *   a scope too.
    *
-   * Only the CDK build reads it; local dev runs every block in the one dev
-   * server process. Typed structurally — anything whose `resolve()` yields a
-   * compute, which is what a `Compute` block is — so this entry carries no CDK
-   * types.
+   * Only the CDK build places blocks by it; local dev runs every block in the
+   * one dev server process, and reads it only to apply the deployed compute's
+   * JSON-RPC request-body limit to the namespaces under this scope. Typed
+   * structurally — anything whose `resolve()` yields a compute, which is what a
+   * `Compute` block is — so this entry carries no CDK types.
    */
   compute?: { resolve(): { readonly type: 'serverless' | 'container' } };
 }
@@ -215,6 +216,25 @@ export class Scope {
   /** Framework read from the synth sink for the process's telemetry event. */
   private static _framework: string | undefined;
 
+  /** The compute assigned on this scope by its `compute` option, resolved. */
+  #compute: { readonly type: 'serverless' | 'container' } | undefined;
+
+  /**
+   * The compute this scope's blocks run on outside CDK synth: the nearest
+   * `compute` assigned on this scope or an ancestor, else `undefined` (the app's
+   * default compute, a Lambda). The CDK `Scope` resolves the same chain and
+   * returns its default compute instead of `undefined`.
+   *
+   * Local dev reads its `type` (through an `ApiNamespace`'s compute resolver)
+   * to apply the deployed compute's JSON-RPC request-body limit.
+   *
+   * @internal
+   */
+  get compute(): { readonly type: 'serverless' | 'container' } | undefined {
+    if (this.#compute) return this.#compute;
+    return this.parent instanceof Scope ? this.parent.compute : undefined;
+  }
+
   /**
    * Logs a warning (`console.warn`) when a different scope path already
    * resolves to the same `fullId` in this process: ids are joined with `-`, so
@@ -242,6 +262,15 @@ export class Scope {
     // computeScopeFullId, not this.fullId: a subclass getter may read fields it has not set yet.
     const collision = claimScopeFullId(fullIdClaims, this, computeScopeFullId(this));
     if (collision) console.warn(`[AWS CDK Blocks] ${collision}`);
+    // A scope-level compute, resolved to its concrete (inert) compute as the
+    // CDK `Scope` does, so `compute` below follows the same precedence. Guarded:
+    // the runtime scope ignored this option before, so a compute without
+    // `resolve()` must not start failing at module load in a deployed Lambda.
+    const compute = options?.compute;
+    if (compute) {
+      this.#compute =
+        typeof compute.resolve === 'function' ? compute.resolve() : (compute as unknown as Scope['compute']);
+    }
 
     if (options?.bbName) {
       this.bbName = options.bbName;

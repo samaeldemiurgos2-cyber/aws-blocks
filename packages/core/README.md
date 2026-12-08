@@ -342,7 +342,7 @@ A deployed `BlocksStack` / `BlocksBackend` puts one shared API Gateway REST API 
 - **Container computes.** The gateway reaches a namespace on a `container` compute through a VPC link and an internal Application Load Balancer that the compute provisions in the app's VPC. Namespaces without a compute, `RawRoute`s and the auth routes stay on the default compute. On the `cloudfront` tier, CloudFront reaches a container namespace straight from the distribution instead (see [API front door](#api-front-door)), so the gateway's throttling, access logs and limits don't apply to it.
 - **Throttling** is on by default from `defaults.throttling` (sandbox 200 requests/s with a 400 burst, production 1000/2000).
 - **Access logs** are opt-in via `defaults.accessLogging`. Each entry's `resourcePath` is the route template, so requests served by the catch-all resources (every namespace on the default compute, every `RawRoute`) log as their `{proxy+}` resource, not the path called.
-- **Limits:** the gateway times out a request after 29 seconds and caps payloads at 10 MB. Run longer work in an `AsyncJob`.
+- **Limits:** the gateway times out a request after 29 seconds and caps payloads at 10 MB. Run longer work in an `AsyncJob`. A namespace on a Lambda compute (the default) is capped lower, by Lambda's 6 MB invoke payload limit: the request body travels inside an event with the headers, so the largest body is somewhat under 6 MB. On AWS a larger body gets the gateway's own error, not a JSON-RPC response. The dev server holds such a namespace to the same limit and answers a larger call with a 413 `PayloadTooLarge`; a namespace on a container compute keeps a 10 MiB limit. Send large files to a `FileBucket` instead.
 
 ### API WAF (`apiWaf`)
 

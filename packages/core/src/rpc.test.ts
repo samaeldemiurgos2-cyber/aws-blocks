@@ -3,7 +3,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { decodeRpcResponse, encodeRpcRequest, errorResponseFromCatch, parseRpcRequest, rawRouteErrorFromCatch, RpcErrorCode, MAX_RPC_BODY_BYTES } from './rpc.js';
+import { decodeRpcResponse, encodeRpcRequest, errorResponseFromCatch, exceedsLambdaInvokeLimit, lambdaPayloadTooLargeResponse, LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES, parseRpcRequest, rawRouteErrorFromCatch, RpcErrorCode, MAX_RPC_BODY_BYTES } from './rpc.js';
 import { ApiError, isBlocksError, blocksError, brandBlocksError } from './errors.js';
 
 describe('-32600 Invalid Request error shape', () => {
@@ -588,6 +588,37 @@ describe('request body size limit', () => {
 
     // Client round-trip: decodeRpcResponse surfaces it as ApiError.status 413
     // (not 500), so consumer `e.status === 413` handling works.
+    assert.throws(
+      () => decodeRpcResponse(parsed),
+      (e: unknown) => e instanceof ApiError && e.status === 413 && isBlocksError(e, 'PayloadTooLarge'),
+    );
+  });
+
+  it('holds a serverless call to Lambda\'s invoke payload limit, counting the body as the gateway event carries it', () => {
+    const headers = { 'content-type': 'application/json', host: 'localhost:3000' };
+    const rpcBodyOf = (param: string) => JSON.stringify({ jsonrpc: '2.0', method: 'ns.method', params: [param], id: 1 });
+
+    assert.strictEqual(exceedsLambdaInvokeLimit(rpcBodyOf('x'.repeat(1024)), headers), false);
+    // Under 6 MiB raw, but under MAX_RPC_BODY_BYTES too: only the Lambda limit refuses it.
+    assert.strictEqual(exceedsLambdaInvokeLimit(rpcBodyOf('x'.repeat(5 * 1024 * 1024)), headers), false);
+    assert.strictEqual(exceedsLambdaInvokeLimit(Buffer.from(rpcBodyOf('x'.repeat(LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES))), headers), true);
+
+    // About 4.5 MiB raw: each `"` is `\"` in the body and `\\\"` in the event, so it doesn't fit.
+    const quoted = rpcBodyOf('"'.repeat(2.25 * 1024 * 1024));
+    assert.ok(Buffer.byteLength(quoted) < LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES);
+    assert.strictEqual(exceedsLambdaInvokeLimit(quoted, headers), true);
+
+    // Headers count twice (`headers` and `multiValueHeaders`).
+    const nearLimit = rpcBodyOf('x'.repeat(LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES - 16 * 1024));
+    assert.strictEqual(exceedsLambdaInvokeLimit(nearLimit, headers), false);
+    assert.strictEqual(exceedsLambdaInvokeLimit(nearLimit, { ...headers, cookie: 'c'.repeat(4 * 1024) }), true);
+  });
+
+  it('answers an over-the-Lambda-limit call with the same 413 PayloadTooLarge a client matches', () => {
+    const parsed = JSON.parse(lambdaPayloadTooLargeResponse());
+    assert.strictEqual(parsed.error.code, 413);
+    assert.strictEqual(parsed.error.data?.name, 'PayloadTooLarge');
+    assert.match(parsed.error.message, /6 MiB\) Lambda invoke payload limit/);
     assert.throws(
       () => decodeRpcResponse(parsed),
       (e: unknown) => e instanceof ApiError && e.status === 413 && isBlocksError(e, 'PayloadTooLarge'),

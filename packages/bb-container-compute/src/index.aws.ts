@@ -17,6 +17,12 @@ import type { ContainerComputeProps } from './types.js';
 export type { ContainerComputeProps } from './types.js';
 
 export class ContainerCompute extends Scope {
+	/**
+	 * The compute type, as on the CDK `ContainerCompute`. Local dev reads it to
+	 * give the namespaces on this compute the container request limit.
+	 */
+	readonly type = 'container' as const;
+
 	constructor(scope: ScopeParent, id: string, _options?: ContainerComputeProps) {
 		super(id, { parent: scope });
 	}

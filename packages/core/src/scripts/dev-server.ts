@@ -27,7 +27,15 @@ import {
   writeInternalServerError,
   writeResponse,
 } from '../http-server.js';
-import { MAX_RPC_BODY_BYTES, errorResponse, payloadTooLargeResponse } from '../rpc.js';
+import {
+  MAX_RPC_BODY_BYTES,
+  errorResponse,
+  exceedsLambdaInvokeLimit,
+  lambdaPayloadTooLargeResponse,
+  payloadTooLargeResponse,
+} from '../rpc.js';
+import { type ApiComputeType, rpcPathComputeType } from '../rpc-dispatch.js';
+
 import { redactToJson } from '../redact.js';
 import { isIpLiteral, isLoopbackHost, isWildcardHost } from '../common/loopback.js';
 import { buildAndSendEvent } from '../telemetry/client.js';
@@ -1475,7 +1483,7 @@ export async function startDevServer(options: DevServerOptions) {
         res.end(JSON.stringify({ error: 'Bad Request' }));
         return;
       }
-      handleApiRequest(req, res, url, method, dispatch, bound);
+      handleApiRequest(req, res, url, method, dispatch, bound, (pathname) => rpcPathComputeType(backend, pathname));
       return;
     }
 
@@ -2360,6 +2368,7 @@ function handleApiRequest(
   method: string,
   dispatch: Dispatcher,
   bound: DevServerAddress,
+  rpcComputeType: (pathname: string) => ApiComputeType,
 ): void {
   const isRpc = method === 'POST' && isRpcPath(url.pathname);
   if (isRpc || matchRoute(method, url.pathname)) {
@@ -2378,6 +2387,17 @@ function handleApiRequest(
         await discardRemainingBody(req);
         if (!req.complete) res.setHeader('Connection', 'close');
         const envelope = payloadTooLargeResponse();
+        if (devRequestLogging().traffic) console.log('[rpc-out parse-error]', envelope);
+        writeResponse(res, { status: 200, headers: rpcResponseHeaders(corsHeaders), cookies: [], body: envelope }, undefined, corsHeaders);
+        return;
+      }
+      // A call a serverless compute would serve is also held to Lambda's invoke
+      // payload limit, lower than MAX_RPC_BODY_BYTES: deployed, the gateway
+      // never invokes the function with it (see exceedsLambdaInvokeLimit). A
+      // container namespace keeps MAX_RPC_BODY_BYTES. Checked before the
+      // content type, as the deployed function never sees the request at all.
+      if (isRpc && rpcComputeType(url.pathname) === 'serverless' && exceedsLambdaInvokeLimit(body, req.headers)) {
+        const envelope = lambdaPayloadTooLargeResponse();
         if (devRequestLogging().traffic) console.log('[rpc-out parse-error]', envelope);
         writeResponse(res, { status: 200, headers: rpcResponseHeaders(corsHeaders), cookies: [], body: envelope }, undefined, corsHeaders);
         return;

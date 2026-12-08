@@ -385,6 +385,10 @@ export class Scope {
     readonly bbName?: string;
     readonly bbVersion?: string;
     protected buildUserAgentChain(): [string, string][];
+    // @internal
+    get compute(): {
+        readonly type: 'serverless' | 'container';
+    } | undefined;
     protected formatUserAgentString(maxBytes?: number): string;
     // (undocumented)
     get fullId(): string;

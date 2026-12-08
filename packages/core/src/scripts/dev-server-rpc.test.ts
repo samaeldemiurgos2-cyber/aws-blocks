@@ -482,6 +482,52 @@ export const testApi = new ApiNamespace({ id: 'app' }, 'testApi', () => methods(
     assert.strictEqual((await call('strictApi.ok')).status, 200);
   });
 
+  it('holds a call to the request limit of the compute its path routes to', async () => {
+    const port = await getAvailablePort();
+    tempDir = join(tmpdir(), `dev-rpc-limit-test-${process.pid}-${Date.now()}`);
+    mkdirSync(tempDir, { recursive: true });
+    const apiModule = join(__dirname, '..', 'api.js').replace(/\\/g, '/');
+    const scopeModule = join(__dirname, '..', 'common', 'index.js').replace(/\\/g, '/');
+    writeFileSync(join(tempDir, 'backend.ts'), `
+import { ApiNamespace } from '${apiModule}';
+import { Scope } from '${scopeModule}';
+// Shaped like the runtime Compute block: resolve() yields the concrete compute.
+const container = { resolve: () => ({ type: 'container' as const }) };
+const methods = () => ({ size: async (text: string) => text.length });
+// One handler function per namespace: ApiNamespace tags the function it is given.
+export const lambdaApi = new ApiNamespace({ id: 'app' }, 'lambdaApi', () => methods());
+export const containerApi = new ApiNamespace({ id: 'app' }, 'containerApi', () => methods(), { compute: container });
+const workers = new Scope('workers', { parent: { id: 'app' }, compute: container });
+export const scopedApi = new ApiNamespace(workers, 'scopedApi', () => methods());
+`);
+    startDevProcess(port);
+    const sevenMiB = 'x'.repeat(7 * 1024 * 1024);
+    const call = async (path: string, method: string, text: string) => {
+      const response = await fetchWhenReady(`http://127.0.0.1:${port}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', method, params: [text], id: 1 }),
+      });
+      return JSON.parse(await response.text());
+    };
+
+    // A serverless namespace answers a small call and refuses what Lambda would never receive.
+    assert.strictEqual((await call('/cdk-blocks/api/lambdaApi', 'lambdaApi.size', 'abc')).result, 3);
+    const refused = await call('/cdk-blocks/api/lambdaApi', 'lambdaApi.size', sevenMiB);
+    assert.strictEqual(refused.error?.code, 413);
+    assert.strictEqual(refused.error?.data?.name, 'PayloadTooLarge');
+    assert.match(refused.error?.message, /Lambda invoke payload limit/);
+
+    // A container namespace, by its own compute or its scope's, keeps the 10 MiB limit.
+    assert.strictEqual((await call('/cdk-blocks/api/containerApi', 'containerApi.size', sevenMiB)).result, sevenMiB.length);
+    assert.strictEqual((await call('/cdk-blocks/api/scopedApi', 'scopedApi.size', sevenMiB)).result, sevenMiB.length);
+
+    // The bare endpoint reaches the default (Lambda) compute whatever namespace the body names.
+    const bare = await call('/cdk-blocks/api', 'containerApi.size', sevenMiB);
+    assert.strictEqual(bare.error?.data?.name, 'PayloadTooLarge');
+    assert.match(bare.error?.message, /Lambda invoke payload limit/);
+  });
+
   it('dispatches only to the methods an API defines — never inherited members or exported blocks', async () => {
     const port = await getAvailablePort();
     tempDir = join(tmpdir(), `dev-rpc-dispatch-test-${process.pid}-${Date.now()}`);

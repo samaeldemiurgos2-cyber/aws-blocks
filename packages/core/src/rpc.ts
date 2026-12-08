@@ -72,6 +72,14 @@ const VERSION = '2.0' as const;
  * which rejects a larger body first; a container compute may be reached without
  * it, so there this guard is the limit.
  *
+ * A Lambda compute binds lower than this: Lambda caps a synchronous invoke
+ * payload at 6 MB, and API Gateway passes the body inside a JSON event with the
+ * headers and request context, so on AWS a body somewhat under 6 MB is the
+ * largest that reaches the function. A larger one is refused by the gateway with
+ * its own error, not this guard's 413 `PayloadTooLarge`. The dev server applies
+ * that lower limit too, to every call a serverless compute would serve (see
+ * {@link exceedsLambdaInvokeLimit}), and this one to a container namespace.
+ *
  * The container HTTP server (`serveHttp`) keeps the same limit for JSON-RPC on
  * every path to it, and checks it while reading the body — before buffering past
  * it — rather than only in `parseRpcRequest`: a front door that streams the body
@@ -170,6 +178,74 @@ export function payloadTooLargeResponse(limitBytes: number = MAX_RPC_BODY_BYTES)
   return errorResponse(
     413,
     `Request body exceeds the ${limitBytes} byte (${+(limitBytes / (1024 * 1024)).toFixed(2)} MiB) limit`,
+    null,
+    { name: 'PayloadTooLarge' },
+  );
+}
+
+/**
+ * Lambda's synchronous invoke payload limit, in bytes (6 MB): the most a
+ * request event to a serverless compute can hold.
+ *
+ * @internal
+ */
+export const LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES = 6 * 1024 * 1024;
+
+/**
+ * Room for the parts of an API Gateway (REST, Lambda proxy) event that local
+ * dev can't see: the request context (identity, ids, timestamps), the
+ * gateway's and CloudFront's added headers, and the event's other fields.
+ */
+const LAMBDA_EVENT_ENVELOPE_BYTES = 8 * 1024;
+
+/**
+ * Whether a JSON-RPC request would exceed {@link LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES}
+ * once API Gateway wraps it in the event for a Lambda compute, which then never
+ * runs: the gateway answers with its own error, not a JSON-RPC 413.
+ *
+ * An estimate of the event the gateway builds: the body as a JSON string (so
+ * every `"` and `\` in it counts twice), the headers twice (the event carries
+ * both `headers` and `multiValueHeaders`), and
+ * {@link LAMBDA_EVENT_ENVELOPE_BYTES} for the rest. The gateway passes a JSON
+ * body as text, not base64, since the shared REST API sets no binary media
+ * types. Used by the dev server, which serves every namespace in one process,
+ * to refuse locally what the deployed Lambda would never receive.
+ *
+ * @param body - the raw request body
+ * @param headers - the request headers, as Node reports them
+ * @internal
+ */
+export function exceedsLambdaInvokeLimit(
+  body: Buffer | string,
+  headers: Record<string, string | string[] | undefined>,
+): boolean {
+  const text = typeof body === 'string' ? body : body.toString('utf8');
+  // Cheap bound first: a body this far under the limit fits even if every
+  // character were escaped (at most 6 bytes for a 1-byte control character),
+  // with half the limit left for headers (Node caps them at 16 KiB by
+  // default), so the copy JSON.stringify makes is skipped for ordinary calls.
+  if (Buffer.byteLength(text, 'utf8') * 6 + LAMBDA_EVENT_ENVELOPE_BYTES < LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES / 2) {
+    return false;
+  }
+  const bodyBytes = Buffer.byteLength(JSON.stringify(text), 'utf8');
+  const headerBytes = Buffer.byteLength(JSON.stringify(headers), 'utf8');
+  return bodyBytes + 2 * headerBytes + LAMBDA_EVENT_ENVELOPE_BYTES > LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES;
+}
+
+/**
+ * The JSON-RPC error envelope for a request over
+ * {@link LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES} on a serverless compute (see
+ * {@link exceedsLambdaInvokeLimit}). Same code and `PayloadTooLarge` name as
+ * {@link payloadTooLargeResponse}, so callers match both the same way.
+ *
+ * @internal
+ */
+export function lambdaPayloadTooLargeResponse(): string {
+  return errorResponse(
+    413,
+    `Request exceeds the ${LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES} byte (6 MiB) Lambda invoke payload limit of a ` +
+      'serverless compute, counting the body as API Gateway passes it, with the headers; ' +
+      'send large files to a FileBucket instead',
     null,
     { name: 'PayloadTooLarge' },
   );

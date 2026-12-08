@@ -25,7 +25,8 @@
  * @internal
  */
 
-import { API_NAMESPACE_HTTP_ERROR_STATUS, API_NAMESPACE_MARKER } from './api.js';
+import { API_NAMESPACE_COMPUTE, API_NAMESPACE_HTTP_ERROR_STATUS, API_NAMESPACE_MARKER } from './api.js';
+import { rpcNamespaceFromPath } from './constants.js';
 import { sanitizeCaughtError } from './rpc.js';
 
 /** Whether `value` was produced by `new ApiNamespace(...)`. */
@@ -149,6 +150,41 @@ export function resolveApiMethod(
   // A server-only function (each `auth.admin` method) is refused wherever it was copied to.
   if (typeof fn !== 'function' || isServerOnly(fn)) return undefined;
   return fn.bind(apiMethods) as (...args: unknown[]) => unknown;
+}
+
+/** The kind of compute an API call runs on, as its request limit depends on it. @internal */
+export type ApiComputeType = 'serverless' | 'container';
+
+/**
+ * The type of compute a JSON-RPC call to `pathname` runs on when deployed, as
+ * the shared API gateway routes it: a per-namespace path
+ * (`/cdk-blocks/api/{namespace}`) reaches that namespace's compute, and the bare
+ * `/cdk-blocks/api` endpoint, an unknown namespace and a plain exported object
+ * reach the default compute, a Lambda (`'serverless'`).
+ *
+ * Read by the local dev server, which serves every namespace in one process, to
+ * apply the deployed compute's request-body limit.
+ *
+ * @internal
+ */
+export function rpcPathComputeType(backend: unknown, pathname: string): ApiComputeType {
+  const exportName = rpcNamespaceFromPath(pathname);
+  if (exportName === undefined) return 'serverless';
+  const handler = resolveApiNamespace(backend, exportName);
+  if ((typeof handler !== 'object' || handler === null) && typeof handler !== 'function') return 'serverless';
+  // The resolver synth routes by (see API_NAMESPACE_COMPUTE): `undefined` is the
+  // default compute. Anything that isn't a container, or a resolver that throws,
+  // counts as serverless, whose limit is the lower one.
+  const resolveCompute = Reflect.get(handler, API_NAMESPACE_COMPUTE);
+  if (typeof resolveCompute !== 'function') return 'serverless';
+  let compute: unknown;
+  try {
+    compute = resolveCompute();
+  } catch {
+    return 'serverless';
+  }
+  const type = typeof compute === 'object' && compute !== null ? Reflect.get(compute, 'type') : undefined;
+  return type === 'container' ? 'container' : 'serverless';
 }
 
 /**
