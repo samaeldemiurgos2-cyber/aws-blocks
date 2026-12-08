@@ -19,7 +19,7 @@
  * ECR Public's mirror of the Docker official images, not Docker Hub, so pulls
  * aren't subject to Docker Hub rate limits.
  *
- * At this digest, `24-slim` was Node 24.22.2 (Debian slim) and the image's
+ * At this digest, `24-slim` was Node 24.23.0 (Debian slim) and the image's
  * default user is root. CDK Blocks doesn't run it as root: the task definition sets
  * the container user to {@link DEFAULT_CONTAINER_USER} (the image's built-in
  * `node` user) and boots from {@link DEFAULT_CONTAINER_APP_DIR}, which that user
@@ -45,7 +45,7 @@
  * @internal
  */
 export const DEFAULT_CONTAINER_IMAGE =
-	'public.ecr.aws/docker/library/node@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9'; // node:24-slim
+	'public.ecr.aws/docker/library/node@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f'; // node:24-slim
 
 /**
  * Container user (`uid:gid`) the default image runs as: the unprivileged `node`
