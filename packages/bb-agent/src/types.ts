@@ -94,8 +94,14 @@ export type DefaultToolContext = Record<string, any>;
 
 export interface AgentConfig<TContext = DefaultToolContext> {
 	/**
-	 * When true, disables all persistence (no KVStore, no SessionManager).
-	 * The agent does inference + tools only — no conversation history.
+	 * When true, the agent keeps no conversation history: the conversation and message tables
+	 * (KVStore) are not created. The agent does inference + tools only.
+	 *
+	 * It doesn't disable all storage. The agent's session bucket is still created: a turn that
+	 * passes a `conversationId` keeps its session snapshot there, and every turn records its final
+	 * chunk (the full response text) there for `complete()`. On AWS a lifecycle rule expires that
+	 * record after a day, and the versioned bucket keeps it as a noncurrent version until its
+	 * noncurrent-version retention removes it (90 days by default).
 	 */
 	inferenceOnly?: boolean;
 	/**
@@ -480,7 +486,21 @@ export interface AgentStreamResult {
 	 * channel from `channelId` via the `useChat` `subscribe` callback.
 	 */
 	channel: Promise<RealtimeChannel<AgentStreamChunk>>;
-	/** Wait for the complete response (server-side). Resolves when the done chunk arrives. */
+	/**
+	 * Wait for the complete response (server-side). Resolves when the done chunk arrives.
+	 *
+	 * Rejects on an `error` chunk (`AgentErrors.StreamFailed`, or the error the server classified,
+	 * e.g. `AgentErrors.ModelUnavailable`) and with an `InterruptError` on an `interrupt` chunk.
+	 * It doesn't have to be called before the turn ends: the turn records its final chunk before
+	 * publishing it, and this reads that record as well as listening on the channel, so it settles
+	 * even if the turn already finished. On AWS the record can be read for a day; locally it stays
+	 * in `.cdk-blocks/local/data`. Once the turn ended with `done` or an error, calling it again returns the same
+	 * outcome. After an `InterruptError`, calling it again waits for the turn that resumes this one,
+	 * ignoring the paused turn's final chunk (see {@link AgentStreamChunk.dispatchId}).
+	 *
+	 * There is no timeout, since a turn can run for hours. Inside an API method, bound the wait
+	 * yourself: API Gateway ends a request after about 29 seconds.
+	 */
 	complete: () => Promise<AgentStreamChunk>;
 	/** Only `{ channelId, channel: null }` is serialized when this object crosses the RPC boundary. */
 	toJSON(): { channelId: string; channel: null };
@@ -505,6 +525,13 @@ export interface AgentStreamChunk {
 	 */
 	errorName?: string;
 	interrupts?: Array<{ id: string; name: string; reason?: any }>;
+	/**
+	 * On a `done`, `error` or `interrupt` chunk, the id of the `stream()` or `resume()` dispatch it
+	 * ends. `complete()` uses it to ignore another dispatch's final chunk on the same channel (for
+	 * example a paused turn's interrupt that arrives after `resume()`). Opaque; absent on other
+	 * chunk types and on chunks from an agent runtime that predates it.
+	 */
+	dispatchId?: string;
 }
 
 

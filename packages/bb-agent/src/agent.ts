@@ -17,6 +17,7 @@ import { type messageSchema, type conversationSchema, agentStreamChunkSchema, co
 import type { AgentConfig, AgentStreamChunk, AgentStreamResult, StreamOptions, Message, Conversation, TokenUsage, ConversationManagerConfig, ModelConfig, JSONValue, InterruptResponse, DefaultToolContext, AgentTool, ToolDefinition, ToolHandlerArgs, CannedToolHints } from './types.js';
 import { AgentErrors, agentErrorFromChunk, blocksAgentError, brandedModelUnavailableMessage, classifyModelAccessError, InterruptError, walkCauseChain } from './errors.js';
 import { createUntrustedNonce, untrustedDataInstructions, wrapUntrustedToolError, wrapUntrustedToolOutput } from './untrusted.js';
+import { TurnOutcomes } from './turn-outcomes.js';
 import { BB_NAME, BB_VERSION } from './version.js';
 import { ulid } from 'ulid';
 import { createHash } from 'node:crypto';
@@ -42,6 +43,13 @@ export interface AgentTurnPayload<TContext = DefaultToolContext> {
 	interruptResponses?: Array<{ interruptId: string; response: string }>;
 	/** Per-call tool context, forwarded to tool invocations. JSON-serializable. */
 	context?: TContext;
+	/**
+	 * Unique id of this dispatch, minted by `stream()`/`resume()`. The turn records its terminal
+	 * chunk under it before publishing that chunk, so `complete()` still settles when the chunk
+	 * went out before its subscription existed (see turn-outcomes.ts). Absent on a payload from an
+	 * older caller, in which case no outcome is recorded.
+	 */
+	dispatchId?: string;
 }
 
 /** Key under which the per-call tool context is threaded through Strands `invocationState`. */
@@ -68,6 +76,23 @@ const TOOL_CALL_COUNT_KEY = '__bbAgentToolCallCount';
 const COUNTED_TOOL_USE_IDS_KEY = '__bbAgentCountedToolUseIds';
 /** Id of the turn the counters belong to, so a new turn can zero them lazily. */
 const TURN_ID_KEY = '__bbAgentCapTurnId';
+
+/**
+ * Interrupts whose resume() an Agent instance remembers (see AgentBase.resumedInterrupts). One
+ * entry per interrupt a resume() answered in this process; the oldest goes first beyond the bound.
+ */
+const MAX_TRACKED_RESUMES = 1000;
+
+/**
+ * How often complete() reads a dispatch's recorded outcome: after 250 ms, then doubling up to
+ * every 5 s. A live terminal chunk normally settles the wait first; the reads cover a chunk the
+ * subscription missed.
+ */
+const OUTCOME_POLL_INITIAL_MS = 250;
+const OUTCOME_POLL_MAX_MS = 5000;
+
+/** A turn runs for at most the 8-hour AgentCore session, so no outcome is recorded later than that. */
+const OUTCOME_POLL_GIVE_UP_MS = 8 * 60 * 60 * 1000;
 
 /**
  * Validate a runaway-protection cap: a positive integer, `false` to disable, or
@@ -230,6 +255,21 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	private snapshotStorage: SnapshotStorage;
 	/** Internal FileBucket for session storage. */
 	private sessionBucket: FileBucket;
+	/** Where a turn records its terminal chunk before publishing it, for complete() (see turn-outcomes.ts). */
+	private turnOutcomes: TurnOutcomes;
+	/**
+	 * The resume() this instance dispatched for each interrupt it answered: session and interrupt
+	 * id (see {@link interruptKey}) to the resumed dispatch's id. complete() on a result that
+	 * paused on an interrupt waits for that dispatch (the README's headless approval loop calls
+	 * complete() again after resume()). The interrupt is what ties a resume() to the turn it
+	 * continues: neither the channel, which two conversations can share, nor the order of the
+	 * conversation's stream() calls does. The key holds the session id, not the conversationId: an
+	 * interrupt id is only unique within its session, and on an `inferenceOnly` agent two users can
+	 * use the same conversationId for their own sessions (see {@link sessionIdFor}), so a
+	 * conversation-wide key would let one user's resume() redirect another user's complete() to
+	 * the outcome it recorded. Bounded by MAX_TRACKED_RESUMES.
+	 */
+	private resumedInterrupts = new Map<string, string>();
 	/** @internal Logger for internal operations. Defaults to error-level when not provided. */
 	protected log: ChildLogger;
 
@@ -264,6 +304,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		// IDs shortened to keep S3 bucket names within the 63-char limit
 		this.sessionBucket = new FileBucket(this, 'sn');
 		this.snapshotStorage = createSnapshotStorage(this.sessionBucket, this.log);
+		this.turnOutcomes = new TurnOutcomes(this.sessionBucket, this.log);
 
 		if (!config.inferenceOnly) {
 			this.conversations = new KVStore(this, 'convos', conversationsTableOptions);
@@ -314,6 +355,10 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	 * error, whose text can name the account, role and resource ARNs — is reported as
 	 * `'Internal error'`; the original is logged server-side.
 	 *
+	 * Every terminal chunk (`done`, `error`, `interrupt`) is recorded under `payload.dispatchId`
+	 * before it is published (see {@link publishTerminal}), so `complete()` settles even when the
+	 * chunk went out before its subscription existed, or failed to publish at all.
+	 *
 	 * @param payload - the turn to run (see {@link AgentTurnPayload}).
 	 * @internal Invoked by the compute layer (agentcore-entry / dispatchTurn), not customer API.
 	 */
@@ -325,7 +370,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		try {
 			this.assertUserIdForUserScope(payload.userId, 'invokeTurn');
 			channel = this.chunksChannel(payload.channelId, userId);
-			await this.runAgent(payload.message, payload.conversationId, channel, userId, payload.interruptResponses, payload.context);
+			await this.runAgent(payload.message, payload.conversationId, channel, userId, payload.interruptResponses, payload.context, payload.dispatchId);
 		} catch (err) {
 			const errorMessage = err instanceof Error ? err.message : String(err);
 			// Same rule as core's RPC serializer: only a branded error's message is client-safe.
@@ -367,11 +412,30 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 			if (channel === undefined) return;
 			const errorChunk: AgentStreamChunk = { type: 'error', error: clientMessage, ...(errorName && { errorName }) };
 			try {
-				await this.rt.publish('chunks', channel, errorChunk);
+				await this.publishTerminal(channel, payload.dispatchId, errorChunk);
 			} catch (publishErr) {
 				this.log.error('Failed to publish error chunk', { error: publishErr instanceof Error ? publishErr.message : String(publishErr) });
 			}
 		}
+	}
+
+	/**
+	 * Publish a turn's terminal chunk (`done`, `error` or `interrupt`), recording it under the
+	 * dispatch id first. complete() reads that record until it finds it (see waitForOutcome), so it
+	 * settles even when no subscription of its own saw this publish: the chunk went out before
+	 * complete() was called, before publish() could find its subscription, or after its socket
+	 * dropped. Without a dispatch id (a payload from an older caller) nothing is recorded and
+	 * complete() relies on the live chunk alone.
+	 *
+	 * The chunk carries the dispatch id, so a complete() waiting for one dispatch ignores another's
+	 * final chunk on the same channel. That matters because the record is readable before the
+	 * publish finishes: a caller can read a paused turn's interrupt, resume, and subscribe for the
+	 * resumed dispatch while the paused turn's interrupt is still on its way.
+	 */
+	private async publishTerminal(channel: string, dispatchId: string | undefined, chunk: AgentStreamChunk): Promise<void> {
+		const terminal: AgentStreamChunk = dispatchId ? { ...chunk, dispatchId } : chunk;
+		if (dispatchId) await this.turnOutcomes.record(dispatchId, terminal);
+		await this.rt.publish('chunks', channel, terminal);
 	}
 
 	/**
@@ -415,13 +479,14 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	 * Flow: invokeTurn() → runAgent() → Strands agent.stream() → publishes chunks to Realtime BB
 	 *
 	 * @param message - the user message that starts the turn (ignored on the resume path)
-	 * @param conversationId - conversation to load/persist history for; undefined means no persistence
+	 * @param conversationId - conversation to load/persist history for; undefined means no history and no session are kept (the turn's final chunk is still recorded, see {@link publishTerminal})
 	 * @param channelId - Realtime channel the stream chunks are published to (already user-scoped by invokeTurn)
 	 * @param userId - owner of the conversation, stored on every persisted message
 	 * @param interruptResponses - approval responses when resuming a turn paused on a HITL interrupt
 	 * @param context - per-call tool context, threaded to tool handlers via Strands invocationState
+	 * @param dispatchId - id the terminal chunk is recorded under for complete() (see {@link publishTerminal})
 	 */
-	private async runAgent(message: string, conversationId: string | undefined, channelId: string, userId: string, interruptResponses?: Array<{ interruptId: string; response: string }>, context?: TContext): Promise<void> {
+	private async runAgent(message: string, conversationId: string | undefined, channelId: string, userId: string, interruptResponses?: Array<{ interruptId: string; response: string }>, context?: TContext, dispatchId?: string): Promise<void> {
 		const { InterruptResponseContent, ModelStreamUpdateEvent, BeforeModelCallEvent, BeforeToolCallEvent, AfterToolCallEvent, AgentResultEvent } = await loadStrands();
 		const strandsAgent = await this.createStrandsAgent(conversationId ? this.sessionIdFor(conversationId, userId) : undefined, context);
 		const startTime = Date.now();
@@ -562,16 +627,18 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 							await this.rt.publish('chunks', channelId, { type: 'text-delta', text: blockBuffer });
 							blockBuffer = '';
 						}
-						// Publish interrupt chunk with pending approvals
 						const pendingInterrupts = event.result.interrupts.map(i => ({ id: i.id, name: i.name, reason: i.reason }));
-						await this.rt.publish('chunks', channelId, {
-							type: 'interrupt',
-							interrupts: pendingInterrupts,
-						});
-						// Persist interrupt to DynamoDB for reload/audit
+						// Persist the interrupt (reload/audit) before its outcome can be seen: a caller that
+						// resumes as soon as complete() rejects must find the row already written, or
+						// getPendingInterrupts() could see the approvals without the interrupt they answer.
 						if (conversationId && this.messages) {
 							await this.saveMessage({ conversationId, messageId: ulid(), role: 'interrupt' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ interrupts: pendingInterrupts }) });
 						}
+						// Publish interrupt chunk with pending approvals
+						await this.publishTerminal(channelId, dispatchId, {
+							type: 'interrupt',
+							interrupts: pendingInterrupts,
+						});
 					}
 				}
 			}
@@ -611,7 +678,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 				// 'tool-result', so no dangling tool_use is left behind for the next turn.
 				await this.saveMessage({ conversationId, messageId: ulid(), role: 'assistant' as const, content: fullText, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ error: stoppedError, latencyMs }) });
 			}
-			await this.rt.publish('chunks', channelId, { type: 'error', error: stoppedError });
+			await this.publishTerminal(channelId, dispatchId, { type: 'error', error: stoppedError });
 			return;
 		}
 
@@ -630,7 +697,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 			}
 		}
 
-		await this.rt.publish('chunks', channelId, { type: 'done', text: fullText, usage });
+		await this.publishTerminal(channelId, dispatchId, { type: 'done', text: fullText, usage });
 	}
 
 	private async createStrandsAgent(sessionId?: string, fallbackContext?: TContext): Promise<StrandsAgent> {
@@ -782,6 +849,15 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	 * of a branded Building Block error, or `'Internal error'` for any other failure, so raw
 	 * Bedrock/AWS SDK text never reaches the client. The original error is logged server-side.
 	 *
+	 * `complete()` doesn't have to be called before the turn ends. The turn records its final chunk
+	 * before publishing it, and `complete()` reads that record as well as listening on the channel,
+	 * so it settles even when the chunk went out before `complete()` was called or while its
+	 * subscription wasn't in place. On AWS the record can be read for a day; locally it stays in
+	 * `.cdk-blocks/local/data`. If recording fails, `complete()` relies on the live chunk alone. It waits with no
+	 * timeout, since a turn can run for hours: bound it yourself where a deadline applies, e.g.
+	 * inside an API method (API Gateway ends a request after about 29 seconds). After an
+	 * `InterruptError`, calling `complete()` again waits for the turn that resumes this one.
+	 *
 	 * @throws ConversationNotFound when `options.conversationId` was not created by
 	 *   createConversationId(options.userId) (a missing and a foreign conversation look the same).
 	 *   Checked before anything is persisted or dispatched. Not checked for `inferenceOnly` agents.
@@ -801,40 +877,137 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		const rtChannel = this.chunksChannel(channelId, userId);
 		if (conversationId) await this.assertOwnsConversation(conversationId, userId);
 		const context = this.resolveContext(options?.context);
-		await this.dispatchTurn({ message, conversationId, channelId, userId, context });
+		const dispatchId = crypto.randomUUID();
+		await this.dispatchTurn({ message, conversationId, channelId, userId, context, dispatchId });
+		// Only a turn with a conversation has a session, which is what can pause and be resumed.
+		const sessionId = conversationId ? this.sessionIdFor(conversationId, userId) : undefined;
 		// Exact scope: the handle may reach the client, and must not open sub-channels of this one.
 		const channel = this.rt.getChannel('chunks', rtChannel, { scope: 'exact' });
 		// Most callers never await `channel`; don't let a rejection go unhandled.
 		channel.catch(() => {});
+		// The wait complete() returned last, shared by repeated and concurrent calls: still pending, or
+		// settled for good on done or error.
+		let waiting: Promise<AgentStreamChunk> | undefined;
+		// Set while the last wait ended on an interrupt this process hadn't resumed: the dispatch that
+		// paused and the error it reported. The next complete() waits for the turn that resumes it.
+		let paused: { dispatchId: string; error: InterruptError } | undefined;
+		// The outcome of `target`. An interrupt this process already resumed isn't the outcome: the
+		// wait goes on to the resumed dispatch (never back to `target` itself, should that dispatch
+		// report the interrupt it answered once more).
+		const wait = (target: string, nextDispatch = false): Promise<AgentStreamChunk> =>
+			this.waitForOutcome(rtChannel, target, nextDispatch).catch((err: unknown) => {
+				if (!(err instanceof InterruptError)) throw err;
+				const resumedId = this.resumedDispatch(sessionId, err);
+				if (resumedId && resumedId !== target) return wait(resumedId);
+				paused = { dispatchId: target, error: err };
+				throw err;
+			});
 		return {
 			channelId,
 			/** Realtime channel handle — subscribe to streaming chunks or return to client as Transferable. */
 			channel,
-			/** Wait for the complete response (server-side). Resolves on done, rejects on error. */
-			complete: () => new Promise<AgentStreamChunk>((resolve, reject) => {
-				const unsub = this.rt.subscribe('chunks', rtChannel, (data) => {
-					const chunk = data as AgentStreamChunk;
-					if (chunk.type === 'done') {
-						unsub();
-						resolve(chunk);
-					} else if (chunk.type === 'error') {
-						unsub();
-						// StreamFailed unless the server classified the failure (e.g. ModelUnavailable).
-						reject(agentErrorFromChunk(chunk));
-					} else if (chunk.type === 'interrupt') {
-						unsub();
-						reject(new InterruptError('Agent requires approval to continue', chunk.interrupts ?? []));
-					}
-				});
-			}),
+			/**
+			 * Wait for the complete response (server-side). Resolves on done, rejects on error.
+			 *
+			 * Rejects with InterruptError on an interrupt; called again after that, it waits for the turn
+			 * that resumes this one. After done or error, calling it again returns the same outcome.
+			 */
+			complete: () => {
+				if (paused) {
+					const { dispatchId: pausedId, error } = paused;
+					paused = undefined;
+					// Resumed by this process: its dispatch id is known, so its record can be read. Otherwise
+					// the resume() comes from another process: take the next dispatch to end on the channel.
+					const resumedId = this.resumedDispatch(sessionId, error);
+					waiting = resumedId && resumedId !== pausedId ? wait(resumedId) : wait(pausedId, true);
+				}
+				waiting ??= wait(dispatchId);
+				return waiting;
+			},
 			toJSON() { return { channelId, channel: null }; },
 		};
+	}
+
+	/**
+	 * Settle with the terminal chunk of dispatch `dispatchId`: resolve on `done`, reject on `error`
+	 * (StreamFailed unless the server classified it) or `interrupt` (InterruptError).
+	 *
+	 * The outcome the turn recorded (see {@link publishTerminal}) is the source of truth: it is read
+	 * at once, which settles a turn that already ended, and then every OUTCOME_POLL_INITIAL_MS to
+	 * OUTCOME_POLL_MAX_MS. The Realtime subscription only makes the common case faster, and delivers
+	 * the outcome of a turn that recorded none (an older agent runtime, a failed write). So the wait
+	 * doesn't depend on when the subscription became visible to publish(), on its credentials, or on
+	 * its socket staying open. No timeout: a turn can legitimately run for hours.
+	 *
+	 * A live terminal chunk stamped with another dispatch's id (see publishTerminal) is ignored. One
+	 * without an id, published by an agent runtime that predates the stamp (e.g. mid-deploy), is
+	 * accepted as before, since it can't be attributed.
+	 *
+	 * With `nextDispatch`, `dispatchId` is a dispatch that already paused, and the wait is for the
+	 * dispatch that ends next on the channel: a resume() another process dispatched, whose id isn't
+	 * known here. No record can be read for it, so only a live chunk settles this wait, as before
+	 * outcomes were recorded.
+	 */
+	private waitForOutcome(rtChannel: string, dispatchId: string, nextDispatch = false): Promise<AgentStreamChunk> {
+		return new Promise<AgentStreamChunk>((resolve, reject) => {
+			let settled = false;
+			let unsubscribe = (): void => {};
+			let timer: NodeJS.Timeout | undefined;
+			const settle = (chunk: AgentStreamChunk): void => {
+				if (settled || (chunk.type !== 'done' && chunk.type !== 'error' && chunk.type !== 'interrupt')) return;
+				if (nextDispatch ? chunk.dispatchId === dispatchId : chunk.dispatchId !== undefined && chunk.dispatchId !== dispatchId) return;
+				settled = true;
+				unsubscribe();
+				clearTimeout(timer);
+				if (chunk.type === 'done') resolve(chunk);
+				// StreamFailed unless the server classified the failure (e.g. ModelUnavailable).
+				else if (chunk.type === 'error') reject(agentErrorFromChunk(chunk));
+				else reject(new InterruptError('Agent requires approval to continue', chunk.interrupts ?? []));
+			};
+			unsubscribe = this.rt.subscribe('chunks', rtChannel, (data) => settle(data as AgentStreamChunk));
+			if (nextDispatch) return;
+			const giveUpAt = Date.now() + OUTCOME_POLL_GIVE_UP_MS;
+			let readFailureLogged = false;
+			const readRecorded = async (nextDelayMs: number): Promise<void> => {
+				try {
+					const recorded = await this.turnOutcomes.read(dispatchId);
+					if (recorded) settle(recorded);
+				} catch (err) {
+					// The live subscription can still deliver the outcome. Logged once per wait, not per read.
+					if (!readFailureLogged) this.log.warn('Failed to read turn outcome', { dispatchId, error: err instanceof Error ? err.message : String(err) });
+					readFailureLogged = true;
+				}
+				if (settled || Date.now() >= giveUpAt) return;
+				timer = setTimeout(() => void readRecorded(Math.min(nextDelayMs * 2, OUTCOME_POLL_MAX_MS)), nextDelayMs);
+				// Referenced on purpose: a script awaiting complete() whose subscription delivers
+				// nothing has no other handle open, and must not exit before the next read.
+			};
+			void readRecorded(OUTCOME_POLL_INITIAL_MS);
+		});
+	}
+
+	/** Key of {@link resumedInterrupts}. JSON keeps the two ids apart whatever they contain. */
+	private interruptKey(sessionId: string, interruptId: string): string {
+		return JSON.stringify([sessionId, interruptId]);
+	}
+
+	/** The dispatch of the resume() this process sent, in session `sessionId`, for the interrupts `paused` reports, if any. */
+	private resumedDispatch(sessionId: string | undefined, paused: InterruptError): string | undefined {
+		if (!sessionId) return undefined;
+		for (const interrupt of paused.interrupts) {
+			const resumedId = this.resumedInterrupts.get(this.interruptKey(sessionId, interrupt.id));
+			if (resumedId) return resumedId;
+		}
+		return undefined;
 	}
 
 	/**
 	 * Resume an interrupted agent with user's responses.
 	 * Dispatches a new turn that loads the session and continues from the interrupt point.
 	 * Chunks are published to the same channelId — use the existing subscription or call complete() again to wait for the result.
+	 * `complete()` on the result of the `stream()` that paused waits for this resumed turn. Called in
+	 * the process that dispatched this `resume()`, it settles even if the resumed turn has already
+	 * finished; in another process it only sees a final chunk published after it was called.
 	 *
 	 * Like `stream()`, errors surface on two paths: loop failures arrive as an `error` chunk on the
 	 * channel once the turn is dispatched, while a failure to *dispatch* (e.g. on AWS when the AgentCore
@@ -886,7 +1059,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		// the channel (it throws, rather than failing in the background turn, for a userId that
 		// can't be scoped; see chunksChannel) and validate the tool context first: both are
 		// local checks.
-		this.chunksChannel(channelId, userId);
+		const rtChannel = this.chunksChannel(channelId, userId);
 		const context = this.resolveContext(options?.context);
 		// A non-owner must not be able to approve (or `trust`) someone else's pending tool call.
 		await this.assertOwnsConversation(conversationId, userId);
@@ -902,7 +1075,17 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 			interruptId: r.interruptId,
 			response: r.response != null ? String(r.response) : r.approved ? (r.trust ? 'trust' : 'yes') : 'no',
 		}));
-		await this.dispatchTurn({ message: '', conversationId, channelId, userId, interruptResponses: translated, context });
+		const dispatchId = crypto.randomUUID();
+		await this.dispatchTurn({ message: '', conversationId, channelId, userId, interruptResponses: translated, context, dispatchId });
+		const sessionId = this.sessionIdFor(conversationId, userId);
+		for (const response of responses) {
+			this.resumedInterrupts.set(this.interruptKey(sessionId, response.interruptId), dispatchId);
+		}
+		// The Map keeps insertion order, so the bound drops the interrupts resumed longest ago.
+		for (const oldest of this.resumedInterrupts.keys()) {
+			if (this.resumedInterrupts.size <= MAX_TRACKED_RESUMES) break;
+			this.resumedInterrupts.delete(oldest);
+		}
 	}
 
 	/**

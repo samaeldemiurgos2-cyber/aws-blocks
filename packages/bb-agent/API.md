@@ -109,6 +109,7 @@ export interface AgentResult {
 
 // @public (undocumented)
 export interface AgentStreamChunk {
+    dispatchId?: string;
     error?: string;
     errorName?: string;
     // (undocumented)
@@ -152,6 +153,7 @@ export interface AgentTurnPayload<TContext = DefaultToolContext> {
     channelId: string;
     context?: TContext;
     conversationId?: string;
+    dispatchId?: string;
     interruptResponses?: Array<{
         interruptId: string;
         response: string;

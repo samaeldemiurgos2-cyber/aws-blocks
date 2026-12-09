@@ -121,6 +121,7 @@ export class Agent<TContext = DefaultToolContext> extends AgentBase<TContext> {
 			userId: payload.userId,
 			interruptResponses: payload.interruptResponses,
 			context: payload.context,
+			dispatchId: payload.dispatchId,
 		};
 		await this._agentCore.send(
 			new InvokeAgentRuntimeCommand({
