@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -54,8 +54,15 @@ void describe('getProjectPackageInfo', () => {
     assert.strictEqual(projectHasPackage('@nuxt/not-installed', app), false);
   });
 
-  void it('looks up a package nobody installed without logging an error', () => {
-    const logged = mock.method(console, 'error', () => undefined);
+  void it('looks up a package nobody installed without writing to stderr', () => {
+    // console.error also ends in process.stderr.write, so this catches a
+    // resolver that prints directly as well as one that logs.
+    const written: string[] = [];
+    const originalWrite = process.stderr.write;
+    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+      written.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
     try {
       assert.strictEqual(
         getProjectPackageInfo('@opennextjs/not-installed', app),
@@ -65,9 +72,9 @@ void describe('getProjectPackageInfo', () => {
         projectHasPackage('@opennextjs/not-installed', app),
         false,
       );
-      assert.strictEqual(logged.mock.callCount(), 0);
     } finally {
-      logged.mock.restore();
+      process.stderr.write = originalWrite;
     }
+    assert.deepStrictEqual(written, []);
   });
 });
