@@ -76,7 +76,7 @@ function devOrigin(appDir) {
 }
 
 async function main() {
-  // ── Local registry (node.exe + tsx loader — no shim needed) ──────────────
+  // ── Local registry (node.exe --experimental-strip-types, no shim needed) ─
   await startRegistry({ root: ROOT, registryUrl: REGISTRY, children });
   console.log('Local registry is up.');
 

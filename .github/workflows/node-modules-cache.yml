@@ -1,0 +1,41 @@
+name: node_modules cache
+
+# Saves node_modules on main under the key .github/actions/npm-install builds
+# (lockfile, .npmrc, package.json files, Node version, OS and CPU), so PR Checks jobs
+# restore it instead of running npm ci. A cache saved on the default branch is
+# readable from every PR; one a PR saves is readable only from that PR, so PRs
+# never save. Runs on every push: when the entry for this key already exists
+# it is only looked up (seconds), and when it was evicted it is saved again.
+
+# The schedule saves it again when it was evicted while main had no pushes.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-modules-cache-${{ github.ref }}
+  # A newer push cancels a running save; a scheduled run queues behind it.
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  save:
+    name: Save node_modules
+    # A dispatch on another branch would save an entry that branch's PRs read.
+    if: github.ref == 'refs/heads/main'
+    # The runner PR Checks restores it on (the key includes the OS and CPU).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/npm-install
+        with:
+          save: 'true'

@@ -196,17 +196,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
       # Pin a fixed CDK Blocks CLI telemetry installation ID for CI e2e runs so this
       # traffic is consistent and identifiable (and can be excluded from product
       # usage metrics).
       - uses: ./.github/actions/seed-telemetry-id
 
-      - run: npm ci
+      # node_modules from main's cache for this lockfile and these manifests, or
+      # npm ci on a miss (.github/actions/npm-install).
+      - uses: ./.github/actions/npm-install
       - run: npm run build:e2e
 
       # This leg's account: the PR's, moved by the leg's account-offset.

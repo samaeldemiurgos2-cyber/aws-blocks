@@ -84,12 +84,13 @@ jobs:
       contents: read
       id-token: write  # assumes the AWS role below
     name: E2E Sandbox
-    # No build-and-test-local edge on purpose, here and in the other AWS E2E jobs
-    # below: they run their own npm ci and build and use none of its outputs, so
-    # they start as soon as detect-changes finishes.
+    # No build-and-test-local edge on purpose, here and in the other AWS E2E
+    # deploy jobs below: they install (node_modules from main's cache) and build
+    # themselves and use none of its outputs, so they start as soon as
+    # detect-changes finishes.
     # "Build, Unit Tests, E2E Local" is a required check itself, so a red unit
     # job still blocks merge. Trade-off: AWS deploys also run when unit tests
-    # fail. The Templates jobs keep the edge because they download its
+    # fail. The Templates jobs (pr-checks.yml) need local-build instead, for its
     # dist-registry artifact.
     needs: [detect-changes]
     # Required check: see "Check that Detect Changes succeeded" below. Only
@@ -134,17 +135,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
       # Pin a fixed CDK Blocks CLI telemetry installation ID for CI e2e runs so this
       # traffic is consistent and identifiable (and can be excluded from product
       # usage metrics).
       - uses: ./.github/actions/seed-telemetry-id
 
-      - run: npm ci
+      # node_modules from main's cache for this lockfile and these manifests, or
+      # npm ci on a miss (.github/actions/npm-install).
+      - uses: ./.github/actions/npm-install
       # build:e2e leaves out the scaffolders and the admin UI, which no deploy
       # uses. The AWS E2E jobs below build the same way, except Telemetry E2E,
       # which runs the scaffolder.
@@ -238,17 +236,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
       # Pin a fixed CDK Blocks CLI telemetry installation ID for CI e2e runs so this
       # traffic is consistent and identifiable (and can be excluded from product
       # usage metrics).
       - uses: ./.github/actions/seed-telemetry-id
 
-      - run: npm ci
+      # node_modules from main's cache for this lockfile and these manifests, or
+      # npm ci on a miss (.github/actions/npm-install).
+      - uses: ./.github/actions/npm-install
       - run: npm run build:e2e
 
       - name: Configure AWS credentials
@@ -321,17 +316,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
       # Pin a fixed CDK Blocks CLI telemetry installation ID for CI e2e runs so this
       # traffic is consistent and identifiable (and can be excluded from product
       # usage metrics).
       - uses: ./.github/actions/seed-telemetry-id
 
-      - run: npm ci
+      # node_modules from main's cache for this lockfile and these manifests, or
+      # npm ci on a miss (.github/actions/npm-install).
+      - uses: ./.github/actions/npm-install
       - run: npm run build:e2e
 
       - name: Configure AWS credentials
@@ -409,17 +401,14 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
       # Pin a fixed CDK Blocks CLI telemetry installation ID for CI e2e runs so this
       # traffic is consistent and identifiable (and can be excluded from product
       # usage metrics).
       - uses: ./.github/actions/seed-telemetry-id
 
-      - run: npm ci
+      # node_modules from main's cache for this lockfile and these manifests, or
+      # npm ci on a miss (.github/actions/npm-install).
+      - uses: ./.github/actions/npm-install
       - run: npm run build:e2e
 
       - name: Install pg_dump 18 (for the run-all baseline E2E)
@@ -488,12 +477,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: '.nvmrc'
-          cache: npm
-
-      - run: npm ci
+      # node_modules from main's cache for this lockfile and these manifests, or
+      # npm ci on a miss (.github/actions/npm-install).
+      - uses: ./.github/actions/npm-install
 
       - run: npm run build
 
