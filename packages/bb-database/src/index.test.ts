@@ -67,6 +67,53 @@ describe('Database (owned DSQL cluster)', () => {
 		);
 	});
 
+	// PGlite has one session, so a transaction that opens while another is open waits for it; neither one's
+	// COMMIT or ROLLBACK may end the other.
+	for (const [name, aFails, bFails, kept] of [
+		['a rollback does not undo a transaction that commits meanwhile', true, false, ['B']],
+		['a rollback does not turn an overlapping commit into a lost write', false, true, ['A']],
+	] as const) {
+		test(`overlapping transactions: ${name}`, async () => {
+			const db = owned({ '001.sql': 'CREATE TABLE items (id TEXT PRIMARY KEY);' });
+			let release!: () => void;
+			const released = new Promise<void>((resolve) => (release = resolve));
+			let aInserted!: () => void;
+			const inserted = new Promise<void>((resolve) => (aInserted = resolve));
+			const settle = (p: Promise<unknown>) =>
+				p.then(
+					() => 'committed',
+					() => 'rejected',
+				);
+			const a = settle(
+				db.transaction(async (tx) => {
+					await tx.execute(sql`INSERT INTO items (id) VALUES (${'A'})`);
+					aInserted();
+					await released;
+					if (aFails) throw new Error('A');
+				}),
+			);
+			await inserted;
+			const b = settle(
+				db.transaction(async (tx) => {
+					await tx.execute(sql`INSERT INTO items (id) VALUES (${'B'})`);
+					if (bFails) throw new Error('B');
+				}),
+			);
+			// B queues behind A; give it the chance to run while A is open before A ends.
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			assert.strictEqual(await Promise.race([b, Promise.resolve('pending')]), 'pending', 'B waits for A');
+			release();
+			assert.deepStrictEqual(await Promise.all([a, b]), [
+				aFails ? 'rejected' : 'committed',
+				bFails ? 'rejected' : 'committed',
+			]);
+			assert.deepStrictEqual(
+				(await db.query<{ id: string }>(sql`SELECT id FROM items ORDER BY id`)).map((r) => r.id),
+				kept,
+			);
+		});
+	}
+
 	test('a result schema types and validates rows', async () => {
 		const db = owned({ '001.sql': 'CREATE TABLE t (id TEXT PRIMARY KEY, n INTEGER NOT NULL);' });
 		await db.execute(sql`INSERT INTO t VALUES (${'a'}, ${1}), (${'b'}, ${2})`);
