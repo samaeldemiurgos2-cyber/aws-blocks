@@ -318,6 +318,8 @@ With npm, put positional arguments directly after the task name. Use `--` before
 
 ```bash
 npm run help deploy                         # help for one task
+npm run help docs:api                       # help for a documentation task
+npm run docs:search -- --help               # search options, without a search term
 npm run docs Auth KVStore                   # two positional names
 npm run docs Auth -- --section "which option"
 npm run dev -- --port 4000

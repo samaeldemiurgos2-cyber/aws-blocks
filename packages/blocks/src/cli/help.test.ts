@@ -133,6 +133,22 @@ describe('command help', () => {
 		assert.match(unknown.stderr, /Did you mean "deploy"\?/);
 	});
 
+	for (const argv of [
+		['--help', 'docs:api'],
+		['--help', 'docs:search'],
+		['docs', '--search', '--help'],
+		['docs', '--search', '-h'],
+	]) {
+		it(`shows docs help for ${argv.join(' ')}`, async () => {
+			const run = await runCli(argv, { cwd: fixtureApp() });
+			assert.strictEqual(run.code, 0, run.stderr);
+			assert.match(run.stdout, /^Usage: npm run docs\b/m);
+			assert.match(run.stdout, /--search/);
+			assert.strictEqual(run.stderr, '');
+			assert.strictEqual(run.spawned.length, 0);
+		});
+	}
+
 	it('prints only the version for --version after a command, and never runs it', async () => {
 		const cwd = fixtureApp();
 		for (const argv of [

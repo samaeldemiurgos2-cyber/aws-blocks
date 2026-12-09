@@ -1405,6 +1405,27 @@ describe('npm run docs --output json', () => {
 });
 
 describe('npm run docs through the CLI', () => {
+	it('runs a docs:search query with a search term', async () => {
+		const run = await runCli(['docs', '--search', 'ConditionalCheckFailed', '--output', 'json'], { cwd: tmpdir() });
+		assert.strictEqual(run.code, 0, run.stderr);
+		const result = JSON.parse(run.stdout);
+		assert.strictEqual(result.term, 'ConditionalCheckFailed');
+		assert.ok(result.hits.length > 0);
+		assert.match(result.hits[0].text, /ConditionalCheckFailed/i);
+	});
+
+	it('searches for an explicit --help term instead of showing help', async () => {
+		const run = await runCli(['docs', '--search=--help', '--output', 'json'], { cwd: tmpdir() });
+		assert.strictEqual(run.code, 0, run.stderr);
+		assert.strictEqual(JSON.parse(run.stdout).term, '--help');
+	});
+
+	it('still requires a term for docs:search when help was not requested', async () => {
+		const run = await runCli(['docs', '--search'], { cwd: tmpdir() });
+		assert.strictEqual(run.code, ExitCode.Usage);
+		assert.match(run.stderr, /option --search needs a value/);
+	});
+
 	it('prints the shipped docs from any directory as Markdown, when text is requested on a pipe', async () => {
 		const run = await runCli(['docs', '--output', 'text', 'KVStore', '--api'], { cwd: tmpdir() });
 		assert.strictEqual(run.code, 0, run.stderr);

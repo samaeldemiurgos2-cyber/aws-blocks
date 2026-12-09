@@ -748,6 +748,8 @@ export const ALIASES: readonly AliasSpec[] = [
 	{ name: ['sandbox:destroy'], target: ['sandbox', 'destroy'] },
 	{ name: ['sandbox:console'], target: ['sandbox', 'console'] },
 	{ name: ['console'], target: ['sandbox', 'console'] },
+	{ name: ['docs:api'], target: ['docs'], args: ['--api'] },
+	{ name: ['docs:search'], target: ['docs'], args: ['--search'] },
 	{ name: ['typegen'], target: ['generate', 'types'] },
 	{ name: ['generate-client'], target: ['generate', 'client'] },
 	{ name: ['spec'], target: ['generate', 'spec'] },

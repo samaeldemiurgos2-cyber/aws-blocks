@@ -314,9 +314,16 @@ function parseCommandArgs(
 			continue;
 		}
 		const spec = scope.specs.find((s) => s.name === token.name);
-		if (spec?.grepHabits && !token.inlineValue && token.value !== undefined && GREP_FLAG.test(token.value)) {
-			pending = token;
-			continue;
+		if (spec?.grepHabits && !token.inlineValue) {
+			// The docs:search script supplies --search, even when the caller just wants help.
+			if (token.value === '--help' || token.value === '-h' || (token.value === undefined && values.help === true)) {
+				values.help = true;
+				continue;
+			}
+			if (token.value !== undefined && GREP_FLAG.test(token.value)) {
+				pending = token;
+				continue;
+			}
 		}
 		applyOption(token, args[token.index], scope, values);
 	}
