@@ -17,7 +17,10 @@
 import { request as httpsRequest } from 'node:https';
 import { request as httpRequest } from 'node:http';
 
-const TIMEOUT_MS = 500;
+// Socket timeout for the request. In this fresh process it also covers the DNS
+// lookup and the TCP and TLS handshakes, so it must leave room for a slow
+// network. The CLI never waits for it: the worker is detached and unref'd.
+const TIMEOUT_MS = 3000;
 const debug = (process.env.NODE_DEBUG || '').includes('blocks-telemetry');
 
 const endpoint = process.argv[2];

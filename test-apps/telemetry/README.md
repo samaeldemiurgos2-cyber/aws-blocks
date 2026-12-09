@@ -111,6 +111,7 @@ random ID, and asserts it was created correctly.
 - **Environment metadata**: nodeVersion, os, ci fields validated.
 - **CDK opt-out**: `CDK_DISABLE_CLI_TELEMETRY=1` or `true` disables telemetry, as does
   `cli-telemetry: false` in the app's `cdk.context.json`. Setting the environment variable to `0` leaves telemetry on.
+  A disabled command must log no send at all, and no send worker may run.
 
 ## Design
 
@@ -118,4 +119,15 @@ Tests exercise real CLI commands.
 
 The `--telemetry-file` flag captures the event payload to disk for structure
 assertions, while `NODE_DEBUG=blocks-telemetry` stderr output verifies actual
-delivery to the telemetry endpoint (`sent (status=200)`).
+delivery to the telemetry endpoint. Each command case requires
+`sent (status=200)` from the send worker. A `timed out`, a network `error:` or
+any other status fails the case. The worker waits up to 3 seconds for an answer,
+and that time also covers the DNS lookup and the TCP and TLS handshakes, so a
+timeout can mean the event never reached the endpoint.
+
+Each opt-out case requires that nothing was sent: the CLI logs no
+`sending event to …` line, and no send worker logs an outcome (`sent`,
+`timed out` or `error:`).
+
+The commands send to `BLOCKS_TELEMETRY_ENDPOINT` when it is set, so a local run
+can point them at a local HTTP server instead of the real endpoint.

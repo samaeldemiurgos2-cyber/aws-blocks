@@ -54,8 +54,9 @@ export function classifyError(error: unknown): { code: string; phase: string } {
  * Wrap a CLI command function with telemetry tracking.
  *
  * Measures wall-clock duration, classifies errors, and sends a single telemetry event
- * after the command completes (success or failure). The telemetry send is fire-and-forget
- * and bounded by a 500ms timeout — it will never delay the command or affect its exit code.
+ * after the command completes (success or failure). The telemetry send is fire-and-forget:
+ * a detached worker process waits up to 3 seconds for an answer, so it never delays the
+ * command or affects its exit code.
  *
  * When the user has opted out of CDK CLI telemetry, which is the only opt-out
  * ({@link isTelemetryEnabled}), the function is executed directly and nothing is sent.

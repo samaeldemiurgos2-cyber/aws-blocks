@@ -51,7 +51,12 @@ const BLOCKS_TASK = ['--input-type=module', '-e', "import 'aws-cdk-blocks/run'",
 const PINNED_INSTALLATION_ID = '00000000-0000-0000-0000-000000000e2e';
 const PINNED_PROJECT_ID = '00000000-0000-0000-0000-0000000e2e57';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The collector answered and accepted the event. */
 const SENT_REGEX = /BLOCKS-TELEMETRY: sent \(status=200\)/;
+/** The CLI handed an event to the send worker (core's client.ts `sendEvent`, before it spawns the worker). */
+const SEND_ATTEMPT_REGEX = /BLOCKS-TELEMETRY \d+: sending event to \S+ \(\d+ bytes\)/;
+/** The send worker finished: the collector answered, the request timed out, or it failed. */
+const SEND_OUTCOME_REGEX = /BLOCKS-TELEMETRY: (?:sent \(status=\d+\)|timed out|error: [^\n]*)/;
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -286,14 +291,23 @@ function readTelemetryFile(filePath: string): TelemetryPayload {
   return Array.isArray(parsed) ? parsed[0] : parsed;
 }
 
-/** Assert that the event was delivered to the real endpoint. */
+/**
+ * Assert that the event was delivered to the real endpoint: the send worker
+ * logged `sent (status=200)`.
+ *
+ * A `timed out` fails here. The worker's socket timeout (TIMEOUT_MS in core's
+ * telemetry-send-worker.ts) also covers the DNS lookup and the TCP and TLS
+ * handshakes, so a timeout can mean nothing reached the endpoint at all.
+ */
 function assertDelivered(stderr: string, description = ''): void {
   assert.match(stderr, SENT_REGEX, `Telemetry should be delivered to endpoint. ${description}\nstderr: ${stderr.slice(-500)}`);
 }
 
-/** Assert that the event was NOT delivered (disabled). */
-function assertNotDelivered(stderr: string): void {
-  assert.doesNotMatch(stderr, SENT_REGEX, 'Telemetry should NOT be delivered when disabled');
+/** Assert that the command sent nothing: it logged no send, and no send worker ran. */
+function assertNotSent(stderr: string): void {
+  const context = `\nstderr: ${stderr.slice(-500)}`;
+  assert.doesNotMatch(stderr, SEND_ATTEMPT_REGEX, `Telemetry should NOT be sent when disabled.${context}`);
+  assert.doesNotMatch(stderr, SEND_OUTCOME_REGEX, `No telemetry send worker should run when disabled.${context}`);
 }
 
 // --- AWS lifecycle groups ---------------------------------------------------
@@ -886,7 +900,7 @@ function localCommandSuites(): void {
 
       assert.match(result.stdout, /local server running on/, 'dev server must have started — an absent telemetry file proves nothing otherwise');
       assert.ok(!(await waitForFile(telemetryFile, 2_000)), '--telemetry-file must not write when telemetry is disabled');
-      assertNotDelivered(result.stderr);
+      assertNotSent(result.stderr);
     });
 
     test("cdk.context.json cli-telemetry=false prevents telemetry", async () => {
@@ -907,7 +921,7 @@ function localCommandSuites(): void {
 
         assert.match(result.stdout, /local server running on/, 'dev server must have started — an absent telemetry file proves nothing otherwise');
         assert.ok(!(await waitForFile(telemetryFile, 2_000)), '--telemetry-file must not write when telemetry is disabled');
-        assertNotDelivered(result.stderr);
+        assertNotSent(result.stderr);
       } finally {
         if (original !== null) writeFileSync(contextFile, original);
         else rmSync(contextFile, { force: true });
@@ -931,7 +945,7 @@ function localCommandSuites(): void {
 
       assert.match(result.stdout, /local server running on/, 'dev server must have started — an absent telemetry file proves nothing otherwise');
       assert.ok(!(await waitForFile(telemetryFile, 2_000)), '--telemetry-file must not write when telemetry is disabled');
-      assertNotDelivered(result.stderr);
+      assertNotSent(result.stderr);
     });
 
     test('CDK_DISABLE_CLI_TELEMETRY=0 does NOT disable', async () => {
@@ -1186,7 +1200,7 @@ function localCommandSuites(): void {
 
       assert.match(result.stdout, /local server running on/, 'dev server must have started — an absent telemetry file proves nothing otherwise');
       assert.ok(!(await waitForFile(telemetryFile, 3_000)), '--telemetry-file must not write when telemetry is disabled');
-      assertNotDelivered(result.stderr);
+      assertNotSent(result.stderr);
     });
 
     test('projectId persists across runs from same project', async () => {
