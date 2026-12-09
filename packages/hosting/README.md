@@ -259,7 +259,7 @@ included. Per status:
 | Status | Response |
 |---|---|
 | 500 | Usually the server's own response (an API route's JSON error, the framework's error page). A 500 that API Gateway answers in front of the server passes through as well: when Lambda rejects the invocation (for example because the function is throttled), the client gets the gateway's `{"message": "Internal server error"}` JSON. With `errorPages.serverError`, that page instead, on every path |
-| 501, 503 | The server's own response. A 503 that CloudFront generates itself (a CloudFront Function or Lambda@Edge execution error or limit, on the router, the middleware or a `runtime: 'edge'` route) carries CloudFront's default error body |
+| 501, 503 | The server's own response. A 503 that CloudFront generates itself (a CloudFront Function or Lambda@Edge execution error or limit, on the router, the middleware or a `runtime: 'edge'` route) carries CloudFront's default error body. The router's own 503 while its route table hasn't reached the edge has no body (below) |
 | 502, 504 | The built-in "Service Temporarily Unavailable" page, which CloudFront also uses when the server function fails, returns an invalid response or times out. A 502 or 504 body that the server or the backend sends itself is replaced too, for example the backend's `HandlerTimeoutError` RPC response, which then reaches the client without its name |
 
 The error caching minimum TTL is 0 for all of these statuses, so a response
@@ -268,6 +268,16 @@ without caching headers is not cached. A response that sets `max-age`,
 under [SSR caching & cache-key credentials](#ssr-caching--cache-key-credentials)).
 An app without a server maps 500, 502, 503 and 504 to `errorPages.serverError`
 when it sets one.
+
+Until the router's route table has reached an edge location, or when the edge
+can't read it, the CloudFront door's router answers
+the requests it routes with an empty `503 Service Unavailable`, `Cache-Control: no-store`
+and `Retry-After: 5`, with or without a server. CloudFront doesn't cache that
+response and doesn't replace it with an error page, so the site serves
+normally as soon as the routes arrive. On a site's first deploy this lasts for
+tens of seconds after the distribution starts serving: the deploy writes the
+route table to the CloudFront KeyValueStore last, and CloudFront then takes a
+few seconds to copy it to every edge location.
 
 Through `Hosting` (`@aws-cdk-blocks/core`), `errorPages` is not used when the
 framework build ships error pages of its own (for example an Astro or
