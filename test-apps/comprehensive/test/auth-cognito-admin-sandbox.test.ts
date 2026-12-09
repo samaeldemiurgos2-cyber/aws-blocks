@@ -13,9 +13,9 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { isBlocksError } from '@aws-cdk-blocks/core';
 import type { api as apiType } from 'cdk-blocks';
+import { pollForCognitoRead } from './poll-for-cognito-read.js';
 import { getTestSupport } from './test-support.js';
 
 const ENV = process.env.BLOCKS_TEST_ENV || 'local';
@@ -28,6 +28,20 @@ function uniqueUser() {
 }
 
 const PW = 'AdminE2e!1';
+
+/**
+ * `authCRequireRole(role)` as a read a poll can wait on: the user when the
+ * guard passes, `null` when it answers 403 `NotAuthorizedException`. Any other
+ * error is a real failure and propagates.
+ */
+async function roleCheck(api: typeof apiType, role: Parameters<typeof apiType.authCRequireRole>[0]) {
+	try {
+		return await api.authCRequireRole(role);
+	} catch (e) {
+		if (isBlocksError(e, 'NotAuthorizedException')) return null;
+		throw e;
+	}
+}
 
 export function authCognitoAdminTests(getApi: () => typeof apiType) {
 	describe('Auth admin surface — authC (sandbox)', { skip: !isSandbox && 'sandbox not deployed' }, () => {
@@ -53,12 +67,18 @@ export function authCognitoAdminTests(getApi: () => typeof apiType) {
 			await admin.authCAdminCreateUser(secret, u, PW);
 			await admin.authCAdminSetPassword(secret, u, PW);
 
+			// A membership read can lag the grant for a moment, so every read after
+			// a group change in this suite polls (see ./poll-for-cognito-read.ts).
 			await admin.authCAdminAddToGroup(secret, u, 'admins');
-			const groups = await admin.authCAdminListGroupsForUser(secret, u);
+			const groups = await pollForCognitoRead(
+				() => admin.authCAdminListGroupsForUser(secret, u),
+				(g) => g.includes('admins'),
+			);
 			assert.ok(groups.includes('admins'), `expected admins in ${JSON.stringify(groups)}`);
 
 			await api.authCSignIn(u, PW); // fresh sign-in → claim carries the group
-			const user = await api.authCRequireRole('admins');
+			const user = await pollForCognitoRead(() => roleCheck(api, 'admins'), (r) => r !== null);
+			assert.ok(user, 'requireRole(admins) still answered 403 after the grant');
 			assert.strictEqual(user.username, u);
 
 			await admin.authCAdminDeleteUser(secret, u);
@@ -82,19 +102,23 @@ export function authCognitoAdminTests(getApi: () => typeof apiType) {
 			// Grant membership on the already-signed-in session. requireRole reads
 			// AdminListGroupsForUser live, so it must pass with NO re-login — this is
 			// the fix (previously the stale cognito:groups claim kept returning 403).
+			// The live read itself can lag the grant for a moment, hence the poll.
 			await admin.authCAdminAddToGroup(secret, u, 'admins');
-			const granted = await api.authCRequireRole('admins');
+			const granted = await pollForCognitoRead(() => roleCheck(api, 'admins'), (r) => r !== null);
+			assert.ok(granted, 'requireRole(admins) still answered 403 after the grant');
 			assert.strictEqual(granted.username, u);
 			assert.ok(granted.groups.includes('admins'), `returned groups reflect the live read: ${JSON.stringify(granted.groups)}`);
 
-			// Revoke on the same live session — access must drop immediately, again
-			// with no re-login (the stale claim would still say 'admins').
+			// Revoke on the same live session — access must drop with no re-login
+			// (the stale claim would still say 'admins'), once the live read reflects
+			// the removal. The budget is tight on purpose: the lag CI has seen is
+			// under a second, and a longer wait would hide a cache that keeps a
+			// removed role for several seconds.
 			await admin.authCAdminRemoveFromGroup(secret, u, 'admins');
-			await assert.rejects(
-				() => api.authCRequireRole('admins'),
-				(e: unknown) => isBlocksError(e, 'NotAuthorizedException'),
-				'removal must lock the live session out immediately',
-			);
+			const revoked = await pollForCognitoRead(() => roleCheck(api, 'admins'), (r) => r === null, {
+				maxMs: 3000,
+			});
+			assert.strictEqual(revoked, null, 'removal must lock the live session out without a re-login');
 
 			await admin.authCAdminDeleteUser(secret, u);
 		});
@@ -107,7 +131,9 @@ export function authCognitoAdminTests(getApi: () => typeof apiType) {
 			await admin.authCAdminSetPassword(secret, u, PW);
 			await admin.authCAdminAddToGroup(secret, u, 'admins');
 			await api.authCSignIn(u, PW);
-			assert.strictEqual((await api.authCRequireRole('admins')).username, u);
+			const member = await pollForCognitoRead(() => roleCheck(api, 'admins'), (r) => r !== null);
+			assert.ok(member, 'requireRole(admins) still answered 403 after the grant');
+			assert.strictEqual(member.username, u);
 
 			// Delete the user out from under the live session. deleteUser does NOT
 			// revoke the CDK Blocks session, so requireAuth still succeeds off the record,
@@ -185,7 +211,10 @@ export function authCognitoAdminTests(getApi: () => typeof apiType) {
 			await admin.authCAdminCreateUserWithDept(secret, u, PW, 'engineering');
 			await admin.authCAdminAddToGroup(secret, u, 'admins');
 
-			const got = await admin.authCAdminGetUser(secret, u);
+			const got = await pollForCognitoRead(
+				() => admin.authCAdminGetUser(secret, u),
+				(g) => g?.groups.includes('admins') === true,
+			);
 			assert.ok(got, 'expected a user');
 			assert.strictEqual(got.username, u);
 			assert.strictEqual(got.department, 'engineering');
@@ -209,14 +238,12 @@ export function authCognitoAdminTests(getApi: () => typeof apiType) {
 			// of exercising it live rather than in the in-memory mock.
 			// ListUsers is eventually consistent (its API reference says so), and CI
 			// has seen a scan right after the two creates return only the first
-			// user. So re-read for up to 10 s until both show, then assert on the
-			// last result.
-			const scan = () => admin.authCAdminScan(secret, { attribute: 'username', match: 'startsWith', value: prefix });
-			let matched = await scan();
-			for (const deadline = Date.now() + 10_000; !(matched.includes(a) && matched.includes(b)) && Date.now() < deadline; ) {
-				await sleep(250);
-				matched = await scan();
-			}
+			// user. So re-read until both show (see ./poll-for-cognito-read.ts),
+			// then assert on the last result.
+			const matched = await pollForCognitoRead(
+				() => admin.authCAdminScan(secret, { attribute: 'username', match: 'startsWith', value: prefix }),
+				(m) => m.includes(a) && m.includes(b),
+			);
 			assert.ok(matched.includes(a) && matched.includes(b), `expected both seeded users, got ${JSON.stringify(matched)}`);
 
 			// A prefix that matches neither returns an empty (or non-matching) set.

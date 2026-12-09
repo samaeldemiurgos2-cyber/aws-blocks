@@ -122,6 +122,8 @@ A deployed `'cognito'` block flipped to `'builtin'` would drop its pool; the imm
 
 `requireRole` reads live groups through `NativeEngine.listGroups`: deduped per request on a `WeakMap` keyed by the request context (rejections evicted), the returned `groups` narrowed to the declared `users.groups`, and `UserNotFoundException` → 403 `NotAuthorized` (fail closed). Direct-federated users use their `groupsClaim` snapshot.
 
+A miss isn't retried, and a group change doesn't wait until it's visible. Cognito doesn't document read-after-write consistency for group membership, and an `AdminListGroupsForUser` sent a fraction of a second after a successful `AdminAddUserToGroup` has returned the old groups (rare, but seen in CI). Retrying a miss inside `requireRole` would double the admin-API calls on every legitimate 403, a path any signed-in user can drive, against Cognito's admin-API quota, which is low and shared by the account (the reason the read is deduped per request). Making `admin.addUserToGroup` poll until a read shows the change would cost a call per grant and still promise nothing about the next read. So a change takes effect on the first request Cognito answers with it (normally the next one), and a caller that writes and immediately reads back retries briefly.
+
 ### Password reset ends every session
 
 The session table is keyed by a random session id with no index by user, so a reset cannot find the user's rows without a full scan (what `admin.revokeUserSessions` does — fine for a privileged call, not for a public flow anyone with a code can drive). Instead, `Auth` compares each session's sign-in time with a per-user marker:
