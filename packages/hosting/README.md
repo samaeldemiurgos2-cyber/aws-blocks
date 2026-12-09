@@ -1872,7 +1872,7 @@ marker at synth, and there it accepts only `config()` or a plain string, never
 `IParameter` handle. The construct grants read through the handle and injects
 its locator, so `getSecret` / `getConfig` read it the same way.
 
-### Read — in your SSR / API / runtime code
+### Read — in your Hosting SSR / server code
 
 ```ts
 import { getSecret, getConfig } from '@aws-cdk-blocks/hosting';
@@ -1885,13 +1885,19 @@ const flags = await getConfig('FEATURE_FLAGS'); // SSM
   AWS.
 - Locally, put the value in `.env.local`. `npm run dev` and `npm run sandbox`
   load that file into the backend and do not load `.env`: with a value only
-  in `.env`, `getConfig` throws `no config reference found` and `getSecret`
-  throws `no secret reference found`.
+  in `.env`, both getters throw `no value found`.
 - Next.js SSR code under `next dev` also reads `.env`, because Next.js loads
   it.
 - On a deployed function the getter fetches and decrypts the value from its
   store and caches it for the life of the process, or for `cacheTtlSeconds`
   (a rotated value is then read without a redeploy).
+- Only the SSR/server functions Hosting deploys for your site get the store
+  locator and the read grant. The AWS CDK Blocks API backend
+  (`cdk-blocks/index.ts`) does not, and a sandbox does not deploy Hosting, so
+  there the getters see only `.env.local`. A static site has no Hosting
+  compute, so nothing reads the stored value. For a value your API code reads,
+  use the [`Secret`](../bb-secret/README.md) or
+  [`AppSetting`](../bb-app-setting/README.md) block.
 
 ### Type-safe keys (`hosting-typegen`)
 
