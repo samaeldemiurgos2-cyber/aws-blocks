@@ -14,7 +14,7 @@ import {
 	unlinkSync,
 	writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Scope } from './index.js';
 
 /** Building Block mock-data path relative to the project root. */
@@ -76,13 +76,14 @@ function entries(dir: string): string[] {
 
 /**
  * Keep staging outside the block data so an interrupted copy cannot show up
- * as an object in a FileBucket listing. Publish only the completed copy.
+ * as an object in a FileBucket listing. Use a short name independent of the
+ * destination basename, and publish only the completed copy.
  */
 function copyFileAtomically(source: string, target: string): void {
 	const stagingDir = join(process.cwd(), MOCK_DATA_DIR, '..', '.carry-staging');
 	mkdirSync(stagingDir, { recursive: true });
 	for (const dir of [stagingDir, dirname(target)]) {
-		const staged = join(dir, `${basename(target)}.${randomUUID()}.tmp`);
+		const staged = join(dir, `${randomUUID()}.tmp`);
 		try {
 			copyFileSync(source, staged);
 			try {

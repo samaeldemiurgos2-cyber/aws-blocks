@@ -63,6 +63,72 @@ describe('getMockDataDir', () => {
 		assert.ok(existsSync(join(LEGACY_MOCK_DATA_DIR, 'app-todos', 'store.json')));
 	});
 
+	void it('carries long FileBucket filenames and metadata without leaving staging files', () => {
+		const fullId = 'app-uploads';
+		const key = `${'x'.repeat(216)}.pdf`;
+		const metadata = '{"contentType":"application/pdf"}';
+		const legacy = join(project, LEGACY_MOCK_DATA_DIR, fullId);
+		mkdirSync(join(legacy, 'content'), { recursive: true });
+		mkdirSync(join(legacy, 'meta'), { recursive: true });
+		writeFileSync(join(legacy, 'content', key), 'file contents');
+		writeFileSync(join(legacy, 'meta', `${key}.json`), metadata);
+
+		const dir = getMockDataDir(scope(fullId));
+		assert.equal(readFileSync(join(dir, 'content', key), 'utf-8'), 'file contents');
+		assert.equal(readFileSync(join(dir, 'meta', `${key}.json`), 'utf-8'), metadata);
+		assert.deepStrictEqual(readdirSync(join(dir, 'content')), [key]);
+		assert.deepStrictEqual(readdirSync(join(dir, 'meta')), [`${key}.json`]);
+	});
+
+	void it('carries long names beside the target on EXDEV without replacing a concurrent write', () => {
+		const fullId = 'app-uploads';
+		const name = 'x'.repeat(255);
+		const concurrentName = 'y'.repeat(255);
+		const legacy = join(project, LEGACY_MOCK_DATA_DIR, fullId);
+		const target = join(project, MOCK_DATA_DIR, fullId);
+		const staging = join(project, MOCK_DATA_DIR, '..', '.carry-staging');
+		mkdirSync(legacy, { recursive: true });
+		writeFileSync(join(legacy, name), 'legacy copy');
+		writeFileSync(join(legacy, concurrentName), 'stale copy');
+
+		const moduleUrl = pathToFileURL(join(import.meta.dirname, 'mock-data.js')).href;
+		const child = spawnSync(
+			process.execPath,
+			[
+				'--input-type=module',
+				'-e',
+				`
+			import assert from 'node:assert/strict';
+			import fs from 'node:fs';
+			import { syncBuiltinESMExports } from 'node:module';
+			import { dirname } from 'node:path';
+			const link = fs.linkSync;
+			let fallbacks = 0;
+			fs.linkSync = (from, to) => {
+				if (dirname(from) === ${JSON.stringify(staging)}) {
+					fallbacks++;
+					throw Object.assign(new Error('different filesystem'), { code: 'EXDEV' });
+				}
+				if (to === ${JSON.stringify(join(target, concurrentName))}) {
+					fs.writeFileSync(to, 'concurrent write', { flag: 'wx' });
+				}
+				return link(from, to);
+			};
+			syncBuiltinESMExports();
+			const { getMockDataDir } = await import(${JSON.stringify(moduleUrl)});
+			getMockDataDir({ fullId: ${JSON.stringify(fullId)} });
+			assert.equal(fallbacks, 2);
+		`,
+			],
+			{ cwd: project, encoding: 'utf-8' },
+		);
+		assert.equal(child.status, 0, child.stderr);
+		assert.equal(readFileSync(join(target, name), 'utf-8'), 'legacy copy');
+		assert.equal(readFileSync(join(target, concurrentName), 'utf-8'), 'concurrent write');
+		assert.deepStrictEqual(readdirSync(target).sort(), [name, concurrentName]);
+		assert.deepStrictEqual(readdirSync(staging), []);
+	});
+
 	void it('carries a shared root file across even after a per-block call ran first', () => {
 		// The regression this exists for: a per-block call creates the data root as
 		// a side effect of `recursive: true`, so a carry-over gated on "did I just
@@ -75,7 +141,8 @@ describe('getMockDataDir', () => {
 
 	void it('never replaces what is already in the new location', () => {
 		seedLegacy();
-		const root = getMockDataDir(scope('app-todos'), { root: true });
+		const root = join(project, MOCK_DATA_DIR);
+		mkdirSync(root, { recursive: true });
 		writeFileSync(join(root, 'settings.json'), '{"keep":"me"}');
 		assert.equal(
 			readFileSync(join(getMockDataDir(scope('app-todos'), { root: true }), 'settings.json'), 'utf-8'),
