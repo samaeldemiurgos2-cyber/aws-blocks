@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Scope, registerSdkIdentifiers, blocksError } from '@aws-cdk-blocks/core';
-import { getMockDataDir, assertNotMockInDeployedEnv } from '@aws-cdk-blocks/core/bb-utils';
+import {
+	getMockDataDir,
+	assertNotMockInDeployedEnv,
+	readMockJsonObject,
+	writeMockFileAtomic,
+} from '@aws-cdk-blocks/core/bb-utils';
 import type { ScopeParent } from '@aws-cdk-blocks/core';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
-import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { AppSettingErrors } from './errors.js';
@@ -30,14 +34,15 @@ export { SECRETS_BULK_CONSTRUCT_ID } from './secrets-bulk.js';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+// The file holds every AppSetting AND Secret in the project (bb-secret reads and
+// writes the same map), so an unparseable file must never read as `{}`: the next
+// write would rewrite it with one key and drop the rest, including Auth's session
+// secret. readMockJsonObject throws MockDataFileError instead, naming the file,
+// and leaves it untouched.
 function readSettings(scope: Scope): { path: string; json: string; values: Record<string, unknown> } {
 	const path = join(getMockDataDir(scope, { root: true }), 'settings.json');
-	try {
-		const json = readFileSync(path, 'utf8');
-		return { path, json, values: JSON.parse(json) };
-	} catch {
-		return { path, json: '{}', values: {} };
-	}
+	const file = readMockJsonObject(path);
+	return file ? { path, json: file.text, values: file.value } : { path, json: '{}', values: {} };
 }
 
 // The input is already validated JSON. Find top-level member boundaries without
@@ -77,7 +82,8 @@ function writeSetting(path: string, json: string, id: string, serialized: string
 	const entries = splitSettings(json);
 	if (serialized !== undefined) entries.set(id, serialized);
 	const members = Array.from(entries, ([key, value]) => `  ${JSON.stringify(key)}: ${value}`);
-	writeFileSync(path, members.length === 0 ? '{}' : `{\n${members.join(',\n')}\n}`);
+	// Atomic, so a concurrent reader never sees a truncated file it would reject.
+	writeMockFileAtomic(path, members.length === 0 ? '{}' : `{\n${members.join(',\n')}\n}`);
 }
 
 // Uses core's prefixing `blocksError` (message prefixed with the error `name`).
@@ -144,6 +150,13 @@ export class AppSetting<T = string> extends Scope {
 	/** @internal Logger for internal operations. Defaults to error-level when not provided. */
 	protected log: ChildLogger;
 
+	/**
+	 * Locally, stores the initial value in `.cdk-blocks/local/data/settings.json`
+	 * when that file has no value for this setting yet.
+	 *
+	 * @throws {MockDataFileError} Locally, if `.cdk-blocks/local/data/settings.json` exists but is not
+	 *   a JSON object. The error names the file, which is left unchanged.
+	 */
 	constructor(scope: ScopeParent, id: string, options: AppSettingOptions<T>) {
 		super(id, { parent: scope, bbName: BB_NAME, bbVersion: BB_VERSION });
 		this.log = options?.logger ?? new Logger(this, 'logger', { level: 'error' });
@@ -182,6 +195,8 @@ export class AppSetting<T = string> extends Scope {
 	 * Returns the stored value from `.cdk-blocks/local/data/settings.json`.
 	 *
 	 * @returns The current value.
+	 * @throws {MockDataFileError} Locally, if `.cdk-blocks/local/data/settings.json` exists but is not
+	 *   a JSON object. The error names the file, which is left unchanged.
 	 *
 	 * @example
 	 * ```typescript
@@ -208,6 +223,8 @@ export class AppSetting<T = string> extends Scope {
 	 * @param value - The new value to store.
 	 * @throws {AppSettingErrors.ValidationFailed} If schema validation fails, the value has no JSON representation (e.g. `undefined`, a function, a bigint), or the value exceeds 4 KB.
 	 *   Also if a `secret: true` setting is given an empty string, which `get()` would refuse.
+	 * @throws {MockDataFileError} Locally, if `.cdk-blocks/local/data/settings.json` exists but is not
+	 *   a JSON object. Nothing is written, so the other settings in the file are kept.
 	 *
 	 * @example
 	 * ```typescript

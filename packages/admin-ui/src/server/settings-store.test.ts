@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -141,6 +141,18 @@ describe('readLocalSettings', () => {
 		writeLocalSetting(project, 'shop-flag', 'on');
 
 		assert.deepEqual([...readLocalSettings(project).entries()], [['shop-flag', 'on']]);
+	});
+
+	it('refuses to write over a corrupt file and leaves it unchanged', () => {
+		// The file holds every setting and secret, so writing one key over a
+		// file read as empty would drop all the others.
+		const project = makeProject('{"shop-other": "keep-me"');
+
+		assert.throws(() => writeLocalSetting(project, 'shop-flag', 'on'), /not a valid JSON object/);
+		assert.equal(
+			readFileSync(join(project, '.cdk-blocks/local/data/settings.json'), 'utf8'),
+			'{"shop-other": "keep-me"',
+		);
 	});
 
 	it('does not answer a corrupt new file with the pre-consolidation one', () => {

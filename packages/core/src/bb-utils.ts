@@ -13,6 +13,7 @@ export {
   MOCK_DATA_DIR,
   MockDataDirError,
 } from './common/mock-data.js';
+export { MockDataFileError, readMockJsonObject, writeMockFileAtomic } from './common/mock-json.js';
 export { assertNotMockInDeployedEnv } from './common/runtime-guard.js';
 export { API_NAMESPACE_DISCOVER, API_NAMESPACE_MARKER } from './api.js';
 export { EventSourceMapping } from './lambda-handler.js';

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import { isBlocksError, Scope } from '@aws-cdk-blocks/core';
@@ -299,6 +299,50 @@ describe('Secret (mock)', () => {
 			await writable(scope, 'beta').put('b');
 			const parsed = JSON.parse(readFileSync(SETTINGS, 'utf8'));
 			assert.deepStrictEqual(parsed, { 'test-app-alpha': 'a', 'test-app-beta': 'b' });
+		});
+
+		// settings.json holds every setting and secret, and the sidecar holds every
+		// secret's history; reading a corrupt file as `{}` let the next put() drop
+		// all other keys. A corrupt file must throw and stay unchanged.
+		test('put() on a corrupt settings.json throws and leaves it unchanged', async () => {
+			const secret = writable(freshScope(), 'api-key');
+			mkdirSync(BB_DATA, { recursive: true });
+			const corrupt = '{"test-app-other": "keep-me"';
+			writeFileSync(SETTINGS, corrupt);
+
+			await assert.rejects(() => secret.put('v1'), /is not valid JSON/);
+			await assert.rejects(() => secret.get(), /is not valid JSON/);
+			assert.strictEqual(readFileSync(SETTINGS, 'utf8'), corrupt);
+		});
+
+		test('put() on a corrupt secret-versions.json throws and leaves both files unchanged', async () => {
+			const scope = freshScope();
+			await writable(scope, 'alpha').put('a');
+			const settingsBefore = readFileSync(SETTINGS, 'utf8');
+			const versions = join(BB_DATA, 'secret-versions.json');
+			writeFileSync(versions, 'not json{{{');
+
+			await assert.rejects(() => writable(scope, 'beta').put('b'), /is not valid JSON/);
+			assert.strictEqual(readFileSync(versions, 'utf8'), 'not json{{{');
+			assert.strictEqual(readFileSync(SETTINGS, 'utf8'), settingsBefore);
+		});
+
+		test('a secret-versions.json with a non-list value throws MockDataFileError, not a TypeError', async () => {
+			const scope = freshScope();
+			await writable(scope, 'alpha').put('a');
+			const versions = join(BB_DATA, 'secret-versions.json');
+			const wrongShape = '{"test-app-alpha": "not-a-list"}';
+			writeFileSync(versions, wrongShape);
+
+			await assert.rejects(
+				() => new Secret(scope, 'alpha').listVersions(),
+				(e: unknown) =>
+					e instanceof Error &&
+					e.name === 'MockDataFileError' &&
+					/invalid version list for "test-app-alpha"/.test(e.message),
+			);
+			await assert.rejects(() => writable(scope, 'beta').put('b'), /invalid version list/);
+			assert.strictEqual(readFileSync(versions, 'utf8'), wrongShape);
 		});
 	});
 

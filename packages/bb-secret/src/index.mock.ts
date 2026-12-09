@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
 import { Logger } from '@aws-cdk-blocks/bb-logger';
 import type { ScopeParent } from '@aws-cdk-blocks/core';
 import { blocksError, registerSdkIdentifiers, Scope } from '@aws-cdk-blocks/core';
-import { assertNotMockInDeployedEnv, getMockDataDir } from '@aws-cdk-blocks/core/bb-utils';
+import {
+	assertNotMockInDeployedEnv,
+	getMockDataDir,
+	MockDataFileError,
+	readMockJsonObject,
+	writeMockFileAtomic,
+} from '@aws-cdk-blocks/core/bb-utils';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 import { SecretErrors } from './errors.js';
 import type { ExternalSecretRef, SecretOptions, SecretReadOptions, SecretVersion, SecretVersionInfo } from './types.js';
@@ -38,19 +43,27 @@ export type {
 // listVersions()) lives in a sidecar so the settings file stays a flat map.
 // Locally everything in `.cdk-blocks/local/data` is plaintext regardless (dev-only); deployed,
 // secrets live KMS-encrypted in Secrets Manager with real version history.
+//
+// An unparseable file must never read as `{}`: the next read-modify-write would
+// rewrite it with one key and drop every other setting and secret (including
+// Auth's session secret). readMockJsonObject (shared with bb-app-setting) throws
+// MockDataFileError instead, naming the file, and leaves it untouched.
+function readJsonObject(fp: string): Record<string, unknown> {
+	return readMockJsonObject(fp)?.value ?? {};
+}
+
+// Atomic (temp file + rename), so another process reading concurrently sees the
+// old or the new file, never a truncated one that readJsonObject would reject.
+function writeJsonAtomic(fp: string, data: unknown): void {
+	writeMockFileAtomic(fp, JSON.stringify(data, null, 2));
+}
+
 function readSettings(scope: Scope): Record<string, unknown> {
-	const fp = join(getMockDataDir(scope, { root: true }), 'settings.json');
-	if (!existsSync(fp)) return {};
-	try {
-		return JSON.parse(readFileSync(fp, 'utf8'));
-	} catch {
-		return {};
-	}
+	return readJsonObject(join(getMockDataDir(scope, { root: true }), 'settings.json'));
 }
 
 function writeSettings(scope: Scope, data: Record<string, unknown>): void {
-	const fp = join(getMockDataDir(scope, { root: true }), 'settings.json');
-	writeFileSync(fp, JSON.stringify(data, null, 2));
+	writeJsonAtomic(join(getMockDataDir(scope, { root: true }), 'settings.json'), data);
 }
 
 /** Internal mock version record — a public SecretVersionInfo plus the stored value. */
@@ -61,27 +74,28 @@ interface MockVersion extends SecretVersionInfo {
 /** Read the per-key version history sidecar (newest-first). */
 function readVersions(scope: Scope): Record<string, MockVersion[]> {
 	const fp = join(getMockDataDir(scope, { root: true }), 'secret-versions.json');
-	if (!existsSync(fp)) return {};
-	try {
-		const raw = JSON.parse(readFileSync(fp, 'utf8')) as Record<
-			string,
-			Array<Omit<MockVersion, 'createdDate'> & { createdDate: string }>
-		>;
-		// Revive createdDate strings into Date objects (createdDate is readonly, so
-		// rebuild each entry rather than mutating in place).
-		const out: Record<string, MockVersion[]> = {};
-		for (const [key, list] of Object.entries(raw)) {
-			out[key] = list.map((v) => ({ ...v, createdDate: new Date(v.createdDate) }));
+	// Same rule as settings.json: a corrupt sidecar throws rather than reading as
+	// empty, so the next put() cannot drop every other secret's history.
+	const raw = readJsonObject(fp) as Record<string, Array<Omit<MockVersion, 'createdDate'> & { createdDate: string }>>;
+	// Revive createdDate strings into Date objects (createdDate is readonly, so
+	// rebuild each entry rather than mutating in place).
+	const out: Record<string, MockVersion[]> = {};
+	for (const [key, list] of Object.entries(raw)) {
+		// A value that is not a list of version objects would otherwise fail below
+		// as a bare TypeError; report it like any other corrupt sidecar.
+		if (!Array.isArray(list) || list.some((v) => typeof v !== 'object' || v === null)) {
+			throw new MockDataFileError(
+				`Local data file ${fp} has an invalid version list for "${key}". ` +
+					'Fix or delete it; it was left unchanged so no data is lost.',
+			);
 		}
-		return out;
-	} catch {
-		return {};
+		out[key] = list.map((v) => ({ ...v, createdDate: new Date(v.createdDate) }));
 	}
+	return out;
 }
 
 function writeVersions(scope: Scope, data: Record<string, MockVersion[]>): void {
-	const fp = join(getMockDataDir(scope, { root: true }), 'secret-versions.json');
-	writeFileSync(fp, JSON.stringify(data, null, 2));
+	writeJsonAtomic(join(getMockDataDir(scope, { root: true }), 'secret-versions.json'), data);
 }
 
 /** Parse a legacy raw-string value, throwing ValidationFailed on malformed JSON. */
@@ -129,6 +143,9 @@ class SecretImpl<T = string> extends Scope {
 	 * @throws {SecretErrors.ValidationFailed} If a schema is configured and the value fails validation.
 	 *   Also, with or without a schema, if Secrets Manager would reject the value: a non-string
 	 *   without a schema, an empty string, or more than 65,536 UTF-8 bytes as stored.
+	 * @throws {MockDataFileError} Locally, if `.cdk-blocks/local/data/settings.json` or
+	 *   `secret-versions.json` exists but is not a JSON object. Nothing is written, so the
+	 *   other settings and secrets in those files are kept.
 	 *   The error message never contains the value or the schema library's issue text
 	 *   or the failing path, which a record schema takes from the value's keys; the
 	 *   original issues and path are on the non-enumerable `cause` for server-side logs.
@@ -186,10 +203,12 @@ class SecretImpl<T = string> extends Scope {
 		if (options?.generate === true && !this.external && !this.schema) {
 			const settings = readSettings(this);
 			if (!(this.storeKey in settings)) {
+				// Read the sidecar before writing, as put() does, so a corrupt one
+				// throws before settings.json changes.
+				const all = readVersions(this);
 				const seeded = generateMockValue();
 				settings[this.storeKey] = seeded;
 				writeSettings(this, settings);
-				const all = readVersions(this);
 				all[this.storeKey] = [
 					{ versionId: randomUUID(), stages: ['AWSCURRENT'], createdDate: new Date(), value: seeded },
 				];
@@ -211,10 +230,14 @@ class SecretImpl<T = string> extends Scope {
 	 * Returns `null` when the requested version has no value — reads never throw
 	 * for a missing value, so callers can use `null` for normal control flow
 	 * rather than try/catch. In particular `{ version: 'previous' }` returns
-	 * `null` until the secret has been changed at least once.
+	 * `null` until the secret has been changed at least once. Locally, a local data
+	 * file that cannot be read is not a missing value: it throws `MockDataFileError`.
 	 *
 	 * @param options - Optional read options; `version` selects which version.
 	 * @returns The secret value, or `null` if that version has not been set.
+	 * @throws {MockDataFileError} Locally, if `.cdk-blocks/local/data/settings.json` or
+	 *   `secret-versions.json` exists but is not a JSON object. The error names the file,
+	 *   which is left unchanged.
 	 * @throws {SecretErrors.ValidationFailed} If a schema is configured and the stored value is not valid JSON, or fails validation.
 	 *   The error message never contains the value or the schema library's issue text
 	 *   or the failing path, which a record schema takes from the value's keys; the
@@ -280,15 +303,18 @@ class SecretImpl<T = string> extends Scope {
 		// stores the value itself, not the serialized text.
 		serializeSecretValue(value, this.schema !== undefined);
 
-		// Live value in the shared settings file (human-editable via the route).
+		// Read both files before writing either, so a corrupt one throws before
+		// anything changes and a put() is never half-applied.
 		const settings = readSettings(this);
+		const all = readVersions(this);
+
+		// Live value in the shared settings file (human-editable via the route).
 		settings[this.storeKey] = value;
 		writeSettings(this, settings);
 
 		// Version history sidecar: prepend the new current, demote the old current
 		// to previous, keep at most 2 (current + previous) — mirroring the AWSCURRENT
 		// / AWSPREVIOUS labels AWS maintains.
-		const all = readVersions(this);
 		const prior = all[this.storeKey] ?? [];
 		const next: MockVersion[] = [
 			{ versionId: randomUUID(), stages: ['AWSCURRENT'], createdDate: new Date(), value },
@@ -309,6 +335,8 @@ class SecretImpl<T = string> extends Scope {
 	 * secret, but is intentionally not exposed here.
 	 *
 	 * @returns The versions, newest first (`stages` includes `'AWSCURRENT'` / `'AWSPREVIOUS'`).
+	 * @throws {MockDataFileError} Locally, if `.cdk-blocks/local/data/secret-versions.json` exists but
+	 *   is not a JSON object. The error names the file, which is left unchanged.
 	 */
 	async listVersions(): Promise<SecretVersionInfo[]> {
 		const history = readVersions(this)[this.storeKey] ?? [];

@@ -1144,7 +1144,12 @@ export type SettingWriteRefusal =
 	/** The stored version moved since the caller read it. */
 	| 'version-conflict'
 	/** The stage could not be reached or refused the call. */
-	| 'unreachable';
+	| 'unreachable'
+	/**
+	 * Local mode: the settings file exists but is not a JSON object, so it was
+	 * left unchanged rather than overwritten with only the edited key.
+	 */
+	| 'corrupt-local-file';
 
 /** PUT /api/v1/settings — one setting written, or refused with a reason. */
 export interface SettingWriteResponse {

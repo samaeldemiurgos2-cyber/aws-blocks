@@ -490,16 +490,72 @@ describe('Disk persistence', () => {
 		assert.strictEqual(content['root-diskcheck'], 'written');
 	});
 
-	test('corrupted settings.json falls back to initial value', async () => {
-		const setting = new AppSetting({ id: 'root' } as any, 'corrupt', {
-			name: '/app/corrupt',
-			value: 'fallback',
-		});
-		// Corrupt the shared settings file
-		const { writeFileSync } = await import('node:fs');
-		writeFileSync(join('.cdk-blocks/local/data', 'settings.json'), 'not valid json{{{');
+	// The file holds every setting and secret in the project, so a corrupt file
+	// must fail loudly and stay byte-for-byte unchanged. Reading it as `{}` let
+	// the next put() rewrite it with one key and drop the rest.
+	describe('corrupted settings.json', () => {
+		const filePath = join('.cdk-blocks/local/data', 'settings.json');
+		const CORRUPT = '{"root-other": "keep-me", "root-session-secret": "s3cr3t"';
 
-		assert.strictEqual(await setting.get(), 'fallback');
+		test('put() throws and leaves the file unchanged', async () => {
+			const setting = new AppSetting({ id: 'root' } as any, 'corrupt', {
+				name: '/app/corrupt',
+				value: 'fallback',
+			});
+			const { writeFileSync } = await import('node:fs');
+			writeFileSync(filePath, CORRUPT);
+
+			await assert.rejects(() => setting.put('new'), /is not valid JSON/);
+			assert.strictEqual(readFileSync(filePath, 'utf8'), CORRUPT);
+		});
+
+		test('get() throws instead of returning the initial value', async () => {
+			const setting = new AppSetting({ id: 'root' } as any, 'corrupt', {
+				name: '/app/corrupt',
+				value: 'fallback',
+			});
+			const { writeFileSync } = await import('node:fs');
+			writeFileSync(filePath, CORRUPT);
+
+			await assert.rejects(() => setting.get(), /is not valid JSON/);
+		});
+
+		test('constructing a new setting throws and leaves the file unchanged', async () => {
+			const { mkdirSync, writeFileSync } = await import('node:fs');
+			mkdirSync('.cdk-blocks/local/data', { recursive: true });
+			writeFileSync(filePath, CORRUPT);
+
+			assert.throws(
+				() => new AppSetting({ id: 'root' } as any, 'fresh', { name: '/app/fresh', value: 'x' }),
+				/is not valid JSON/,
+			);
+			assert.strictEqual(readFileSync(filePath, 'utf8'), CORRUPT);
+		});
+
+		test('valid JSON that is not an object is rejected the same way', async () => {
+			const setting = new AppSetting({ id: 'root' } as any, 'corrupt', {
+				name: '/app/corrupt',
+				value: 'fallback',
+			});
+			const { writeFileSync } = await import('node:fs');
+			writeFileSync(filePath, '["a"]');
+
+			await assert.rejects(() => setting.put('new'), /must contain a JSON object/);
+			assert.strictEqual(readFileSync(filePath, 'utf8'), '["a"]');
+		});
+
+		test('put() leaves no temp file behind', async () => {
+			const setting = new AppSetting({ id: 'root' } as any, 'atomic', {
+				name: '/app/atomic',
+				value: 'a',
+			});
+			await setting.put('b');
+			const { readdirSync } = await import('node:fs');
+			assert.deepStrictEqual(
+				readdirSync('.cdk-blocks/local/data').filter((f) => f.endsWith('.tmp')),
+				[],
+			);
+		});
 	});
 });
 
