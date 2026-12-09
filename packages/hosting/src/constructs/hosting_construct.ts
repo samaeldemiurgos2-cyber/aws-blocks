@@ -2710,6 +2710,22 @@ export class HostingConstruct extends Construct {
       }
     }
 
+    // ---- 12b-bis. No upload before the bucket can be emptied ----
+    // Every upload waits for the resource that empties the bucket (see
+    // `StorageConstruct.bucketAutoDelete`), so a failed deploy can roll back.
+    //
+    // On the CloudFront door the upload handler's role waits instead. A
+    // cancelled upload keeps running, so on a rollback CloudFormation deletes
+    // the handler and its role (about 20 seconds) before it empties the
+    // bucket. An upload that runs much longer can still leave objects behind.
+    // Only there: it delays the uploads of a first deploy by about 40 seconds,
+    // which only a distribution hides.
+    if (storage.bucketAutoDelete) {
+      for (const upload of buildAssetDeployments) {
+        (cdn ? upload.handlerRole : upload).node.addDependency(storage.bucketAutoDelete);
+      }
+    }
+
     // ---- 12c. Gate the build-id cutover on the asset uploads ----
     // Make the CloudFront build-id functions (viewer-request, and the
     // Next.js assetPrefix strip function) depend on every BucketDeployment

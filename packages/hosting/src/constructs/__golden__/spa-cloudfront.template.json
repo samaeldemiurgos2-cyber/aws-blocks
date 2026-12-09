@@ -269,7 +269,10 @@
           ],
           "Version": "2012-10-17"
         }
-      }
+      },
+      "DependsOn": [
+        "HostingStorageHostingBucketAutoDeleteObjectsCustomResourceD60AA129"
+      ]
     },
     "HostingStorageHostingBucketAutoDeleteObjectsCustomResourceD60AA129": {
       "Type": "Custom::S3AutoDeleteObjects",
@@ -285,10 +288,83 @@
         }
       },
       "DependsOn": [
-        "HostingStorageHostingBucketPolicy38862C88"
+        "HostingStorageHostingBucketAutoDeleteAccess33E76F7E"
       ],
       "UpdateReplacePolicy": "Delete",
       "DeletionPolicy": "Delete"
+    },
+    "HostingStorageHostingBucketAutoDeleteAccess33E76F7E": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": [
+                "s3:GetBucketTagging",
+                "s3:ListBucketVersions"
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "HostingStorageHostingBucket8A6503F0",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Action": [
+                "s3:DeleteObject",
+                "s3:DeleteObjectVersion"
+              ],
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    {
+                      "Fn::GetAtt": [
+                        "HostingStorageHostingBucket8A6503F0",
+                        "Arn"
+                      ]
+                    },
+                    "/*"
+                  ]
+                ]
+              }
+            }
+          ],
+          "Version": "2012-10-17"
+        },
+        "PolicyName": "HostingStorageHostingBucketAutoDeleteAccess33E76F7E",
+        "Roles": [
+          {
+            "Fn::Select": [
+              1,
+              {
+                "Fn::Split": [
+                  "/",
+                  {
+                    "Fn::Select": [
+                      5,
+                      {
+                        "Fn::Split": [
+                          ":",
+                          {
+                            "Fn::GetAtt": [
+                              "CustomS3AutoDeleteObjectsCustomResourceProviderRole3B1BD092",
+                              "Arn"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
     },
     "HostingStorageAccessLogBucketC56D2077": {
       "Type": "AWS::S3::Bucket",
@@ -1182,7 +1258,10 @@
             ]
           }
         ]
-      }
+      },
+      "DependsOn": [
+        "HostingStorageHostingBucketAutoDeleteObjectsCustomResourceD60AA129"
+      ]
     },
     "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C1024MiB1024MiBServiceRoleDefaultPolicy2360480C": {
       "Type": "AWS::IAM::Policy",
@@ -1276,7 +1355,10 @@
             "Ref": "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C1024MiB1024MiBServiceRoleBE855947"
           }
         ]
-      }
+      },
+      "DependsOn": [
+        "HostingStorageHostingBucketAutoDeleteObjectsCustomResourceD60AA129"
+      ]
     },
     "CustomCDKBucketDeployment8693BB64968944B69AAFB0CC9EB8756C1024MiB1024MiB6D9F8D19": {
       "Type": "AWS::Lambda::Function",

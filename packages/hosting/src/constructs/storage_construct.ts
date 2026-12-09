@@ -1,8 +1,9 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Construct } from 'constructs';
-import { Duration, RemovalPolicy } from 'aws-cdk-lib';
+import { Construct, type IConstruct } from 'constructs';
+import { CfnResource, type CustomResourceProviderBase, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
+import { Policy, PolicyStatement, Role } from 'aws-cdk-lib/aws-iam';
 import {
   BlockPublicAccess,
   Bucket,
@@ -38,6 +39,9 @@ export const DEFAULT_BUILD_RETENTION_DAYS = 30;
 export { BUILD_STATE_TAG_KEY, BUILD_STATE_SUPERSEDED } from './build_tags.js';
 /** Default retention for access logs */
 const DEFAULT_ACCESS_LOG_RETENTION_DAYS = 90;
+
+/** The resource type of aws-cdk-lib's `autoDeleteObjects`, handled by one provider per stack. */
+const AUTO_DELETE_OBJECTS_TYPE = 'Custom::S3AutoDeleteObjects';
 
 // ---- Public types ----
 
@@ -96,6 +100,12 @@ export type StorageConstructProps = {
  */
 export class StorageConstruct extends Construct {
   readonly bucket: Bucket;
+  /**
+   * The resource that empties the hosting bucket when CloudFormation deletes
+   * it. It needs only the bucket, so uploads can wait for it. Unset with
+   * `retainOnDelete`.
+   */
+  readonly bucketAutoDelete?: IConstruct;
   readonly accessLogBucket?: Bucket;
   /** Destination bucket for S3 inventory (3.3). Set when `inventoryEnabled`. */
   readonly inventoryBucket?: Bucket;
@@ -205,6 +215,46 @@ export class StorageConstruct extends Construct {
         })),
       ],
     });
+
+    // aws-cdk-lib's auto-delete resource waits for the bucket policy, which
+    // here names the CloudFront distribution, so it would be created long
+    // after the uploads fill the bucket and a rollback in between could not
+    // empty it. Give it its permissions through a policy on its provider's
+    // role and make it wait for that policy instead.
+    //
+    // Keep this one resource and its logical id: deleting a resource of this
+    // type empties the bucket, so adding a second one is unsafe on a stack
+    // whose update rolls back.
+    const autoDelete = this.bucket.node.tryFindChild('AutoDeleteObjectsCustomResource');
+    const autoDeleteResource = autoDelete?.node.defaultChild;
+    const provider: Partial<CustomResourceProviderBase> | undefined = Stack.of(this).node.tryFindChild(
+      `${AUTO_DELETE_OBJECTS_TYPE}CustomResourceProvider`,
+    );
+    if (autoDelete && CfnResource.isCfnResource(autoDeleteResource) && provider?.roleArn) {
+      // What the handler calls on a delete.
+      const access = new Policy(this, 'HostingBucketAutoDeleteAccess', {
+        roles: [Role.fromRoleArn(this, 'AutoDeleteRole', provider.roleArn)],
+        statements: [
+          new PolicyStatement({
+            actions: ['s3:GetBucketTagging', 's3:ListBucketVersions'],
+            resources: [this.bucket.bucketArn],
+          }),
+          new PolicyStatement({
+            actions: ['s3:DeleteObject', 's3:DeleteObjectVersion'],
+            resources: [this.bucket.arnForObjects('*')],
+          }),
+        ],
+      });
+      // aws-cdk-lib's dependency on the bucket policy can only be overridden.
+      const accessResource = access.node.defaultChild;
+      if (CfnResource.isCfnResource(accessResource)) {
+        autoDeleteResource.addOverride('DependsOn', [Stack.of(this).getLogicalId(accessResource)]);
+      }
+      // Delete the bucket policy first: the handler rewrites it while it exists.
+      const bucketPolicyResource = this.bucket.policy?.node.defaultChild;
+      if (CfnResource.isCfnResource(bucketPolicyResource)) bucketPolicyResource.addDependency(autoDeleteResource);
+      this.bucketAutoDelete = autoDelete;
+    }
 
     if (props.accessLogging) {
       const logRetentionDays =

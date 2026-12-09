@@ -55,6 +55,7 @@
   "HostingStorageAccessLogBucketC56D2077": "AWS::S3::Bucket",
   "HostingStorageAccessLogBucketPolicy76E5AE12": "AWS::S3::BucketPolicy",
   "HostingStorageHostingBucket8A6503F0": "AWS::S3::Bucket",
+  "HostingStorageHostingBucketAutoDeleteAccess33E76F7E": "AWS::IAM::Policy",
   "HostingStorageHostingBucketAutoDeleteObjectsCustomResourceD60AA129": "Custom::S3AutoDeleteObjects",
   "HostingStorageHostingBucketPolicy38862C88": "AWS::S3::BucketPolicy"
 }
