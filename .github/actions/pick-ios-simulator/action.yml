@@ -1,0 +1,52 @@
+name: Pick an available iOS simulator
+description: >-
+  Picks an iPhone simulator that exists on this runner and exports its UDID as
+  SIM_UDID (and its name as SIM_NAME) for later `xcodebuild -destination` steps.
+  macOS runner images change which simulators they ship, so a hard-coded device
+  name can disappear ("Unable to find a device matching the provided destination
+  specifier"). Prefers `preferred` on the newest iOS runtime that has it, else
+  any available iPhone on the newest installed iOS runtime. With `boot: 'true'`
+  it also boots the device and waits until it is ready; give the calling step a
+  `timeout-minutes` so a slow boot fails there.
+inputs:
+  preferred:
+    description: Simulator name to use when the runner has it.
+    required: false
+    default: 'iPhone 17 Pro'
+  boot:
+    description: "'true' to boot the picked simulator and wait until it is ready."
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    # A second of CPU, so a broken picker fails here, loudly, instead of
+    # sending xcodebuild to the wrong device.
+    - name: Test the picker
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/pick.test.sh"
+
+    - name: Pick an available iOS simulator
+      shell: bash
+      env:
+        PREFERRED_SIMULATOR: ${{ inputs.preferred }}
+        BOOT_SIMULATOR: ${{ inputs.boot }}
+      run: |
+        set -euo pipefail
+        list=$(xcrun simctl list devices available -j)
+        picked=$(python3 "$GITHUB_ACTION_PATH/pick.py" <<< "$list") || {
+          echo "::error::No available iPhone simulator on this runner"
+          xcrun simctl list devices available
+          exit 1
+        }
+        IFS=$'\t' read -r udid name runtime <<< "$picked"
+        if [ "$name" != "$PREFERRED_SIMULATOR" ]; then
+          echo "::notice::$PREFERRED_SIMULATOR is not available on this runner, using $name instead"
+        fi
+        echo "Using simulator: $name ($runtime, $udid)"
+        echo "SIM_UDID=$udid" >> "$GITHUB_ENV"
+        echo "SIM_NAME=$name" >> "$GITHUB_ENV"
+        if [ "$BOOT_SIMULATOR" = "true" ]; then
+          # -b boots the device if it is shut down, then waits until it is ready.
+          xcrun simctl bootstatus "$udid" -b
+        fi

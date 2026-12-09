@@ -79,7 +79,8 @@ jobs:
             # changed — so a Dart-only change no longer triggers Kotlin/Swift.
             dart_sandbox=$shared; swift_sandbox=$shared; kotlin_sandbox=$shared
             if echo "$CHANGED" | grep -qE '^native/dart/';   then dart_sandbox=true;   fi
-            if echo "$CHANGED" | grep -qE '^native/swift/';  then swift_sandbox=true;  fi
+            # The simulator picker is used by the Swift legs only.
+            if echo "$CHANGED" | grep -qE '^native/swift/|^\.github/actions/pick-ios-simulator/'; then swift_sandbox=true; fi
             # The emulator action is used by the Kotlin Android legs only.
             if echo "$CHANGED" | grep -qE '^native/kotlin/|^\.github/actions/android-emulator/'; then kotlin_sandbox=true; fi
             dart=$dart_sandbox; swift=$swift_sandbox; kotlin=$kotlin_sandbox
@@ -429,31 +430,15 @@ jobs:
 
       # Boot the simulator in its own step, with its own timeout, so a slow boot
       # on a capacity-constrained runner fails here, visibly, instead of silently
-      # eating the test step's budget. It is the device the test step names
-      # (iPhone 17 Pro, on the newest installed iOS runtime); the test step then
-      # targets it by UDID so xcodebuild runs on the simulator booted here.
+      # eating the test step's budget. The action picks iPhone 17 Pro when the
+      # runner has it, else another available iPhone on the newest iOS runtime.
+      # The test step then targets it by UDID so xcodebuild runs on the
+      # simulator booted here.
       - name: Boot iOS simulator
         timeout-minutes: 10
-        run: |
-          SIM_UDID="$(xcrun simctl list devices available -j | python3 -c '
-          import json, re, sys
-          name = "iPhone 17 Pro"
-          devices = json.load(sys.stdin)["devices"]
-          def version(runtime):
-              m = re.search(r"SimRuntime\.iOS-([0-9-]+)$", runtime)
-              return tuple(int(p) for p in m.group(1).split("-")) if m else None
-          runtimes = sorted((r for r in devices if version(r)), key=version, reverse=True)
-          print(next((d["udid"] for r in runtimes for d in devices[r] if d["name"] == name), ""))
-          ')"
-          if [ -z "$SIM_UDID" ]; then
-            echo "❌ No available iPhone 17 Pro simulator"
-            xcrun simctl list devices available
-            exit 1
-          fi
-          echo "SIM_UDID=${SIM_UDID}" >> "$GITHUB_ENV"
-          echo "Booting iPhone 17 Pro (${SIM_UDID})"
-          # -b boots the device if it is shut down, then waits until it is ready.
-          xcrun simctl bootstatus "$SIM_UDID" -b
+        uses: ./.github/actions/pick-ios-simulator
+        with:
+          boot: 'true'
 
       - name: Run E2E tests
         env:
@@ -782,6 +767,9 @@ jobs:
           echo "❌ Sandbox API did not return HTTP 200 after $attempts attempts."
           exit 1
 
+      - name: Pick an available iOS simulator
+        uses: ./.github/actions/pick-ios-simulator
+
       - name: Run Swift E2E against sandbox
         env:
           BLOCKS_URL: ${{ steps.url.outputs.blocks_url }}
@@ -789,7 +777,7 @@ jobs:
           xcodebuild test \
             -project native/swift/Tests/BlocksE2ETests/BlocksE2ETestApp.xcodeproj \
             -scheme BlocksE2ETests \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
+            -destination "platform=iOS Simulator,id=${SIM_UDID}"
 
       # e2e-cleanup.mjs first stops what earlier steps left running (after a
       # cancel, a deploy:sandbox could otherwise submit its stack after the
