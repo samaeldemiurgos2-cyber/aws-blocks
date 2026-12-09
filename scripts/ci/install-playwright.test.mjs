@@ -131,6 +131,20 @@ describe('workflow Playwright installs', () => {
 		assert.equal(wrapperDeadline(`${cmd} chromium`), DEADLINE_MINUTES);
 	});
 
+	// Issue #990: the Hosting and Amplify interop suites assert on the DOM and HTTP only, so they
+	// install without the --with-deps fonts. Dropping the flag would quietly bring back the apt step.
+	it('the Hosting and Amplify interop installs skip the OS packages', () => {
+		const installs = steps.filter(([, , s]) => typeof s.run === 'string' && s.run.includes('install-playwright.mjs'));
+		for (const [file, job] of [
+			['pr-e2e-hosting.yml', 'e2e-hosting'],
+			['e2e-amplify-interop.yml', 'e2e-amplify-interop'],
+		]) {
+			const found = installs.filter(([f, j]) => f === file && j === job);
+			assert.equal(found.length, 1, `${file} ${job}: expected one install-playwright.mjs step`);
+			assert.match(found[0][2].run, /install-playwright\.mjs\s.*--browser-only/, `${file} ${job}`);
+		}
+	});
+
 	// The wrapper's deadline must end before the step's timeout-minutes (so it cleans up and reports
 	// its own error), and the step's bound must leave the job time for the steps around it.
 	it('every install-playwright.mjs step is bounded inside its job', () => {
@@ -356,6 +370,7 @@ describe('parseArgs', () => {
 		assert.deepEqual(parseArgs(['chromium']), {
 			pkg: 'playwright',
 			bin: null,
+			browserOnly: false,
 			deadlineMinutes: DEADLINE_MINUTES,
 			browsers: ['chromium'],
 		});
@@ -364,6 +379,7 @@ describe('parseArgs', () => {
 		assert.deepEqual(parseArgs(['--package', 'playwright@1.60.0', '--deadline-minutes', '17', 'chromium']), {
 			pkg: 'playwright@1.60.0',
 			bin: null,
+			browserOnly: false,
 			deadlineMinutes: 17,
 			browsers: ['chromium'],
 		});
@@ -372,6 +388,7 @@ describe('parseArgs', () => {
 		assert.deepEqual(parseArgs(['--bin', 'pin/node_modules/.bin/playwright', 'chromium']), {
 			pkg: 'playwright',
 			bin: 'pin/node_modules/.bin/playwright',
+			browserOnly: false,
 			deadlineMinutes: DEADLINE_MINUTES,
 			browsers: ['chromium'],
 		});
@@ -382,6 +399,10 @@ describe('parseArgs', () => {
 		assert.throws(() => parseArgs(['chromium', '--bin']), /needs a value/);
 		assert.throws(() => parseArgs(['--bin', 'a', '--bin', 'b', 'chromium']), /given twice/);
 		assert.throws(() => parseArgs(['--package', 'a', '--package', 'b', 'chromium']), /given twice/);
+	});
+	it('takes --browser-only anywhere on the command line', () => {
+		assert.equal(parseArgs(['--browser-only', 'chromium']).browserOnly, true);
+		assert.equal(parseArgs(['chromium', '--browser-only', '--deadline-minutes', '17']).deadlineMinutes, 17);
 	});
 	it('rejects a missing browser or package value', () => {
 		assert.throws(() => parseArgs([]), /usage/);
@@ -402,6 +423,15 @@ describe('installCommand', () => {
 		const { cmd, args } = installCommand(parseArgs(['--bin', 'pin/node_modules/.bin/playwright', 'chromium', 'webkit']));
 		assert.equal(cmd, resolve('pin/node_modules/.bin/playwright'));
 		assert.deepEqual(args, ['install', '--with-deps', 'chromium', 'webkit']);
+	});
+	it('drops --with-deps, and nothing else, with --browser-only', () => {
+		assert.deepEqual(installCommand(parseArgs(['--browser-only', 'chromium'])), {
+			cmd: 'npx',
+			args: ['playwright', 'install', 'chromium'],
+		});
+		const { cmd, args } = installCommand(parseArgs(['--browser-only', '--bin', 'pin/pw', 'chromium']));
+		assert.equal(cmd, resolve('pin/pw'));
+		assert.deepEqual(args, ['install', 'chromium']);
 	});
 });
 

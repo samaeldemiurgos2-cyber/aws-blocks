@@ -251,13 +251,17 @@ jobs:
           role-arns: ${{ secrets.AWS_ROLE_ARNS }}
           index: ${{ steps.e2e-slot.outputs.index }}
 
+      # --browser-only: the runner image already has Chromium's libraries, and the
+      # Hosting suites assert on the DOM and HTTP responses only (no screenshots
+      # or text metrics), so they don't need the fonts --with-deps adds from an
+      # apt mirror.
       # Bounded: an apt mirror can stall silently (once for 57 min, until the job
       # timeout). The wrapper retries an attempt that prints nothing for 8 min and
       # gives up after 23 min in all; timeout-minutes is the backstop.
       # See scripts/ci/install-playwright.mjs.
       - name: Install Playwright
         timeout-minutes: 25
-        run: node scripts/ci/install-playwright.mjs chromium
+        run: node scripts/ci/install-playwright.mjs --browser-only chromium
 
       - name: Generate the test-support secret
         # This run's test-support secret: random per run, masked in the logs, never

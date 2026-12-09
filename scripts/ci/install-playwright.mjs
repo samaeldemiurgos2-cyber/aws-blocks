@@ -22,13 +22,22 @@
 // cleans up and reports its own error before the step's `timeout-minutes`
 // (set it at least 2 minutes higher) cancels it.
 //
-// Run: node scripts/ci/install-playwright.mjs [--package <spec> | --bin <path>] [--deadline-minutes <n>] <browser...>
+// --browser-only drops `--with-deps`: the browsers are downloaded, no apt-get
+// runs. The hosted Ubuntu 24.04 image preinstalls Google Chrome, whose package
+// depends on every library Playwright lists for Chromium there, so on that
+// image `--with-deps` only adds fonts (CJK, Thai, Unifont, X11 fonts) from an
+// apt mirror. Use it where the tests do not depend on those fonts. If an image
+// ever lacks a library, the browser launch in the tests fails with Playwright's
+// "Host system is missing dependencies" error; drop the flag there.
+//
+// Run: node scripts/ci/install-playwright.mjs [--package <spec> | --bin <path>] [--browser-only] [--deadline-minutes <n>] <browser...>
 //   --package           the npx package to run (default `playwright`, the
 //                       workspace's own); e.g. `playwright@1.60.0` to pin one.
 //                       npx resolves a spec the local tree lacks from the npm
 //                       cache without an integrity check against any lockfile.
 //   --bin               a playwright executable to run instead of npx, e.g.
 //                       one `npm ci` installed from a lockfile
+//   --browser-only      install the browsers without their OS packages (see above)
 //   --deadline-minutes  budget for all attempts (default 23)
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -248,13 +257,15 @@ export async function withRetry(
 	return false;
 }
 
-const USAGE = 'usage: install-playwright.mjs [--package <spec> | --bin <path>] [--deadline-minutes <n>] <browser...>';
+const USAGE =
+	'usage: install-playwright.mjs [--package <spec> | --bin <path>] [--browser-only] [--deadline-minutes <n>] <browser...>';
 
-/** Parse `[--package <spec> | --bin <path>] [--deadline-minutes <n>] <browser...>`; throws on bad input. */
+/** Parse `[--package <spec> | --bin <path>] [--browser-only] [--deadline-minutes <n>] <browser...>`; throws on bad input. */
 export function parseArgs(argv) {
 	let pkg = 'playwright';
 	let bin = null;
 	let pkgGiven = false;
+	let browserOnly = false;
 	let deadlineMinutes = DEADLINE_MINUTES;
 	const browsers = [];
 	for (let i = 0; i < argv.length; i++) {
@@ -267,6 +278,8 @@ export function parseArgs(argv) {
 		} else if (argv[i] === '--bin') {
 			bin = argv[++i];
 			if (!bin) throw new Error('--bin needs a value');
+		} else if (argv[i] === '--browser-only') {
+			browserOnly = true;
 		} else if (argv[i] === '--deadline-minutes') {
 			deadlineMinutes = Number(argv[++i]);
 			if (!(deadlineMinutes > 0)) throw new Error('--deadline-minutes needs a positive number');
@@ -276,16 +289,17 @@ export function parseArgs(argv) {
 	}
 	if (bin && pkgGiven) throw new Error('--package and --bin are exclusive');
 	if (browsers.length === 0) throw new Error(USAGE);
-	return { pkg, bin, deadlineMinutes, browsers };
+	return { pkg, bin, browserOnly, deadlineMinutes, browsers };
 }
 
 /**
  * The command one attempt runs: `<bin> install --with-deps <browser...>` with `--bin` (resolved
  * against the working directory, so spawn never searches PATH for it), else
- * `npx <pkg> install --with-deps <browser...>`.
+ * `npx <pkg> install --with-deps <browser...>`. With `browserOnly`, the same
+ * without `--with-deps`.
  */
-export function installCommand({ pkg, bin, browsers }) {
-	const args = ['install', '--with-deps', ...browsers];
+export function installCommand({ pkg, bin, browserOnly, browsers }) {
+	const args = ['install', ...(browserOnly ? [] : ['--with-deps']), ...browsers];
 	return bin ? { cmd: resolve(bin), args } : { cmd: 'npx', args: [pkg, ...args] };
 }
 
