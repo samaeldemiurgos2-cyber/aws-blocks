@@ -215,6 +215,13 @@ describe('secret-to-env.sh', () => {
 		assert.deepEqual(parseEnvFile(r.written), { PORT: '5432', FLAGS: '{"a":true}' });
 	});
 
+	it('writes nothing for an empty object', () => {
+		const r = run('{}');
+		assert.equal(r.status, 0, r.stderr);
+		assert.equal(r.written, '');
+		assert.equal(r.stdout, '');
+	});
+
 	for (const [label, input] of [
 		['a JSON array', '["a"]'],
 		['a plain string', 'not json'],

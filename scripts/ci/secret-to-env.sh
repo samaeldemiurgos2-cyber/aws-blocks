@@ -66,7 +66,18 @@ value_of() {
 	jq -j --arg k "$1" '.[$k] | if type == "string" then . else tojson end' <<< "$secret"
 }
 
-mapfile -t keys < <(jq -r 'keys_unsorted[]' <<< "$secret")
+# A read loop rather than mapfile, which bash 3.2 (macOS) doesn't have. Keys
+# are env var names (checked above), so one key is one line.
+keys=()
+while IFS= read -r key; do
+	keys+=("$key")
+done < <(jq -r 'keys_unsorted[]' <<< "$secret")
+
+# Under set -u, bash before 4.4 counts an empty array as unset, so an empty
+# object stops here instead of at "${keys[@]}".
+if [ "${#keys[@]}" -eq 0 ]; then
+	exit 0
+fi
 
 for key in "${keys[@]}"; do
 	mask "$(value_of "$key")"
