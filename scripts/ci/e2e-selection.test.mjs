@@ -539,6 +539,23 @@ describe('PR workflows', () => {
 		]);
 	});
 
+	// A job that a non-required E2E job needs (a shared build) must start
+	// exactly when that job does: if it skipped, the E2E job would skip with
+	// it (its if: has an implicit success()) instead of failing on a blocked
+	// trailer.
+	for (const { file, parsed: fileJobs } of files) {
+		for (const [id, job] of Object.entries(fileJobs)) {
+			if (!id.startsWith('e2e-') || REQUIRED.includes(id.slice('e2e-'.length))) continue;
+			for (const need of [job.needs ?? []].flat().filter((n) => n !== 'detect-changes')) {
+				it(`${file}: ${need}, which ${id} needs, starts exactly when ${id} does`, () => {
+					assert.equal(fileJobs[need]?.if, job.if);
+					// Its own needs could skip it while its if: matches.
+					assert.deepEqual([fileJobs[need]?.needs ?? []].flat(), ['detect-changes']);
+				});
+			}
+		}
+	}
+
 	for (const name of ALL) {
 		it(`starts e2e-${name} from the run output and fails it first when blocked`, () => {
 			const job = jobs[`e2e-${name}`];

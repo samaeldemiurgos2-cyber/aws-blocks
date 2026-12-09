@@ -78,6 +78,37 @@ jobs:
           E2E_ACCOUNT: ${{ steps.e2e-slot.outputs.account }}
         run: scripts/ci/e2e-selection.sh origin/main
 
+  # Builds once for the Hosting legs, which need it and unpack its output
+  # (.github/actions/restore-build) instead of each running build:e2e (about
+  # 45 s per leg). It only starts when the legs run. When it fails, the legs
+  # skip and this job's own failure is the signal; none of them is a required
+  # check. The trade: each leg ends about a minute later (it waits for this
+  # job's install, build and upload), for about 5 runner-min saved per run.
+  # The required E2E jobs (pr-e2e.yml, pr-checks.yml) keep building in place,
+  # because waiting would end them later too.
+  build:
+    name: Build (Hosting)
+    needs: [detect-changes]
+    # The legs' if:, so this job starts exactly when they do
+    # (e2e-selection.test.mjs checks).
+    if: contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'hosting') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # node_modules from main's cache for this lockfile and these manifests, or
+      # npm ci on a miss (.github/actions/npm-install).
+      - uses: ./.github/actions/npm-install
+
+      # build:e2e leaves out the scaffolders and the admin UI, which no deploy
+      # uses.
+      - run: npm run build:e2e
+
+      - uses: ./.github/actions/save-build
+
   e2e-hosting:
     permissions:
       contents: read
@@ -85,7 +116,7 @@ jobs:
     name: E2E Hosting (${{ matrix.framework }})
     timeout-minutes: 60
     # No build-and-test-local edge on purpose, see e2e-sandbox.
-    needs: [detect-changes]
+    needs: [detect-changes, build]
     if: contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'hosting') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment: e2e
@@ -204,7 +235,8 @@ jobs:
       # node_modules from main's cache for this lockfile and these manifests, or
       # npm ci on a miss (.github/actions/npm-install).
       - uses: ./.github/actions/npm-install
-      - run: npm run build:e2e
+      # The Build job's output (.github/actions/restore-build), not a build of its own.
+      - uses: ./.github/actions/restore-build
 
       # This leg's account: the PR's, moved by the leg's account-offset.
       - id: e2e-slot

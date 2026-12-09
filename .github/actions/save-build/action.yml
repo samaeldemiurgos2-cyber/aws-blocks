@@ -1,0 +1,53 @@
+name: Save the shared build
+description: >-
+  Packs everything the build wrote into the checkout and uploads it as the
+  run's build-output artifact, so the jobs that need this workflow's Build job
+  unpack it (.github/actions/restore-build) instead of building again. Run it
+  in a job that has checked out, installed and built, and nothing else: the
+  pack takes every untracked file outside node_modules, which right after a
+  build is the build output. node_modules is left out (each job restores it
+  with .github/actions/npm-install). Linux only.
+runs:
+  using: composite
+  steps:
+    # scripts/ci/save-build.test.mjs runs this step's script.
+    # `--directory` lists a wholly untracked directory (a dist/, a .next/) as
+    # one entry, which tar packs recursively; node_modules entries are left out
+    # of the list, and tar skips any node_modules inside a listed directory.
+    # Only untracked files travel, so a build that rewrote a tracked file
+    # (a generated source checked in stale) fails here instead of leaving the
+    # consumers with a different tree than the one built.
+    - name: Pack the build output
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! git diff --quiet; then
+          echo "::error::The build changed tracked files, which the build output does not carry:"
+          git diff --name-only
+          exit 1
+        fi
+        list="$RUNNER_TEMP/build-output.lst"
+        # grep exits 1 when it selects nothing (checked below), 2 on an error.
+        git ls-files -z --others --directory | { grep -zv -e '^node_modules/' -e '/node_modules/' || [ $? -eq 1 ]; } > "$list"
+        if [ ! -s "$list" ]; then
+          echo "::error::The build left no untracked files outside node_modules, so there is nothing to ship."
+          exit 1
+        fi
+        echo "$(tr -cd '\0' < "$list" | wc -c) untracked paths outside node_modules"
+        # --exclude before -T: GNU tar 1.35 refuses it after the file list.
+        tar --null --exclude=node_modules -T "$list" -cf - | zstd -T0 -3 -q -o "$RUNNER_TEMP/build-output.tar.zst"
+        ls -l "$RUNNER_TEMP/build-output.tar.zst"
+
+    # Already compressed. upload-artifact follows symlinks, but this is one
+    # regular file (symlinks the build made stay links inside the tar).
+    - name: Upload the build output
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: build-output
+        path: ${{ runner.temp }}/build-output.tar.zst
+        # A week, so "Re-run failed jobs" on a deploy job still finds it.
+        retention-days: 7
+        compression-level: 0
+        # Re-run all jobs uploads it again under the same name.
+        overwrite: true
+        if-no-files-found: error
