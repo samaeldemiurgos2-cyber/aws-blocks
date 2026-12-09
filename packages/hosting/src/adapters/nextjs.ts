@@ -417,7 +417,7 @@ const applyAssetPrefix = (
   const bp = normalizeBasePath(parsed.config?.basePath);
   if (bp) {
     manifest.basePath = bp;
-    process.stdout.write(
+    process.stderr.write(
       `🔗 Detected Next.js basePath=${bp}; CloudFront behaviors will be prefixed.\n`,
     );
   }
@@ -440,7 +440,7 @@ const applyAssetPrefix = (
   const normalized = '/' + ap.replace(/^\/+|\/+$/g, '');
   if (normalized === '/') return;
   manifest.assetPrefix = normalized;
-  process.stdout.write(
+  process.stderr.write(
     `🔗 Detected Next.js assetPrefix=${normalized}; will add CloudFront behaviors for prefixed asset paths.\n`,
   );
 };
@@ -940,7 +940,7 @@ const applyLiftedRoutesManifest = (
     skippedRedirects > 0 ||
     skippedHeaders > 0
   ) {
-    process.stdout.write(
+    process.stderr.write(
       `🚀 Lifted ${liftedRedirects.length} redirect(s) and ${liftedHeaders.length} header rule(s) to CloudFront. ` +
         `${skippedRedirects + skippedHeaders} kept in Lambda (conditional/regex/locale).\n`,
     );

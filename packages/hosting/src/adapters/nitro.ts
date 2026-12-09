@@ -1418,7 +1418,7 @@ const buildManifest = (input: {
   // root to `/<base>/`), matching the Next/Astro path.
   if (basePath) {
     manifest.basePath = basePath;
-    process.stdout.write(
+    process.stderr.write(
       `🔗 Detected Nuxt app.baseURL=${basePath}; CloudFront behaviors will be prefixed.\n`,
     );
   }

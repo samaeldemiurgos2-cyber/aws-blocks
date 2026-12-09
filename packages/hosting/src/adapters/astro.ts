@@ -268,7 +268,7 @@ export const astroAdapter = (options: AstroAdapterOptions): DeployManifest => {
 
   if (basePath) {
     manifest.basePath = basePath;
-    process.stdout.write(
+    process.stderr.write(
       `🔗 Detected Astro base=${basePath}; CloudFront behaviors will be prefixed.\n`,
     );
   }
@@ -787,7 +787,7 @@ export const liftAstroRedirects = (
     }
   }
   if (keptInAstro.length > 0) {
-    process.stdout.write(
+    process.stderr.write(
       `ℹ️  Astro redirect(s) left to Astro's router (a route param the front door can't match): ` +
         `${keptInAstro.join(', ')}. Only a trailing rest param over a path with no pages of its own (\`/old/[...path]\` → \`/new/[...path]\`) ` +
         `is applied at the front door.\n`,

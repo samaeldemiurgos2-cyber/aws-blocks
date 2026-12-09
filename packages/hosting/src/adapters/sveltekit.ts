@@ -244,7 +244,7 @@ export const sveltekitAdapter = (
 
   if (basePath) {
     manifest.basePath = basePath;
-    process.stdout.write(
+    process.stderr.write(
       `🔗 Detected SvelteKit paths.base=${basePath}; CloudFront behaviors will be prefixed.\n`,
     );
   }

@@ -483,7 +483,7 @@ void describe('sveltekitAdapter — bridge guards (build path)', () => {
     );
   });
 
-  void it('does NOT throw when the only adapter reference is a commented-out incompatible adapter', () => {
+  void it('does NOT throw when the only adapter reference is a commented-out incompatible adapter', (t) => {
     // Inverse: a commented adapter with none active should not spuriously error.
     // Config has no active adapter → bridge path installs adapter-node; stub the
     // install by pre-providing a resolvable adapter-node so no network is hit.
@@ -502,8 +502,12 @@ void describe('sveltekitAdapter — bridge guards (build path)', () => {
       path.join(anDir, 'package.json'),
       JSON.stringify({ name: '@sveltejs/adapter-node', version: '5.2.0' }),
     );
-    // The build will still run (and fail, since there's no real toolchain), but
-    // it must NOT be the incompatible-adapter error.
+    // The build fails, as it does without a real toolchain, but it must NOT be
+    // the incompatible-adapter error. It is stubbed: a real build would run with
+    // inherited stdio, and this file's stdout carries its results to `node --test`.
+    t.mock.method(spawn, 'sync', () => {
+      throw new Error('Command failed (exit code 1): npm run build');
+    });
     try {
       sveltekitAdapter({ projectDir: tmp });
     } catch (err) {
