@@ -13,6 +13,7 @@
 
 import { describe, test } from 'node:test';
 import assert from 'node:assert';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { isBlocksError } from '@aws-cdk-blocks/core';
 import type { api as apiType } from 'cdk-blocks';
 import { getTestSupport } from './test-support.js';
@@ -206,7 +207,16 @@ export function authCognitoAdminTests(getApi: () => typeof apiType) {
 
 			// Cognito validates this Filter expression server-side — the whole point
 			// of exercising it live rather than in the in-memory mock.
-			const matched = await admin.authCAdminScan(secret, { attribute: 'username', match: 'startsWith', value: prefix });
+			// ListUsers is eventually consistent (its API reference says so), and CI
+			// has seen a scan right after the two creates return only the first
+			// user. So re-read for up to 10 s until both show, then assert on the
+			// last result.
+			const scan = () => admin.authCAdminScan(secret, { attribute: 'username', match: 'startsWith', value: prefix });
+			let matched = await scan();
+			for (const deadline = Date.now() + 10_000; !(matched.includes(a) && matched.includes(b)) && Date.now() < deadline; ) {
+				await sleep(250);
+				matched = await scan();
+			}
 			assert.ok(matched.includes(a) && matched.includes(b), `expected both seeded users, got ${JSON.stringify(matched)}`);
 
 			// A prefix that matches neither returns an empty (or non-matching) set.
