@@ -12,6 +12,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { isBlocksError, ApiError } from '@aws-cdk-blocks/core';
 import type { api as apiType } from 'cdk-blocks';
+import { pollUntil } from './poll-until.js';
 
 const ConditionalCheckFailed = 'ConditionalCheckFailedException';
 const ValidationFailed = 'ValidationFailedException';
@@ -27,6 +28,15 @@ async function expectError(promise: Promise<unknown>, name: string): Promise<unk
     return e;
   }
   assert.fail(`Expected ${name}`);
+}
+
+/**
+ * A query on an index is eventually consistent: on AWS, DynamoDB updates the
+ * index shortly after the table write, so a query sent right after a write can
+ * miss it. Re-run `read` until it returns `count` entries.
+ */
+function untilIndexShows<T>(read: () => Promise<T[]>, count: number): Promise<T[]> {
+  return pollUntil(read, (entries) => entries.length === count);
 }
 
 export function kvStoreDocumentsTests(getApi: () => typeof apiType) {
@@ -213,7 +223,7 @@ export function kvStoreDocumentsTests(getApi: () => typeof apiType) {
         assert.deepStrictEqual([...results].sort((a, b) => a - b), Array.from({ length: 20 }, (_, i) => 1001 + i));
         assert.strictEqual(await api.tableIncrement({ pk, sk: 'sk1' }, 'timestamp', { by: -20 }), 1000);
         assert.deepStrictEqual(await api.tableGet({ pk, sk: 'sk1' }), { pk, sk: 'sk1', data: 'counter', timestamp: 1000 });
-        const entries = await api.tableQuery({ index: 'byTimestamp', where: { pk: { equals: pk }, timestamp: { equals: 1000 } } });
+        const entries = await untilIndexShows(() => api.tableQuery({ index: 'byTimestamp', where: { pk: { equals: pk }, timestamp: { equals: 1000 } } }), 1);
         assert.strictEqual(entries.length, 1);
         await api.tableDelete({ pk, sk: 'sk1' });
       });
@@ -249,6 +259,7 @@ export function kvStoreDocumentsTests(getApi: () => typeof apiType) {
         await api.tablePut({ pk, sk: 'c' }, { data: 'C', timestamp: 3000 });
         await api.tablePut({ pk, sk: 'd' }, { data: 'D', timestamp: 4000 });
         await api.tablePut({ pk, sk: 'e' }, { data: 'E', timestamp: 5000 });
+        await untilIndexShows(() => api.tableQuery({ index: 'byTimestamp', where: { pk: { equals: pk } } }), 5);
       }
       async function clean(api: typeof apiType, pk: string) {
         await api.tableDeleteBatch([
@@ -321,6 +332,7 @@ export function kvStoreDocumentsTests(getApi: () => typeof apiType) {
         await api.tablePut({ pk, sk: '/images/cat.jpg' }, { data: 'c', timestamp: 3 });
         await api.tablePut({ pk, sk: '/images/dog.jpg' }, { data: 'd', timestamp: 4 });
         await api.tablePut({ pk, sk: '/videos/clip.mp4' }, { data: 'e', timestamp: 5 });
+        await untilIndexShows(() => api.tableQuery({ index: 'bySk', where: { pk: { equals: pk } } }), 5);
       }
       async function clean(api: typeof apiType, pk: string) {
         await api.tableDeleteBatch([

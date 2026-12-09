@@ -5,6 +5,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert';
 import type { api as apiType } from 'cdk-blocks';
 import { getTestSupport } from './test-support.js';
+import { pollUntil } from './poll-until.js';
 
 /**
  * E2E tests for the Secret Building Block. Exercised by the shared suite in
@@ -24,20 +25,6 @@ export function secretTests(_getApi: () => typeof apiType) {
   // Poll the read until it converges on the expected value (bounded); locally
   // the mock is instant so this returns on the first attempt. The read itself is
   // ordinary customer usage — only the retry loop is test plumbing.
-  async function pollUntil<T>(
-    read: () => Promise<T>,
-    predicate: (value: T) => boolean,
-    { timeoutMs = 15000, intervalMs = 500 }: { timeoutMs?: number; intervalMs?: number } = {},
-  ): Promise<T> {
-    const deadline = Date.now() + timeoutMs;
-    let last = await read();
-    while (!predicate(last) && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, intervalMs));
-      last = await read();
-    }
-    return last;
-  }
-
   describe('Secret BB', () => {
     test('Secret - opaque string put then get round-trips', async () => {
       const { testSupport, secret } = await getTestSupport();
