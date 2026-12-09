@@ -7,10 +7,11 @@
 // scaffoldable template: creates an app from the published CLI (exactly as a
 // customer would), runs its `test:e2e` suite, checks that it synthesizes
 // without unexpected warnings (template-synth-warnings.mjs; not on Windows),
-// and runs `vendorize`. The suite is LOCAL ONLY — each template's `test:e2e`
-// boots a mock dev server and `cdk synth` needs no account, so there is no AWS
-// deploy and no credentials are needed. The real deploy/sandbox smoke stays in
-// windows-e2e.yml (scheduled).
+// and runs `vendorize`. The `default` app also installs the dashboard package
+// and starts it (dashboard-packed-smoke.mjs). The suite is LOCAL ONLY — each
+// template's `test:e2e` boots a mock dev server and `cdk synth` needs no
+// account, so there is no AWS deploy and no credentials are needed. The real
+// deploy/sandbox smoke stays in windows-e2e.yml (scheduled).
 //
 // This is the single harness for the per-PR template suite (it replaced a
 // bash-only script that could not run on Windows), so the same check runs
@@ -26,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { killTree, runBool, startRegistry, isWin } from './_proc.mjs';
+import { checkPackedDashboard } from './dashboard-packed-smoke.mjs';
 import { checkTemplateSynthWarnings } from './template-synth-warnings.mjs';
 import { checkDevLifecycle } from './windows-dev-lifecycle.mjs';
 
@@ -255,6 +257,25 @@ async function main() {
 				continue;
 			}
 			console.log(`  ✓ Template ${template} synthesizes without unexpected warnings`);
+		}
+
+		// Before vendorize, so the dashboard reads the blocks of an untouched scaffold.
+		if (template === 'default') {
+			console.log('\n--- Testing the installed dashboard ---');
+			if (
+				!run('npm', ['install', '--save-dev', '@aws-cdk-blocks/admin-ui'], inApp) ||
+				!assertLocalRegistry(app, '@aws-cdk-blocks/admin-ui')
+			) {
+				failed.push(`${template} (dashboard install)`);
+				continue;
+			}
+			try {
+				await checkPackedDashboard({ app, env, children });
+			} catch (error) {
+				console.error(`  FAIL: ${error?.message ?? error}`);
+				failed.push(`${template} (dashboard)`);
+				continue;
+			}
 		}
 
 		console.log('\n--- Testing vendorize task ---');

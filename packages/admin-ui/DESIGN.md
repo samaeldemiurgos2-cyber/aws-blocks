@@ -135,6 +135,22 @@ scans.
 is counted. We resolve the identifier's import binding to the module it came from, which fixes all
 three.
 
+**D1b — The published build requires `typescript` by its own name.** Next keeps `typescript`
+out of the server bundle (it is on Next's built-in `serverExternalPackages` list), and
+Turbopack loads such a package as `<name>-<hash>`, through a symlink it writes to
+`.next/node_modules`. npm leaves that directory out of the tarball, so the published `.next`
+required `typescript-<hash>`, which resolved only in this monorepo, and every `/api/v1/*` route
+of an installed dashboard answered 500. `next.config.ts` therefore aliases `typescript` to
+`src/server/typescript-external.cjs`, whose one `require` is marked `turbopackIgnore`: the
+build keeps a plain `require("typescript")`, which Node resolves from the app the package is
+installed in. Three alternatives were measured. Listing `typescript` in `serverExternalPackages`
+changes nothing, because it is already external. Bundling it with `transpilePackages` works
+but grows the tarball from 6.5 MB to 16.1 MB. `next build --webpack` also keeps the plain
+name, but replaces the bundler of every page and client chunk to fix one import. The unit
+tests cannot see any of this: they run the compiled server modules in plain Node and never
+load `.next`. `scripts/ci/dashboard-packed-smoke.mjs` installs the package from the local
+registry and starts it.
+
 **D2 — The recognised block types are generated, not hardcoded.** `scripts/generate-block-catalog.mjs`
 derives them from the `aws-blocks.vendorize` map in `packages/blocks/package.json` — the same source
 of truth `scripts/generate-bb-names.mjs` already uses for core's `OFFICIAL_BB_NAMES` — and keys
