@@ -255,3 +255,60 @@ test('deleting the last version tolerates missing current copies and version met
 	assert.equal(await bucket.get(key), null);
 	assert.deepEqual(await bucket.listVersions(key), []);
 });
+
+test('deleting a re-upload makes the earlier delete marker current again', async () => {
+	const bucket = new FileBucket(scope, bucketId, { versioned: true });
+	await bucket.put(key, 'old');
+	await bucket.delete(key);
+	await bucket.put(key, 'replacement');
+	const [replacement] = await bucket.listVersions(key);
+	await bucket.delete(key, { versionId: replacement.versionId });
+	assert.equal(await bucket.get(key), null);
+	assert.deepEqual(await scanFiles(bucket), []);
+	const versions = await bucket.listVersions(key);
+	assert.equal(versions.length, 1);
+	assert.equal(versions[0].isCurrent, false);
+	assert.equal((await bucket.get(key, { versionId: versions[0].versionId }))?.body.toString(), 'old');
+});
+
+test('a retained delete marker survives further uploads and keeps ordering', async () => {
+	const bucket = new FileBucket(scope, bucketId, { versioned: true });
+	await bucket.put(key, 'v-a');
+	await bucket.delete(key);
+	await bucket.put(key, 'v-b');
+	await bucket.delete(key);
+	await bucket.put(key, 'v-c');
+	let [newest] = await bucket.listVersions(key);
+	await bucket.delete(key, { versionId: newest.versionId });
+	assert.equal(await bucket.get(key), null);
+	await bucket.put(key, 'v-d');
+	[newest] = await bucket.listVersions(key);
+	await bucket.delete(key, { versionId: newest.versionId });
+	assert.equal(await bucket.get(key), null);
+	const versions = await bucket.listVersions(key);
+	assert.equal(versions.length, 2);
+	assert.ok(versions.every(v => !v.isCurrent));
+});
+
+test('a marker older than the next data version does not hide a promoted version', async () => {
+	const bucket = new FileBucket(scope, bucketId, { versioned: true });
+	await bucket.put(key, 'old');
+	await bucket.delete(key);
+	await bucket.put(key, 'middle');
+	await bucket.put(key, 'newest');
+	const [newest] = await bucket.listVersions(key);
+	await bucket.delete(key, { versionId: newest.versionId });
+	assert.equal((await bucket.get(key))?.body.toString(), 'middle');
+	assert.equal(existsSync(deleteMarkerPath(dataDir, key)), false);
+});
+
+test('a pre-existing sentinel is retained as history on the next upload', async () => {
+	const bucket = new FileBucket(scope, bucketId, { versioned: true });
+	await bucket.put(key, 'old');
+	await bucket.delete(key);
+	await bucket.put(key, 'replacement');
+	const [replacement] = await bucket.listVersions(key);
+	assert.equal(existsSync(deleteMarkerPath(dataDir, key)), false);
+	await bucket.delete(key, { versionId: replacement.versionId });
+	assert.equal(existsSync(deleteMarkerPath(dataDir, key)), true);
+});

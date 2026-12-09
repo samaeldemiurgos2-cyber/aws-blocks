@@ -5,14 +5,14 @@ import { Scope, blocksError, registerSdkIdentifiers } from '@aws-cdk-blocks/core
 import { getMockDataDir, assertNotMockInDeployedEnv } from '@aws-cdk-blocks/core/bb-utils';
 import type { ScopeParent } from '@aws-cdk-blocks/core';
 import {
-	existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, statSync, copyFileSync, utimesSync, rmSync,
+	existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync, statSync, copyFileSync, utimesSync, rmSync, renameSync,
 } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { assertContainedPath } from './mock-utils.js';
 import {
 	contentRoot, contentPath, metaPath,
 	versionsDirFor, versionContentPath, versionMetaPath,
-	deleteMarkerPath, isVersionEntry,
+	deleteMarkerPath, historicalMarkerPath, historicalMarkerVersionId, isVersionEntry,
 } from './paths.js';
 import { mintFileToken, LOCAL_FILE_SECRET } from './tokens.js';
 import { validatePresignedUrlExpiry } from './presigned-url.js';
@@ -175,13 +175,18 @@ export class FileBucket<O extends FileBucketOptions = FileBucketOptions> extends
 		};
 
 		if (this.versioned) {
-			const versionId = this.nextVersionId(path);
 			const versionsDir = versionsDirFor(this.dataDir, path);
 			mkdirSync(versionsDir, { recursive: true });
+			// An active delete marker stays in the history, ordered before the new version.
+			if (existsSync(deleteMarkerPath(this.dataDir, path))) {
+				renameSync(
+					deleteMarkerPath(this.dataDir, path),
+					historicalMarkerPath(this.dataDir, path, this.nextVersionId(path)),
+				);
+			}
+			const versionId = this.nextVersionId(path);
 			writeFileSync(versionContentPath(this.dataDir, path, versionId), buf);
 			writeFileSync(versionMetaPath(this.dataDir, path, versionId), JSON.stringify(meta));
-			// Remove any delete marker
-			try { unlinkSync(deleteMarkerPath(this.dataDir, path)); } catch {}
 		}
 
 		this.writeMeta(path, meta);
@@ -262,7 +267,13 @@ export class FileBucket<O extends FileBucketOptions = FileBucketOptions> extends
 				// Promote without put(), which would create a version and clear the marker.
 				// Keep the target version until reconciliation succeeds so failures are retryable.
 				const next = versions[1];
-				if (next) {
+				const marker = this.previousMarker(path, versionId, next?.versionId);
+				if (marker && !existsSync(deleteMarkerPath(this.dataDir, path))) {
+					// An earlier delete marker becomes current again, as in S3.
+					renameSync(historicalMarkerPath(this.dataDir, path, marker), deleteMarkerPath(this.dataDir, path));
+					rmSync(contentPath(this.dataDir, path), { force: true });
+					rmSync(metaPath(this.dataDir, path), { force: true });
+				} else if (next) {
 					const filePath = contentPath(this.dataDir, path);
 					const source = versionContentPath(this.dataDir, path, next.versionId);
 					const stat = statSync(source);
@@ -657,10 +668,23 @@ export class FileBucket<O extends FileBucketOptions = FileBucketOptions> extends
 		return results;
 	}
 
+	/** Newest retained delete marker that is older than `versionId` and newer than `floorVersionId`. */
+	private previousMarker(path: string, versionId: string, floorVersionId?: string): string | undefined {
+		const dir = versionsDirFor(this.dataDir, path);
+		const number = (id: string) => parseInt(id.slice(1), 10);
+		const floor = floorVersionId ? number(floorVersionId) : 0;
+		return readdirSync(dir, { withFileTypes: true })
+			.filter(entry => entry.isFile())
+			.map(entry => historicalMarkerVersionId(entry.name))
+			.filter((id): id is string => id !== undefined && number(id) < number(versionId) && number(id) > floor)
+			.sort((a, b) => number(b) - number(a))[0];
+	}
+
 	private nextVersionId(path: string): string {
 		const dir = versionsDirFor(this.dataDir, path);
 		if (!existsSync(dir)) return 'v1';
 		const existing = readdirSync(dir)
+			.map(f => historicalMarkerVersionId(f) ?? f)
 			.filter(f => f.startsWith('v') && !f.includes('.'))
 			.map(f => parseInt(f.slice(1), 10))
 			.filter(n => !isNaN(n));

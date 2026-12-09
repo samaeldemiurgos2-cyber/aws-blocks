@@ -12,7 +12,8 @@
  * .cdk-blocks/local/data/{fullId}/meta/{key}.json                  sidecar metadata
  * .cdk-blocks/local/data/{fullId}/versions/{key}/{versionId}       version body
  * .cdk-blocks/local/data/{fullId}/versions/{key}/{versionId}.json  version metadata
- * .cdk-blocks/local/data/{fullId}/versions/{key}/__deleted__       delete marker (sentinel)
+ * .cdk-blocks/local/data/{fullId}/versions/{key}/__deleted__       current delete marker (sentinel)
+ * .cdk-blocks/local/data/{fullId}/versions/{key}/{versionId}.deleted  earlier delete marker (history)
  * ```
  *
  * Because user content lives only under `content/`, `scan()` can yield every
@@ -34,6 +35,8 @@ const META_DIR = 'meta';
 const VERSIONS_DIR = 'versions';
 /** Sentinel filename marking a versioned key as deleted. */
 const DELETE_MARKER = '__deleted__';
+/** Suffix for a delete marker retained in version history after a later upload. */
+const HISTORICAL_MARKER_SUFFIX = '.deleted';
 /** Suffix for version metadata sidecars (internal namespace only). */
 const VERSION_META_SUFFIX = '.json';
 
@@ -72,7 +75,17 @@ export function deleteMarkerPath(root: string, key: string): string {
 	return join(root, VERSIONS_DIR, key, DELETE_MARKER);
 }
 
-/** True if a versions-directory entry is a real version body (not metadata or a sentinel). */
+/** Absolute path to a delete marker retained in version history under its own version ID. */
+export function historicalMarkerPath(root: string, key: string, versionId: string): string {
+	return join(root, VERSIONS_DIR, key, versionId + HISTORICAL_MARKER_SUFFIX);
+}
+
+/** The version ID of a retained delete-marker entry, or undefined for any other entry. */
+export function historicalMarkerVersionId(entry: string): string | undefined {
+	return entry.endsWith(HISTORICAL_MARKER_SUFFIX) ? entry.slice(0, -HISTORICAL_MARKER_SUFFIX.length) : undefined;
+}
+
+/** True if a versions-directory entry is a real version body (not metadata or a marker). */
 export function isVersionEntry(entry: string): boolean {
-	return entry !== DELETE_MARKER && !entry.endsWith(VERSION_META_SUFFIX);
+	return entry !== DELETE_MARKER && !entry.endsWith(VERSION_META_SUFFIX) && !entry.endsWith(HISTORICAL_MARKER_SUFFIX);
 }

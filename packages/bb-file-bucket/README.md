@@ -367,13 +367,9 @@ stored data versions; `get()` returns `null` and `scan()` omits the file.
 On S3, deleting the current data version exposes the next entry in the version
 history, which may be another data version or a delete marker.
 
-**Local limitation:** the mock keeps only an active delete-marker flag, not
-delete markers ordered within the version history. A subsequent `put()` removes
-the flag. Consequently, `put(old)` → `delete()` → `put(replacement)` → permanent
-deletion of the replacement can expose `old` locally, whereas S3 would make the
-earlier delete marker current and treat the key as deleted. See
-[Mock vs AWS Behavior Differences](./DESIGN.md#mock-vs-aws-behavior-differences)
-and use a sandbox when testing deletion history across re-uploads.
+The local mock follows the same rule: a delete marker stays in the version history
+after a later `put()`, so permanently deleting the newest data version makes an
+earlier marker current and the key reads as deleted.
 
 ## Examples
 
