@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { before, describe, test } from 'node:test';
 import { ApiError, isBlocksError } from '@aws-cdk-blocks/core';
 import { type ClusterKind, DatabaseErrors } from '@aws-cdk-blocks/bb-database';
 import type { api as apiType } from 'cdk-blocks';
@@ -48,8 +48,32 @@ function cdkBlocksDb(...args: string[]): unknown {
   return JSON.parse(stdout);
 }
 
+/**
+ * Sends one statement to the aurora cluster, again while the connect fails, so a paused cluster resumes.
+ * Never rejects: if the cluster does not answer, the aurora tests fail on their own statements.
+ */
+async function wakeAurora(api: typeof apiType, attempts = 3): Promise<void> {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await api.dbxcCommentCount(0);
+      return;
+    } catch (e) {
+      if (!isBlocksError(e, DatabaseErrors.ConnectionFailed)) return;
+    }
+  }
+}
+
 export function databaseBlockTests(getApi: () => typeof apiType) {
   describe('bb-database (Database + DatabaseCluster)', () => {
+    // `sharedaurora` runs at minCapacity 0 and nothing uses it between the deploy's migrations and this suite, so
+    // it has paused. A resume takes about 20 s, close to the 25 s a connect may take, and the first aurora statement
+    // could fail as ConnectionFailed. The wake starts with the suite, so the cluster resumes while the DSQL tests
+    // run; the first aurora test waits for it. A local cluster does not pause.
+    let auroraAwake: Promise<void> = Promise.resolve();
+    before(() => {
+      if ((process.env.BLOCKS_TEST_ENV || 'local') !== 'local') auroraAwake = wakeAurora(getApi());
+    });
+
     // The Kysely table types the backend imports are generated from the migration files. Generating them
     // again must give the committed files, while the dev server holds the local databases.
     test('npm run db -- types --block writes the Tables files the backend imports', () => {
@@ -302,6 +326,7 @@ export function databaseBlockTests(getApi: () => typeof apiType) {
     });
 
     test('aurora cluster - SERIAL ids, a PL/pgSQL trigger and a transaction over 3,000 rows', async () => {
+      await auroraAwake;
       const api = getApi();
       const task = await api.dbxcAdd(`task-${Date.now().toString(36)}`);
       assert.ok(task && typeof task.id === 'number' && task.done === false, 'SERIAL assigned a numeric id');
