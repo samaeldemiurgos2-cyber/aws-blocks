@@ -67,8 +67,8 @@ const ALLOWLIST = [
 		reason: 'Glob compilation: each part between `*` is escaped (the class omits `*` only because the value is split on it), `*` becomes `.*`.',
 	},
 	{
-		at: 'scripts/ci/e2e-teardown.mjs', in: 'main.token', site: 'new RegExp(`(^|-)${t}(-|$)`)',
-		reason: 'The sandbox id and stack suffix are checked against /^[A-Za-z0-9-]+$/ before this token is built.',
+		at: 'scripts/ci/_stack-match.mjs', in: 'stackMatcher.token', site: 'new RegExp(`(^|-)${t}(-|$)`)',
+		reason: 'stackMatcher checks the sandbox id and stack suffix against /^[A-Za-z0-9-]+$/ (validId, validSuffix) before this token is built.',
 	},
 ];
 

@@ -123,6 +123,24 @@ describe('always() cleanup steps', () => {
 	const runsWrapper = (step) =>
 		(step?.run ?? '').split('\n').some((l) => !/^\s*#/.test(l) && /scripts\/ci\/e2e-cleanup\.mjs/.test(l));
 
+	// A later step that runs scripts/ci/e2e-teardown.mjs on the same app also
+	// retries a failed destroy: it deletes what is left with the AWS CLI (no cdk,
+	// so no cdk.out lock), and E2E Teardown Verify waits for that delete. It must
+	// run after a cancel or failure whenever something was synthesized.
+	const appOf = (s) => s.env?.APP_DIR ?? (s.run ?? '').match(/^\s*cd "?([^"\s]+)"?\s*$/m)?.[1];
+	const teardownRetries = (steps, index) =>
+		steps
+			.slice(index + 1)
+			.some(
+				(s) =>
+					[
+						"always() && hashFiles(format('{0}/.cdk-blocks-sandbox/sandbox-id.txt', matrix.app-dir)) != ''",
+						`always() && hashFiles('${appOf(s)}/.cdk-blocks-sandbox/sandbox-id.txt') != ''`,
+					].includes(String(s.if ?? '')) &&
+					String(s.run ?? '').trim() === 'node scripts/ci/e2e-teardown.mjs "$APP_DIR"' &&
+					appOf(s) !== undefined &&
+					appOf(s) === appOf(steps[index]),
+			);
 	/**
 	 * The !cancelled() teardown lines that can't fail (`|| true`, or the step runs through e2e-cleanup.mjs,
 	 * which exits 0), or that no later wrapped cleanup step retries.
@@ -134,9 +152,10 @@ describe('always() cleanup steps', () => {
 				({ where, line, index, steps }) =>
 					/\|\| *true/.test(line) ||
 					runsWrapper(steps[index]) ||
-					!wrapped.some(
+					(!wrapped.some(
 						(t) => t.where === where && t.index > index && t.line.endsWith(` -- ${command(line)}`),
-					),
+					) &&
+						!teardownRetries(steps, index)),
 			)
 			.map(({ where, line }) => `${where}: ${line}`);
 	};
@@ -160,8 +179,10 @@ describe('always() cleanup steps', () => {
 			.map(([, id]) => id)
 			.filter((id) => runsWrapper(steps.find((s) => s.id === id)));
 
-	it('finds the teardown steps of the hosting, telemetry, amplify and native jobs', () => {
-		assert.ok(teardownLines.length >= 8, JSON.stringify(teardownLines, null, 2));
+	// Not E2E Hosting: its legs start their deletes with e2e-teardown.mjs (one
+	// leg runs the product destroy first), and E2E Teardown Verify (hosting) waits.
+	it('finds the teardown steps of the telemetry, amplify and native jobs', () => {
+		assert.ok(teardownLines.length >= 7, JSON.stringify(teardownLines, null, 2));
 	});
 
 	// always(), then the credentials check. Only conditions that skip a retry the job no longer needs may
@@ -212,6 +233,35 @@ describe('always() cleanup steps', () => {
 		assert.equal(unretried(withRun('npx tsx other-destroy.ts')).length, 1, 'other stack');
 		assert.equal(unretried(withRun('tsx test/sandbox-destroy.ts app.ts')).length, 1, 'other command');
 		assert.equal(unretried(withRun(wrappedRun)).length, 1, 'the !cancelled() step wrapped: it never fails');
+		// The E2E Hosting nextjs leg: its always() e2e-teardown.mjs step deletes what a failed destroy left.
+		const appDestroy = { ...destroy, env: { APP_DIR: 'app' }, run: 'cd "$APP_DIR"\nnpx tsx test/sandbox-destroy.ts app.ts' };
+		const teardown = {
+			...step('Tear down', "always() && hashFiles('app/.cdk-blocks-sandbox/sandbox-id.txt') != ''", 'node scripts/ci/e2e-teardown.mjs "$APP_DIR"'),
+			env: { APP_DIR: 'app' },
+		};
+		assert.deepEqual(unretried(wf([appDestroy, teardown])), []);
+		assert.equal(unretried(wf([teardown, appDestroy])).length, 1, 'teardown comes first');
+		assert.equal(unretried(wf([appDestroy, { ...teardown, if: '!cancelled()' }])).length, 1, 'teardown skipped after a cancel');
+		assert.equal(unretried(wf([appDestroy, { ...teardown, if: "always() && job.status == 'success'" }])).length, 1, 'teardown only on success');
+		assert.equal(unretried(wf([appDestroy, { ...teardown, env: { APP_DIR: 'other-app' } }])).length, 1, 'teardown of another app');
+		assert.equal(unretried(wf([appDestroy, { ...teardown, env: {} }])).length, 1, 'teardown with no app');
+		const otherGuard = "always() && hashFiles('other-app/.cdk-blocks-sandbox/sandbox-id.txt') != ''";
+		assert.equal(unretried(wf([appDestroy, { ...teardown, if: otherGuard }])).length, 1, "guard on another app's id file");
+		const guard = "hashFiles('app/.cdk-blocks-sandbox/sandbox-id.txt') != ''";
+		for (const cond of [
+			`always() && hashFiles('x') != '' && job.status == 'success' && ${guard}`,
+			`always() && ${guard} && success()`,
+			`always() && ${guard} && !cancelled()`,
+		]) {
+			assert.equal(unretried(wf([appDestroy, { ...teardown, if: cond }])).length, 1, cond);
+		}
+		for (const run of ['echo hi', 'exit 0\nnode scripts/ci/e2e-teardown.mjs "$APP_DIR"', 'cd elsewhere\nnode scripts/ci/e2e-teardown.mjs "$APP_DIR"']) {
+			assert.equal(unretried(wf([appDestroy, { ...teardown, run }])).length, 1, run);
+		}
+		const { env: _d, ...noAppDestroy } = { ...appDestroy, run: 'npx tsx test/sandbox-destroy.ts app.ts' };
+		const { env: _t, ...noAppTeardown } = teardown;
+		assert.equal(unretried(wf([noAppDestroy, noAppTeardown])).length, 1, 'neither step names an app');
+		assert.equal(unretried(wf([{ ...appDestroy, run: `${appDestroy.run} || true` }, teardown])).length, 1, '|| true with a teardown');
 	});
 
 	it('accepts only the cleanup conditions that still run after a cancel, with credentials', () => {
@@ -231,7 +281,7 @@ describe('always() cleanup steps', () => {
 		}
 	});
 
-	// E2E Hosting's Destroy sandbox, for one: it must fail on a failed destroy, so Cleanup sandbox retries.
+	// A destroy step a cleanup retries must fail on a failed destroy, or the retry never runs.
 	it('a step that a cleanup retries does not run its teardown through e2e-cleanup.mjs', () => {
 		for (const t of teardownLines) {
 			const bad = wrappedRetried(t);

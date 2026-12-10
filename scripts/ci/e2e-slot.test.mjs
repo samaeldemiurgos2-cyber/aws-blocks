@@ -97,7 +97,11 @@ describe('pr-e2e-hosting.yml E2E Hosting accounts', () => {
 		assert.ok(slotStep < creds, 'the e2e-slot step must run before the credentials');
 		assert.equal(steps[slotStep].with.offset, '${{ matrix.account-offset }}');
 		assert.equal(steps[creds].with.index, `\${{ steps.${steps[slotStep].id}.outputs.index }}`);
+		// The deploy's and the teardown's (fresh credentials for the delete).
 		const assumes = steps.filter((s) => s.uses === './.github/actions/e2e-aws-credentials');
-		assert.equal(assumes.length, 1, 'every credentials step of the job must use the leg slot');
+		assert.equal(assumes.length, 2, 'the deploy and the teardown credentials');
+		for (const s of assumes) {
+			assert.equal(s.with.index, `\${{ steps.${steps[slotStep].id}.outputs.index }}`, 'every credentials step of the job must use the leg slot');
+		}
 	});
 });

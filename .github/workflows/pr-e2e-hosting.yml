@@ -114,7 +114,10 @@ jobs:
       contents: read
       id-token: write  # assumes the AWS role below
     name: E2E Hosting (${{ matrix.framework }})
-    timeout-minutes: 60
+    # Room for the nextjs leg's in-job product destroy (up to 35 min) after
+    # setup and the suite. A number: install-playwright.test.mjs bounds the
+    # Playwright step by it.
+    timeout-minutes: 70
     # No build-and-test-local edge on purpose, see e2e-sandbox.
     needs: [detect-changes, build]
     if: contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'hosting') && github.event.pull_request.head.repo.full_name == github.repository
@@ -143,7 +146,10 @@ jobs:
       # failed deletes queue behind other runs, which no delay inside one run
       # avoids. scripts/ci/hosting-teardown-replay.mjs replays recent runs'
       # deletes through that quota, to check how long they wait or to evaluate
-      # a schedule or other offsets (its header lists the inputs).
+      # a schedule or other offsets (its header lists the inputs). It reads the
+      # legs' own destroy logs, so only runs from before the legs left their
+      # deletes to E2E Teardown Verify (hosting) are complete (only the nextjs
+      # leg destroys in-job since).
       matrix:
         include:
           - framework: spa
@@ -158,10 +164,13 @@ jobs:
             script: test:e2e:hosting-spa
             front-door: alb
             account-offset: 5
+          # Also runs the product's destroySandbox() in-job (see Destroy
+          # sandbox below), the one leg that does.
           - framework: nextjs
             app-dir: test-apps/hosting-ssr
             script: test:e2e:hosting-ssr
             account-offset: 1
+            product-destroy: true
           - framework: nuxt
             app-dir: test-apps/hosting-ssr-nuxt
             script: test:e2e:hosting-ssr-nuxt
@@ -212,8 +221,8 @@ jobs:
       HOSTING_COMPUTE_TYPE: ${{ matrix.compute-type || 'lambda' }}
       HOSTING_FRONT_DOOR: ${{ matrix.front-door || '' }}
       HOSTING_NITRO_STREAMING: ${{ matrix.nitro-streaming || '' }}
-      # The suite keeps its sandbox; Destroy sandbox below deletes it (after the
-      # Web Function and front-door redeploy checks, which need it).
+      # The suite keeps its sandbox; the teardown at the end starts its delete
+      # (after the Web Function and front-door redeploy checks, which need it).
       BLOCKS_SANDBOX_KEEP: '1'
       E2E_FROM_EMAIL: ${{ secrets.E2E_FROM_EMAIL }}
     steps:
@@ -272,6 +281,14 @@ jobs:
           echo "::add-mask::$secret"
           echo "BLOCKS_TEST_SUPPORT_SECRET=$secret" >> "$GITHUB_ENV"
 
+      # How busy this leg's account is as its deploy starts: the stack deletes
+      # in flight (the legs no longer wait for theirs, see the teardown below)
+      # and the EDGE REST API quota. Measures only; never fails the leg.
+      - name: Account load at deploy start
+        env:
+          LEG: ${{ matrix.framework }}
+        run: node scripts/ci/e2e-account-load.mjs "$LEG"
+
       - name: E2E Test Hosting (${{ matrix.framework }})
         id: e2e
         run: npm run ${{ matrix.script }}
@@ -287,24 +304,142 @@ jobs:
         if: matrix.front-door
         run: npx tsx scripts/ci/hosting-redeploy.ts ${{ matrix.app-dir }}
 
-      # Runs whenever the suite ran, passed or failed, like the suite's own
-      # afterAll destroy did, and a failed destroy fails the job, as it did
-      # from the afterAll (Web Function legs too; before, only Cleanup sandbox
-      # destroyed theirs, and ignored a failure). Cleanup sandbox retries when
-      # this step didn't succeed.
+      # The nextjs leg runs the product's destroySandbox() on its hosting
+      # stack, as every leg did before, so a hosting stack still goes through
+      # the product destroy on every run: the destroy synth with Hosting in it
+      # (reusing the build, by OpenNext's marker for Next.js), the
+      # throttle-aware retries on its two REST APIs, and bucket emptying
+      # before a retry. Not the preview leg: its app adds Hosting only in
+      # production or preview mode, and the product's destroy synth runs in
+      # neither, so its destroy covers no hosting code. A failed
+      # destroy, or one that leaves the stack (E2E_TEARDOWN_STRICT below),
+      # fails the leg. The teardown below still runs after it and hands over
+      # whatever is left. The timeout covers the product destroy's own worst
+      # case (about 30 minutes when every attempt is throttled).
       - name: Destroy sandbox
-        id: destroy
-        if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' }}
+        if: matrix.product-destroy && !cancelled() && steps.e2e.outcome != 'skipped'
+        timeout-minutes: 35
+        env:
+          APP_DIR: ${{ matrix.app-dir }}
         run: |
-          cd ${{ matrix.app-dir }}
+          cd "$APP_DIR"
           npx tsx test/sandbox-destroy.ts cdk-blocks/index.cdk.ts
 
-      # e2e-cleanup.mjs first stops what earlier steps left running (after a
-      # cancel, their cdk holds the cdk.out lock), and reports a failed destroy
-      # as a warning. It runs only once AWS credentials were set up: before that
-      # nothing was deployed (and a trailer-blocked job has no checkout).
-      - name: Cleanup sandbox
-        if: always() && steps.aws-creds.outcome == 'success' && steps.destroy.outcome != 'success'
-        run: |
-          cd ${{ matrix.app-dir }}
-          node "$GITHUB_WORKSPACE/scripts/ci/e2e-cleanup.mjs" -- npx tsx test/sandbox-destroy.ts cdk-blocks/index.cdk.ts
+      # Delete what this checkout deployed. The suite keeps its sandbox
+      # (BLOCKS_SANDBOX_KEEP above), and this also runs when the job fails, is
+      # cancelled (a new push cancels the run), times out or crashes. It waits
+      # only until each delete has started: the leg no longer spends 2-28
+      # minutes waiting for it, and E2E Teardown Verify (hosting) waits for the
+      # rest and fails on a stack left behind or DELETE_FAILED. Skipped when
+      # nothing was synthesized. Fresh credentials, since the first session can
+      # expire before a long or timed-out job gets here. GitHub force-stops a
+      # cancelled job 5 minutes after the cancel, so the three steps below get 4
+      # minutes together (the 5th is left for the actions' post steps).
+      - name: Configure AWS credentials for teardown
+        if: always() && hashFiles(format('{0}/.cdk-blocks-sandbox/sandbox-id.txt', matrix.app-dir)) != ''
+        timeout-minutes: 1
+        uses: ./.github/actions/e2e-aws-credentials
+        with:
+          role-arns: ${{ secrets.AWS_ROLE_ARNS }}
+          index: ${{ steps.e2e-slot.outputs.index }}
+
+      - name: Tear down leftover stacks
+        id: teardown
+        if: always() && hashFiles(format('{0}/.cdk-blocks-sandbox/sandbox-id.txt', matrix.app-dir)) != ''
+        timeout-minutes: 2
+        env:
+          JOB_STATUS: ${{ job.status }}
+          APP_DIR: ${{ matrix.app-dir }}
+          # Not on the leg that destroyed in-job: no stack left there is no
+          # drift, and a stack left after a passing destroy fails the leg.
+          BLOCKS_SANDBOX_KEEP: ${{ !matrix.product-destroy && '1' || '' }}
+          E2E_TEARDOWN_STRICT: ${{ matrix.product-destroy && '1' || '' }}
+          E2E_TEARDOWN_HANDOVER: ${{ runner.temp }}/teardown-handover/hosting-teardown-${{ steps.e2e-slot.outputs.index }}-${{ matrix.framework }}-${{ github.run_attempt }}.txt
+        run: node scripts/ci/e2e-teardown.mjs "$APP_DIR"
+
+      # The hand-over to E2E Teardown Verify (hosting), which the teardown
+      # writes (E2E_TEARDOWN_HANDOVER): this checkout's sandbox id and suffix,
+      # so Verify lists the account for its stacks itself, and the stacks the
+      # teardown left. An artifact, not a job output: a matrix job's outputs
+      # keep only one leg's. The file is named for the leg's account index,
+      # which picks the Verify leg that checks it, and unique per leg and
+      # attempt, since Verify downloads them all into one directory.
+      - name: Upload the teardown hand-over
+        if: always() && steps.teardown.outcome != 'skipped'
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosting-teardown-${{ steps.e2e-slot.outputs.index }}-${{ matrix.framework }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/teardown-handover/
+          retention-days: 7
+          if-no-files-found: error
+
+  # E2E Teardown Verify for the E2E Hosting legs, which spread over every E2E
+  # account (account-offset): one leg per account index. It waits for the
+  # deletes the legs' teardowns started, re-lists the account for each
+  # handed-over checkout's stacks and for every Hosting stack of this PR (a
+  # stack no teardown handed over, or a leg whose hand-over never arrived, is
+  # caught too), and fails on a stack not gone within the budget or left
+  # DELETE_FAILED after the retries. Not a required check; no job needs it.
+  # It is part of this workflow's run, so "Re-run failed jobs" on a Hosting
+  # leg is offered once Verify has also finished (usually within minutes of
+  # the last leg; up to its 50-minute timeout).
+  teardown-verify-hosting:
+    name: E2E Teardown Verify (hosting, account index ${{ matrix.index }})
+    permissions:
+      contents: read
+      id-token: write  # assumes the AWS role below
+    needs: [e2e-hosting]
+    if: >-
+      !cancelled() && github.event.pull_request.head.repo.full_name == github.repository &&
+      needs.e2e-hosting.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: e2e
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every E2E account index (E2E_ACCOUNTS in .github/actions/e2e-slot).
+        # A hand-over for an index outside this list fails every leg below.
+        index: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      # Into one directory: a pattern that matches one artifact downloads it
+      # without the artifact's directory anyway.
+      - name: Download the teardown hand-overs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: hosting-teardown-*
+          path: ${{ runner.temp }}/handover
+          merge-multiple: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            scripts/ci
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Configure AWS credentials
+        uses: ./.github/actions/e2e-aws-credentials
+        with:
+          role-arns: ${{ secrets.AWS_ROLE_ARNS }}
+          index: ${{ matrix.index }}
+
+      # More retries than the default: the legs' deletes now overlap, and a
+      # throttled (429) REST API delete took 9-32 minutes to clear in the
+      # November data. The budget (40 min) still bounds the step.
+      - name: Wait for the E2E Hosting stack deletes
+        env:
+          E2E_WAIT_RETRY_DELAYS_MS: '60000,120000,240000,300000'
+          HANDOVER_DIR: ${{ runner.temp }}/handover
+          INDEX: ${{ matrix.index }}
+          ACCOUNTS: ${{ strategy.job-total }}
+          PR: ${{ github.event.pull_request.number || github.run_id }}
+        run: >-
+          node scripts/ci/e2e-stack-wait.mjs --handover-dir "$HANDOVER_DIR" --account-index "$INDEX"
+          --accounts "$ACCOUNTS" --pr-stacks blocks-hosting- "$PR"

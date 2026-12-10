@@ -377,7 +377,7 @@ jobs:
 
       # Deletes the stacks a cancelled or crashed E2E job leaves behind.
       - name: Test the E2E teardown
-        run: node --test scripts/ci/e2e-teardown.test.mjs scripts/ci/e2e-stack-wait.test.mjs
+        run: node --test scripts/ci/e2e-teardown.test.mjs scripts/ci/e2e-stack-wait.test.mjs scripts/ci/e2e-account-load.test.mjs
 
       # Retries the Amplify interop sandbox delete when CloudFormation gives up
       # on a throttled resource delete.
