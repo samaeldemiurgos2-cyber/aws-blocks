@@ -24,11 +24,13 @@ export interface ConnectionRecord {
 	tokenIat?: number;
 	/** Subscription record: unique id (`jti`) of that channel token. */
 	tokenId?: string;
+	/** Subscription record: unique to the subscribe that wrote it (see waitForChannelIndex in index.aws.ts). */
+	subscribeId?: string;
 	/** Revocation record: when access for the principal was revoked (unix seconds). */
 	revokedAt?: number;
 }
 
-const STRING_FIELDS = ['connectionId', 'channel', 'principal', 'tokenId'] as const;
+const STRING_FIELDS = ['connectionId', 'channel', 'principal', 'tokenId', 'subscribeId'] as const;
 const NUMBER_FIELDS = ['expiresAt', 'connectedAt', 'lastTtlSweep', 'tokenExp', 'tokenIat', 'revokedAt'] as const;
 
 /**
