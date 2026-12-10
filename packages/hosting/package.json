@@ -70,7 +70,7 @@
     "@aws-sdk/client-ssm": "^3.1185.0",
     "@aws-sdk/signature-v4a": "^3.1138.0",
     "acorn": "^8.15.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.2",
     "fast-glob": "^3.3.3",
     "jiti": "^2.7.0",
     "local-pkg": "^0.5.1",

@@ -110,7 +110,7 @@
     "@smithy/shared-ini-file-loader": "^4.7.2",
     "@smithy/types": "^4.19.0",
     "ci-info": "^4.4.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.2",
     "http-proxy": "^1.18.1"
   },
   "peerDependencies": {
