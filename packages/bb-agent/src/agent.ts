@@ -19,7 +19,7 @@ import { AgentErrors, agentErrorFromChunk, blocksAgentError, brandedModelUnavail
 import { createUntrustedNonce, untrustedDataInstructions, wrapUntrustedToolError, wrapUntrustedToolOutput } from './untrusted.js';
 import { TurnOutcomes } from './turn-outcomes.js';
 import { BB_NAME, BB_VERSION } from './version.js';
-import { ulid } from 'ulid';
+import { monotonicFactory, ulid } from 'ulid';
 import { createHash } from 'node:crypto';
 
 /**
@@ -51,6 +51,14 @@ export interface AgentTurnPayload<TContext = DefaultToolContext> {
 	 */
 	dispatchId?: string;
 }
+
+/**
+ * Mints conversation message ids. `getConversation()` returns messages in `messageId` order, and a
+ * plain `ulid()` only orders ids from different milliseconds: within one millisecond the random
+ * part decides, so a turn's `tool-call` could come back before the `user` message that caused it.
+ * A monotonic factory makes every id this process mints greater than the one before.
+ */
+const nextMessageId = monotonicFactory();
 
 /** Key under which the per-call tool context is threaded through Strands `invocationState`. */
 const TOOL_CONTEXT_KEY = '__bbAgentToolContext';
@@ -399,7 +407,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 			// Best-effort: persist error to conversation history (don't let DB failure block error chunk)
 			try {
 				if (payload.conversationId && this.messages) {
-					await this.saveMessage({ conversationId: payload.conversationId, messageId: ulid(), role: 'assistant' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ error: clientMessage, ...(errorName && { errorName }) }) });
+					await this.saveMessage({ conversationId: payload.conversationId, messageId: nextMessageId(), role: 'assistant' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ error: clientMessage, ...(errorName && { errorName }) }) });
 				}
 			} catch (persistErr) {
 				this.log.error('Failed to persist error to history', { error: persistErr });
@@ -558,7 +566,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 
 		// Only persist user message on initial path (not resume)
 		if (!interruptResponses && conversationId && this.messages) {
-			await this.saveMessage({ conversationId, messageId: ulid(), role: 'user' as const, content: message, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: '{}' });
+			await this.saveMessage({ conversationId, messageId: nextMessageId(), role: 'user' as const, content: message, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: '{}' });
 		}
 
 		let fullText = '';
@@ -607,14 +615,14 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 					// History keeps the paired tool-call/tool-result rows for a cancelled call too: the
 					// tool-result row records the denial for audit (see the README's HITL row sequence).
 					if (conversationId && this.messages) {
-						await this.saveMessage({ conversationId, messageId: ulid(), role: 'tool-call' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ toolName: event.toolUse.name, toolInput: event.toolUse.input }) });
+						await this.saveMessage({ conversationId, messageId: nextMessageId(), role: 'tool-call' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ toolName: event.toolUse.name, toolInput: event.toolUse.input }) });
 					}
 				} else if (event instanceof AfterToolCallEvent) {
 					if (!cancelledToolUseIds.has(event.toolUse.toolUseId)) {
 						await this.rt.publish('chunks', channelId, { type: 'tool-result', toolName: event.toolUse.name });
 					}
 					if (conversationId && this.messages) {
-						await this.saveMessage({ conversationId, messageId: ulid(), role: 'tool-result' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ toolName: event.toolUse.name, toolOutput: event.result?.content }) });
+						await this.saveMessage({ conversationId, messageId: nextMessageId(), role: 'tool-result' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ toolName: event.toolUse.name, toolOutput: event.result?.content }) });
 					}
 				} else if (event instanceof AgentResultEvent) {
 					const u = event.result.metrics?.toJSON()?.accumulatedUsage;
@@ -632,7 +640,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 						// resumes as soon as complete() rejects must find the row already written, or
 						// getPendingInterrupts() could see the approvals without the interrupt they answer.
 						if (conversationId && this.messages) {
-							await this.saveMessage({ conversationId, messageId: ulid(), role: 'interrupt' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ interrupts: pendingInterrupts }) });
+							await this.saveMessage({ conversationId, messageId: nextMessageId(), role: 'interrupt' as const, content: '', contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ interrupts: pendingInterrupts }) });
 						}
 						// Publish interrupt chunk with pending approvals
 						await this.publishTerminal(channelId, dispatchId, {
@@ -676,7 +684,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 				// AfterToolCallEvent for a call cancelled via `event.cancel` (carrying the
 				// cancellation as the result), which the loop above persists as
 				// 'tool-result', so no dangling tool_use is left behind for the next turn.
-				await this.saveMessage({ conversationId, messageId: ulid(), role: 'assistant' as const, content: fullText, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ error: stoppedError, latencyMs }) });
+				await this.saveMessage({ conversationId, messageId: nextMessageId(), role: 'assistant' as const, content: fullText, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ error: stoppedError, latencyMs }) });
 			}
 			await this.publishTerminal(channelId, dispatchId, { type: 'error', error: stoppedError });
 			return;
@@ -686,7 +694,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		if (interrupted) return;
 
 		if (conversationId && this.messages) {
-			await this.saveMessage({ conversationId, messageId: ulid(), role: 'assistant' as const, content: fullText, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ usage, latencyMs }) });
+			await this.saveMessage({ conversationId, messageId: nextMessageId(), role: 'assistant' as const, content: fullText, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ usage, latencyMs }) });
 		}
 
 		// TODO: use partial update when KVStore supports it (DynamoDB UpdateItem)
@@ -1067,7 +1075,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		if (conversationId && this.messages) {
 			for (const r of responses) {
 				const content = r.response != null ? String(r.response) : r.approved ? (r.trust ? 'trust' : 'yes') : 'no';
-				await this.saveMessage({ conversationId, messageId: ulid(), role: 'approval' as const, content, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ interruptId: r.interruptId, approved: r.approved, trust: r.trust ?? false, response: r.response, toolName: r.toolName, input: r.input }) });
+				await this.saveMessage({ conversationId, messageId: nextMessageId(), role: 'approval' as const, content, contentType: 'text' as const, userId, createdAt: Date.now(), metadata: JSON.stringify({ interruptId: r.interruptId, approved: r.approved, trust: r.trust ?? false, response: r.response, toolName: r.toolName, input: r.input }) });
 			}
 		}
 		// Translate to format for Strands — use response directly if provided, otherwise translate from approved/trust

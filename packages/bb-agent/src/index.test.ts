@@ -1427,6 +1427,39 @@ describe('deleteConversation ownership scoping', () => {
 	});
 });
 
+// ── getConversation message order ────────────────────────────────────────────
+
+describe('getConversation message order', () => {
+	// Regression: message ids came from a plain `ulid()`, which only orders ids from
+	// different milliseconds. When a turn wrote its messages within one millisecond,
+	// the random part of each id decided their order, so getConversation() could
+	// return a turn's tool call before the user message that caused it.
+	test('returns messages written in the same millisecond in the order they were written', async (t) => {
+		const agent = new Agent(new Scope('test-message-order'), 'mo', {
+			systemPrompt: 'test',
+			model: { deployed: { provider: 'canned' }, local: { provider: 'canned' } },
+			tools: (tool) => ({
+				getWeather: tool({ description: 'weather', parameters: z.object({ city: z.string() }), handler: async () => ({ temp: 22 }) }),
+			}),
+		});
+		const userId = 'owner-1';
+		const convId = await agent.createConversationId(userId);
+
+		// Every message of every turn below gets the same timestamp.
+		const now = Date.now();
+		t.mock.method(Date, 'now', () => now);
+		for (let turn = 0; turn < 3; turn++) {
+			await (await agent.stream('what is the weather?', { conversationId: convId, userId })).complete();
+		}
+
+		const history = await agent.getConversation(convId, { userId });
+		assert.deepStrictEqual(
+			history.map((m) => m.role),
+			Array.from({ length: 3 }, () => ['user', 'tool-call', 'tool-result', 'assistant']).flat(),
+		);
+	});
+});
+
 // ── stream / resume / getPendingInterrupts ownership scoping ─────────────────
 
 describe('conversation ownership on write paths', () => {
