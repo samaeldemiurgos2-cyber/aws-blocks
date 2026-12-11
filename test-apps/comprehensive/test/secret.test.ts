@@ -75,7 +75,10 @@ export function secretTests(_getApi: () => typeof apiType) {
       const { value } = await testSupport.secretGetGenerated(secret);
       assert.ok(value !== null, 'generated secret should have a value before any put');
       assert.strictEqual(typeof value, 'string');
-      assert.ok(value.length > 0);
+      // Secrets Manager's default generator: 32 letters, digits and punctuation.
+      // The mock draws from the same set, so a value that needs encoding in a
+      // URL or header needs it locally too.
+      assert.match(value, /^[A-Za-z0-9!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]{32}$/);
     });
 
     test('Secret - named secret put then get round-trips', async () => {

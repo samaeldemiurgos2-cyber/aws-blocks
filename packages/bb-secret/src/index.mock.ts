@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
 import { Logger } from '@aws-cdk-blocks/bb-logger';
@@ -108,12 +108,37 @@ function safeJsonParse(raw: string): unknown {
 }
 
 /**
- * Produce a random 32-character value for a `generate: true` secret, mirroring
- * (locally) the random string Secrets Manager's generator seeds on first deploy.
- * Only the length/shape matters for parity — the mock is dev-only plaintext.
+ * The character types Secrets Manager's generator draws from by default (the
+ * `GenerateSecretString: {}` a `generate: true` secret deploys with): upper and
+ * lower case letters, digits, and the punctuation `ExcludePunctuation` names.
+ */
+const GENERATED_CHARACTER_TYPES = [
+	'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
+	'abcdefghijklmnopqrstuvwxyz',
+	'0123456789',
+	'!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~',
+] as const;
+const GENERATED_CHARACTERS = GENERATED_CHARACTER_TYPES.join('');
+const GENERATED_LENGTH = 32;
+
+/**
+ * Produce a random value for a `generate: true` secret the way Secrets
+ * Manager's generator does with its defaults: 32 characters from
+ * {@link GENERATED_CHARACTER_TYPES}, with at least one of each type
+ * (`RequireEachIncludedType`). The value can hold characters such as `"`, `/`,
+ * `+` or `%`, so code that puts it into a URL, header or connection string
+ * without encoding fails locally as it would on AWS. The mock is dev-only
+ * plaintext; only the length and character set matter for parity.
  */
 function generateMockValue(): string {
-	return randomBytes(24).toString('base64url').slice(0, 32);
+	const chars = GENERATED_CHARACTER_TYPES.map((type) => type[randomInt(type.length)]);
+	while (chars.length < GENERATED_LENGTH) chars.push(GENERATED_CHARACTERS[randomInt(GENERATED_CHARACTERS.length)]);
+	// Shuffle (Fisher–Yates) so the guaranteed characters aren't always first.
+	for (let i = chars.length - 1; i > 0; i--) {
+		const j = randomInt(i + 1);
+		[chars[i], chars[j]] = [chars[j], chars[i]];
+	}
+	return chars.join('');
 }
 
 // The local mock persists secret values as plaintext on disk (.cdk-blocks/local/data). Warn

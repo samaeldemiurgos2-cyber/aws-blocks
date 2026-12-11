@@ -130,6 +130,50 @@ describe('Secret (mock)', () => {
 		assert.ok(value.length > 0);
 	});
 
+	test("generate:true seeds a value from Secrets Manager's default character set", async () => {
+		// Secrets Manager's generator defaults: 32 characters, upper and lower case
+		// letters, digits and punctuation, with at least one of each. A URL-safe
+		// value locally let code that skips encoding work in `npm run dev` and fail
+		// on AWS.
+		const punctuation = '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~';
+		const scope = freshScope();
+		const seenPunctuation = new Set<string>();
+		for (let i = 0; i < 20; i++) {
+			const value = await new Secret(scope, `generated-${i}`, { generate: true }).get();
+			assert.ok(value !== null);
+			assert.strictEqual(value.length, 32);
+			const chars = [...value];
+			assert.ok(
+				chars.some((c) => c >= 'A' && c <= 'Z'),
+				`no upper-case letter in ${value}`,
+			);
+			assert.ok(
+				chars.some((c) => c >= 'a' && c <= 'z'),
+				`no lower-case letter in ${value}`,
+			);
+			assert.ok(
+				chars.some((c) => c >= '0' && c <= '9'),
+				`no digit in ${value}`,
+			);
+			assert.ok(
+				chars.some((c) => punctuation.includes(c)),
+				`no punctuation in ${value}`,
+			);
+			for (const c of chars) {
+				assert.ok(
+					/[A-Za-z0-9]/.test(c) || punctuation.includes(c),
+					`unexpected character ${JSON.stringify(c)}`,
+				);
+				if (punctuation.includes(c)) seenPunctuation.add(c);
+			}
+		}
+		// Not only the two URL-safe marks base64url uses.
+		assert.ok(
+			[...seenPunctuation].some((c) => c !== '-' && c !== '_'),
+			'punctuation is limited to - and _',
+		);
+	});
+
 	test('generate:true does not overwrite an existing value on re-construction', async () => {
 		const scope = freshScope();
 		const first = new Secret(scope, 'signing-key', { generate: true });

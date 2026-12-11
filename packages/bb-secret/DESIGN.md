@@ -87,7 +87,9 @@ For a stack-managed secret it creates one `aws-cdk-lib/aws-secretsmanager.Secret
   `GenerateSecretString` nor `SecretString` as empty → no `SecretString` on read
   → `null`). `generate: true` keeps the generator for secrets that only need to
   exist (signing/HMAC keys); the mock seeds an equivalent random value so the two
-  layers match.
+  layers match: 32 characters from the generator's default set (letters, digits
+  and punctuation, at least one of each), so a value that needs encoding locally
+  needs it on AWS too.
 - **Encryption:** default `aws/secretsmanager` KMS key. The block never sets
   `encryptionKey`, but something outside it (a CDK property injector) can; see
   framework key mode below for the KMS grant that follows.

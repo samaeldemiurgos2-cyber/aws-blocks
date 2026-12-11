@@ -70,8 +70,11 @@ export interface SecretOptions<T = string> {
 	 *
 	 * On AWS this uses Secrets Manager's generator (a 32-character random string).
 	 * The mock seeds an equivalent random string on first construction so local
-	 * and deployed behavior match. Do **not** combine with `schema`: a generated
-	 * random string is not valid JSON, so a typed secret must be set explicitly.
+	 * and deployed behavior match. Both draw from the generator's default set:
+	 * letters, digits and punctuation such as `"`, `/`, `+` and `%`, so encode
+	 * the value before putting it in a URL, header or connection string. Do
+	 * **not** combine with `schema`: a generated random string is not valid JSON,
+	 * so a typed secret must be set explicitly.
 	 *
 	 * Ignored when wrapping an existing secret via {@link Secret.fromExisting}.
 	 */
