@@ -235,14 +235,17 @@ function runSteps(job, ctx) {
 	return failed ? 'failure' : 'success';
 }
 
-/** The context a job's `if:` sees. */
-function jobContext(needs, cancelled, fork = false) {
+/**
+ * The context a job's `if:` sees, in a PR run or a merge queue run (`event`
+ * `merge_group`, which has no PR and never comes from a fork).
+ */
+function jobContext(needs, cancelled, fork = false, event = 'pull_request') {
+	const payload =
+		event === 'merge_group'
+			? { merge_group: { base_sha: 'base', head_ref: 'refs/heads/gh-readonly-queue/main/pr-1-abc' } }
+			: { pull_request: { number: 1, head: { repo: { full_name: fork ? 'fork/repo' : 'owner/repo' } } } };
 	return {
-		github: {
-			event_name: 'pull_request',
-			repository: 'owner/repo',
-			event: { pull_request: { number: 1, head: { repo: { full_name: fork ? 'fork/repo' : 'owner/repo' } } } },
-		},
+		github: { event_name: event, repository: 'owner/repo', event: payload },
 		needs,
 		secrets: {},
 		status: {
@@ -261,16 +264,16 @@ function jobContext(needs, cancelled, fork = false) {
  * is true for the jobs after it. The jobs beside it keep their results, the
  * worst case for a required check downstream. Only the `required` jobs run
  * their steps; the others succeed when they start. `fork` makes the PR come
- * from a fork.
+ * from a fork, and `event` sets the event (see jobContext).
  */
-function simulate(jobs, { outputs, required, force = {}, cancel, fork }) {
+function simulate(jobs, { outputs, required, force = {}, cancel, fork, event }) {
 	const results = {};
 	const visit = (id) => {
 		if (results[id]) return results[id];
 		const job = jobs[id];
 		const needs = Object.fromEntries(needsOf(job).map((n) => [n, visit(n)]));
 		const cancelled = cancel !== undefined && upstreamOf(jobs, id).has(cancel);
-		const ctx = jobContext(needs, cancelled, fork);
+		const ctx = jobContext(needs, cancelled, fork, event);
 		let result;
 		try {
 			if (!condition(job.if, ctx)) result = 'skipped';
@@ -387,6 +390,56 @@ for (const [file, spec] of Object.entries(REQUIRED)) {
 							assert.equal(results[id].result, 'failure', `${name} ends ${results[id].result}`);
 						});
 					}
+				}
+			}
+		}
+	});
+}
+
+// The workflows the merge queue runs (`on: merge_group`) must report every
+// required check they hold on the merge group too: a check that never reports
+// holds the PR in the queue until it times out, and one that skips passes
+// without running. The same failure paths hold there as on the PR.
+for (const [file, spec] of Object.entries(REQUIRED)) {
+	const workflow = parse(readFileSync(`${WORKFLOWS}${file}`, 'utf8'));
+	if (!workflow.on?.merge_group) continue;
+	describe(`${file} in the merge queue`, () => {
+		const { jobs } = workflow;
+		const byName = Object.fromEntries(Object.entries(jobs).map(([id, job]) => [job.name ?? id, id]));
+		const requiredIds = new Set(spec.checks.map((name) => byName[name]));
+		const event = 'merge_group';
+
+		for (const name of spec.checks) {
+			const id = byName[name];
+
+			it(`${name}: runs when detection selects everything`, () => {
+				const results = simulate(jobs, { outputs: spec.everything, required: requiredIds, event });
+				assert.equal(results[id].result, 'success');
+			});
+
+			it(`${name}: passes when detection selects nothing`, () => {
+				const { result } = simulate(jobs, { outputs: spec.nothing, required: requiredIds, event })[id];
+				assert.ok(['success', 'skipped'].includes(result), result);
+			});
+
+			const required = [...upstreamOf(jobs, id)].filter((u) => requiredIds.has(u));
+			for (const u of [...upstreamOf(jobs, id)].filter((u) => !requiredIds.has(u))) {
+				for (const result of ['failure', 'cancelled']) {
+					it(`${name}: fails when ${u} ends ${result}`, (t) => {
+						const cancel = result === 'cancelled' ? u : undefined;
+						const scenario = {
+							outputs: spec.everything,
+							required: requiredIds,
+							force: { [u]: result },
+							cancel,
+							event,
+						};
+						const results = simulate(jobs, scenario);
+						if (results[u].result !== result) return t.skip(`${u} doesn't start here`);
+						if (required.some((r) => ['failure', 'cancelled'].includes(results[r].result)))
+							return assert.ok(['failure', 'skipped'].includes(results[id].result));
+						assert.equal(results[id].result, 'failure', `${name} ends ${results[id].result}`);
+					});
 				}
 			}
 		}

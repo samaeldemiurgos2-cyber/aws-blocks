@@ -566,7 +566,7 @@ describe('PR workflows', () => {
 			else
 				assert.equal(
 					parsed[`e2e-${name}`].if,
-					`${run} && github.event.pull_request.head.repo.full_name == github.repository`,
+					`${run} && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)`,
 				);
 			const steps = job
 				.slice(job.indexOf('    steps:\n'))
@@ -582,4 +582,202 @@ describe('PR workflows', () => {
 			);
 		});
 	}
+});
+
+// With AWS_E2E_IN_MERGE_QUEUE on, a PR runs only the local E2E jobs: Detect
+// Changes' event step drops the jobs that deploy to AWS from its outputs, and
+// the merge queue runs them.
+describe('Detect Changes event step', () => {
+	const detect = parse(readFileSync(join(WORKFLOWS, PR_WORKFLOWS[0]), 'utf8')).jobs['detect-changes'];
+	const step = detect.steps.find((s) => s.id === 'event');
+	const LOCAL = ['templates', 'templates-windows'];
+
+	/** Run the event step with the selection's outputs; returns its outputs. */
+	function eventStep(event, inQueue, selection) {
+		const dir = mkdtempSync(join(tmpdir(), 'e2e-event-'));
+		const out = join(dir, 'out');
+		writeFileSync(out, '');
+		const r = spawnSync('bash', ['-e', '-c', step.run], {
+			env: {
+				PATH: process.env.PATH,
+				GITHUB_OUTPUT: out,
+				EVENT: event,
+				IN_QUEUE: inQueue,
+				E2E: JSON.stringify(selection.e2e),
+				BLOCKED: JSON.stringify(selection.blocked),
+				RUN: JSON.stringify(selection.run),
+			},
+			encoding: 'utf8',
+		});
+		assert.equal(r.status, 0, r.stderr);
+		const outputs = readFileSync(out, 'utf8')
+			.trim()
+			.split('\n')
+			.map((l) => [l.slice(0, l.indexOf('=')), JSON.parse(l.slice(l.indexOf('=') + 1))]);
+		return { ...Object.fromEntries(outputs), stdout: r.stdout };
+	}
+
+	it('is the step the outputs come from', () => {
+		assert.ok(step, 'no event step in detect-changes');
+		for (const [output, name] of [
+			['e2e', 'e2e'],
+			['e2e-blocked', 'blocked'],
+			['e2e-run', 'run'],
+		]) {
+			assert.equal(detect.outputs[output], `\${{ steps.event.outputs.${name} }}`);
+		}
+		assert.equal(step.env.IN_QUEUE, '${{ vars.AWS_E2E_IN_MERGE_QUEUE }}');
+	});
+
+	it('keeps the selection in the merge queue, and on a PR while the variable is off', () => {
+		const selection = { e2e: ALL, blocked: ['sandbox'], run: ALL };
+		for (const [event, inQueue] of [
+			['merge_group', 'true'],
+			['merge_group', ''],
+			['pull_request', ''],
+			['pull_request', 'false'],
+		]) {
+			const r = eventStep(event, inQueue, selection);
+			assert.deepEqual([r.e2e, r.blocked, r.run], [ALL, ['sandbox'], ALL], `${event} ${inQueue}`);
+		}
+	});
+
+	it('keeps only the local jobs of a PR once the variable is on, and says so', () => {
+		const r = eventStep('pull_request', 'true', { e2e: ALL, blocked: ['templates', 'sandbox'], run: ALL });
+		assert.deepEqual([r.e2e, r.blocked, r.run], [LOCAL, ['templates'], LOCAL]);
+		assert.match(r.stdout, /::notice::The E2E jobs that deploy to AWS run in the merge queue/);
+	});
+
+	it('says nothing when the PR calls for no AWS E2E job', () => {
+		const r = eventStep('pull_request', 'true', { e2e: LOCAL, blocked: [], run: LOCAL });
+		assert.deepEqual(r.run, LOCAL);
+		assert.doesNotMatch(r.stdout, /::notice::/);
+	});
+
+	it('runs every PR workflow in the merge queue', () => {
+		for (const file of PR_WORKFLOWS) {
+			const on = parse(readFileSync(join(WORKFLOWS, file), 'utf8')).on;
+			assert.deepEqual(on.merge_group, { types: ['checks_requested'] }, file);
+		}
+	});
+});
+
+// In the merge queue HEAD is the merge group's commit: one squash commit per
+// PR on top of the base, with no trailer. The trailers come from the PRs' head
+// commits on origin (refs/pull/<n>/head), and only add jobs.
+describe('e2e-selection.sh in the merge queue', () => {
+	/**
+	 * A repo with an origin whose refs/pull/<n>/head is a commit with message
+	 * `prs[n].message` and files `prs[n].files`, and a checkout of the merge
+	 * group: one squash commit "<title> (#<n>)" per PR, in key order, on top of
+	 * main. `own` is the PR the merge group was queued for (the last by default).
+	 */
+	function queueRepo(prs, own = Object.keys(prs).at(-1)) {
+		const origin = mkdtempSync(join(tmpdir(), 'e2e-queue-origin-'));
+		git(origin, 'init', '-q', '-b', 'main');
+		writeFileSync(join(origin, 'README.md'), 'base\n');
+		git(origin, 'add', '.');
+		git(origin, 'commit', '-q', '-m', 'base');
+		for (const [n, pr] of Object.entries(prs)) {
+			git(origin, 'checkout', '-q', '-b', `pr-${n}`, 'main');
+			for (const file of pr.files) {
+				mkdirSync(join(origin, file, '..'), { recursive: true });
+				writeFileSync(join(origin, file), `${file} ${n}\n`);
+			}
+			writeFileSync(join(origin, '.msg'), pr.message ?? `change ${n}`);
+			git(origin, 'add', '--', ...pr.files);
+			git(origin, 'commit', '-q', '-F', '.msg');
+			git(origin, 'update-ref', `refs/pull/${n}/head`, 'HEAD');
+		}
+		git(origin, 'checkout', '-q', 'main');
+		const dir = mkdtempSync(join(tmpdir(), 'e2e-queue-'));
+		git(dir, 'clone', '-q', origin, '.');
+		const base = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+		for (const [n, pr] of Object.entries(prs)) {
+			for (const file of pr.files) {
+				mkdirSync(join(dir, file, '..'), { recursive: true });
+				writeFileSync(join(dir, file), `${file} ${n}\n`);
+			}
+			git(dir, 'add', '--', ...pr.files);
+			git(dir, 'commit', '-q', '-m', `PR title ${n} (#${n})`);
+		}
+		return { dir, base, ref: `refs/heads/gh-readonly-queue/main/pr-${own}-${'a'.repeat(40)}` };
+	}
+
+	function selectQueue({ dir, base, ref }) {
+		const output = join(dir, '.git', 'output');
+		writeFileSync(output, '');
+		const r = spawnSync('bash', [SCRIPT, base], {
+			cwd: dir,
+			env: {
+				...GIT_ENV,
+				GITHUB_OUTPUT: output,
+				GITHUB_STEP_SUMMARY: join(dir, '.git', 'summary'),
+				E2E_ACCOUNT: '1',
+				MERGE_GROUP_REF: ref,
+			},
+			encoding: 'utf8',
+		});
+		const out = Object.fromEntries(
+			readFileSync(output, 'utf8')
+				.split('\n')
+				.filter(Boolean)
+				.map((line) => [line.slice(0, line.indexOf('=')), JSON.parse(line.slice(line.indexOf('=') + 1))]),
+		);
+		return { status: r.status, stdout: r.stdout, ...out };
+	}
+
+	it('runs no job for a CI-only merge group without trailers', () => {
+		const r = selectQueue(queueRepo({ 12: { files: ['scripts/ci/x.sh'] } }));
+		assert.equal(r.status, 0, r.stdout);
+		assert.deepEqual([r.e2e, r.blocked, r.run], [[], [], []]);
+	});
+
+	it('runs every job when a PR ahead in the group changes packages/', () => {
+		const r = selectQueue(queueRepo({ 11: { files: ['packages/a.ts'] }, 12: { files: ['scripts/ci/x.sh'] } }));
+		assert.equal(r.status, 0, r.stdout);
+		assert.deepEqual(r.e2e, ALL);
+		assert.deepEqual(r.blocked, []);
+	});
+
+	it("adds the jobs named in each PR's head commit trailer", () => {
+		const r = selectQueue(
+			queueRepo({
+				11: { files: ['scripts/ci/a.sh'], message: 'a\n\nE2E: hosting' },
+				12: { files: ['.github/b.yml'], message: 'b\n\nE2E: Sandbox, telemetry' },
+			}),
+		);
+		assert.equal(r.status, 0, r.stdout);
+		assert.deepEqual(r.e2e, ['hosting', 'sandbox', 'telemetry']);
+		assert.match(r.stdout, /E2E trailer on the head commit of #11: hosting/);
+		assert.match(r.stdout, /E2E trailer on the head commit of #12: Sandbox, telemetry/);
+	});
+
+	it("doesn't let a trailer leave out a job the changes call for", () => {
+		const r = selectQueue(queueRepo({ 12: { files: ['packages/a.ts'], message: 'a\n\nE2E: sandbox' } }));
+		assert.equal(r.status, 0, r.stdout);
+		assert.deepEqual([r.e2e, r.blocked], [ALL, []]);
+	});
+
+	it('runs every job for an unknown job name', () => {
+		const r = selectQueue(queueRepo({ 12: { files: ['scripts/ci/a.sh'], message: 'a\n\nE2E: sandbx' } }));
+		assert.equal(r.status, 0, r.stdout);
+		assert.deepEqual(r.e2e, ALL);
+		assert.match(r.stdout, /::warning::Unknown E2E job 'sandbx'/);
+	});
+
+	it('finds the queued PR from the ref when its squash commit has no number', () => {
+		const repo = queueRepo({ 12: { files: ['scripts/ci/a.sh'], message: 'a\n\nE2E: production' } });
+		git(repo.dir, 'commit', '-q', '--amend', '-m', 'no number');
+		const r = selectQueue(repo);
+		assert.equal(r.status, 0, r.stdout);
+		assert.deepEqual(r.e2e, ['production']);
+	});
+
+	it('fails when it finds no PR, or a PR head is missing', () => {
+		const repo = queueRepo({ 12: { files: ['scripts/ci/a.sh'] } });
+		git(repo.dir, 'commit', '-q', '--amend', '-m', 'no number');
+		assert.equal(selectQueue({ ...repo, ref: 'refs/heads/other' }).status, 1);
+		assert.notEqual(selectQueue({ ...repo, ref: repo.ref.replace('pr-12-', 'pr-99-') }).status, 0);
+	});
 });

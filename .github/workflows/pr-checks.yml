@@ -14,8 +14,11 @@ name: PR Checks
 # requires approval for fork PRs from users without write access.
 #
 # Switched to `pull_request` so PRs can test their own workflow changes.
-# E2E jobs additionally check github.event.pull_request.head.repo.full_name
+# On a PR, E2E jobs additionally check github.event.pull_request.head.repo.full_name
 # to skip for fork PRs (defense in depth — pull_request already blocks secrets).
+# In the merge queue they run for every PR, fork PRs included, with the e2e
+# environment: a PR joins the queue only once it is reviewed and approved, the
+# same point at which its code reaches main.
 # TODO: Verify with AppSec before making this repo public.
 #
 # With `pull_request`, GitHub reads this file from the PR's merge commit
@@ -26,9 +29,18 @@ name: PR Checks
 # check out the head SHA: they read the head commit itself (its E2E trailer,
 # and its packed content against the base).
 
+# The merge queue (merge_group) runs this workflow and pr-e2e.yml,
+# pr-e2e-hosting.yml and pr-e2e-compute.yml on the merge group's commit: its PR
+# and the PRs ahead of it in the queue, on top of main. So the required checks,
+# the E2E jobs that deploy to AWS included, pass on what main becomes before a
+# PR merges. Once the AWS_E2E_IN_MERGE_QUEUE repository variable is true, a PR
+# runs only the local checks and the AWS E2E jobs run only in the queue (see
+# Detect Changes).
 on:
   pull_request:
     branches: ['*']
+  merge_group:
+    types: [checks_requested]
 
 # One run per PR. When a new commit is pushed, any still-running run for the
 # same PR is cancelled. Prevents two concurrent `cdk deploy` invocations from
@@ -36,7 +48,11 @@ on:
 # wedged in DELETE_FAILED and block every later run until the stack is
 # manually cleaned up in AWS.
 concurrency:
-  group: pr-checks-${{ github.event.pull_request.number }}
+  # A merge group has no PR number. Its ref (gh-readonly-queue/main/pr-<n>-<sha>)
+  # is its own, so each merge group gets one run. When the queue rebuilds the
+  # groups behind a PR that left it, a PR's new group gets a new ref, so
+  # Cancel Superseded Merge Groups cancels the runs of its old one.
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 # Grant OIDC tokens only to role-assuming jobs so PR-head build jobs cannot
@@ -82,31 +98,118 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      # E2E account for this PR (see .github/actions/e2e-slot).
+      # E2E account for this run (see .github/actions/e2e-slot).
       e2e-index: ${{ steps.e2e-slot.outputs.index }}
       # JSON array of the E2E jobs to run, e.g. ["sandbox","hosting"]
-      e2e: ${{ steps.check.outputs.e2e }}
+      e2e: ${{ steps.event.outputs.e2e }}
       # JSON array of the E2E jobs the changes call for but the trailer left
       # out. Each fails in its first step.
-      e2e-blocked: ${{ steps.check.outputs.blocked }}
+      e2e-blocked: ${{ steps.event.outputs.blocked }}
       # e2e + e2e-blocked: the E2E jobs that start. Each E2E job's `if:` checks
       # this one, so a blocked job can't be skipped by checking only `e2e`.
-      e2e-run: ${{ steps.check.outputs.run }}
+      e2e-run: ${{ steps.event.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The head commit, not the merge commit: its E2E trailer counts.
-          ref: ${{ github.event.pull_request.head.sha }}
+          # On a PR, the head commit, not the merge commit: its E2E trailer
+          # counts. In the merge queue, the merge group's commit: main plus a
+          # squash commit for its PR and each PR ahead of it, with no trailer
+          # (the repository's squash setting leaves the body blank).
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - id: e2e-slot
         uses: ./.github/actions/e2e-slot
+      # In the merge queue, the changes are the merge group's: its PR and the
+      # PRs ahead of it in the queue, against the main commit it starts from.
+      # The script reads the E2E trailers from those PRs' head commits.
       - id: check
         env:
           E2E_ACCOUNT: ${{ steps.e2e-slot.outputs.account }}
-        run: scripts/ci/e2e-selection.sh origin/main
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref }}
+        run: scripts/ci/e2e-selection.sh "${MERGE_GROUP_BASE:-origin/main}"
+      # The E2E jobs that deploy to AWS run in the merge queue, on the merge
+      # result, once the AWS_E2E_IN_MERGE_QUEUE repository variable is true.
+      # Then a PR keeps only the local ones (E2E Templates and E2E Templates
+      # (Windows)), the others skip, and E2E Sandbox and E2E Production report
+      # as skipped on the PR, which lets it join the queue. Without the
+      # variable the PR runs them as before, so turning on the merge queue
+      # comes first. Tested in scripts/ci/e2e-selection.test.mjs.
+      - id: event
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_QUEUE: ${{ vars.AWS_E2E_IN_MERGE_QUEUE }}
+          E2E: ${{ steps.check.outputs.e2e }}
+          BLOCKED: ${{ steps.check.outputs.blocked }}
+          RUN: ${{ steps.check.outputs.run }}
+        run: |
+          set -euo pipefail
+          filter=.
+          if [ "$EVENT" = pull_request ] && [ "$IN_QUEUE" = true ]; then
+            filter='map(select(. == "templates" or . == "templates-windows"))'
+            if jq -e 'any(. != "templates" and . != "templates-windows")' <<<"$RUN" >/dev/null; then
+              echo "::notice::The E2E jobs that deploy to AWS run in the merge queue, on the merge result."
+            fi
+          fi
+          {
+            echo "e2e=$(jq -c "$filter" <<<"$E2E")"
+            echo "blocked=$(jq -c "$filter" <<<"$BLOCKED")"
+            echo "run=$(jq -c "$filter" <<<"$RUN")"
+          } >> "$GITHUB_OUTPUT"
+
+  # When the queue rebuilds the merge groups behind a PR that left it, each PR
+  # behind gets a new group with a new ref (gh-readonly-queue/main/pr-<n>-<sha>),
+  # and the runs of its old group would go on deploying, holding the account
+  # locks for up to 90 minutes. Concurrency groups can't key on the PR number
+  # here (an expression can't cut it out of the ref), so this job cancels the
+  # runs of this PR's older merge groups in all four PR workflows: runs on a
+  # gh-readonly-queue/main/pr-<n>- branch other than this run's, created
+  # before it. It checks out nothing, so no merge group code runs with its
+  # actions: write token. Tested in scripts/ci/merge-group-cancel.test.mjs.
+  cancel-superseded:
+    name: Cancel Superseded Merge Groups
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the runs of this PR's older merge groups
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          branch=${HEAD_REF#refs/heads/}
+          if ! [[ $branch =~ ^gh-readonly-queue/[^/]+/pr-[0-9]+-[0-9a-f]+$ ]]; then
+            echo "::error::Unexpected merge group ref '$HEAD_REF'."
+            exit 1
+          fi
+          prefix=${branch%-*}-
+          created=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .created_at)
+          for status in queued waiting in_progress; do
+            gh api --paginate "repos/$GH_REPO/actions/runs?event=merge_group&status=$status&per_page=100" \
+              --jq '.workflow_runs[] | [.id, .head_branch, .created_at, .path] | @tsv'
+          done |
+            while IFS=$'\t' read -r id run_branch run_created path; do
+              case $path in
+                .github/workflows/pr-checks.yml | .github/workflows/pr-e2e.yml | \
+                  .github/workflows/pr-e2e-hosting.yml | .github/workflows/pr-e2e-compute.yml) ;;
+                *) continue ;;
+              esac
+              if [[ $run_branch == "$prefix"* && $run_branch != "$branch" && $run_created < "$created" ]]; then
+                echo "Cancelling run $id ($path on $run_branch), superseded by $branch."
+                gh run cancel "$id" || echo "::warning::Could not cancel run $id."
+              fi
+            done
 
   blocks-integrity:
     name: Blocks Package Integrity
+    # Compares the PR head against its base. Not a required check, and the merge
+    # queue has neither.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -399,6 +502,10 @@ jobs:
       - name: Test the required checks' failure paths
         run: node --test scripts/ci/required-checks.test.mjs
 
+      # Cancels the runs of a PR's older merge groups (cancel-superseded).
+      - name: Test the superseded merge group cancel
+        run: node --test scripts/ci/merge-group-cancel.test.mjs
+
       # The Hosting delete replay (scripts/ci/hosting-teardown-replay.mjs): its
       # log parser and quota model, against fixture logs (no GitHub calls).
       - name: Test the Hosting teardown replay
@@ -666,7 +773,7 @@ jobs:
     # that branch uses always(); the run branch keeps success(), so a cancelled
     # run still cancels the suite.
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) &&
       ((always() && (needs.detect-changes.result != 'success' || needs.local-build.result != 'success')) ||
        (success() && contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'templates')))
     runs-on: ubuntu-latest
@@ -742,7 +849,7 @@ jobs:
     # that branch uses always(); the run branch keeps success(), so a cancelled
     # run still cancels the suite.
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) &&
       ((always() && (needs.detect-changes.result != 'success' || needs.local-build.result != 'success')) ||
        (success() && contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'templates-windows')))
     runs-on: windows-latest

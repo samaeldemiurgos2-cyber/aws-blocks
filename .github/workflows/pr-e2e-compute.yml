@@ -8,9 +8,12 @@ name: PR E2E Compute Smoke
 on:
   pull_request:
     branches: ['*']
+  # The merge queue runs the jobs here on the merge result, see pr-checks.yml.
+  merge_group:
+    types: [checks_requested]
 
 concurrency:
-  group: pr-e2e-compute-${{ github.event.pull_request.number }}
+  group: pr-e2e-compute-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 # Jobs that assume an AWS role grant themselves id-token: write.
@@ -55,28 +58,64 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      # E2E account for this PR (see .github/actions/e2e-slot).
+      # E2E account for this run (see .github/actions/e2e-slot).
       e2e-index: ${{ steps.e2e-slot.outputs.index }}
       # JSON array of the E2E jobs to run, e.g. ["sandbox","hosting"]
-      e2e: ${{ steps.check.outputs.e2e }}
+      e2e: ${{ steps.event.outputs.e2e }}
       # JSON array of the E2E jobs the changes call for but the trailer left
       # out. Each fails in its first step.
-      e2e-blocked: ${{ steps.check.outputs.blocked }}
+      e2e-blocked: ${{ steps.event.outputs.blocked }}
       # e2e + e2e-blocked: the E2E jobs that start. Each E2E job's `if:` checks
       # this one, so a blocked job can't be skipped by checking only `e2e`.
-      e2e-run: ${{ steps.check.outputs.run }}
+      e2e-run: ${{ steps.event.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The head commit, not the merge commit: its E2E trailer counts.
-          ref: ${{ github.event.pull_request.head.sha }}
+          # On a PR, the head commit, not the merge commit: its E2E trailer
+          # counts. In the merge queue, the merge group's commit: main plus a
+          # squash commit for its PR and each PR ahead of it, with no trailer
+          # (the repository's squash setting leaves the body blank).
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - id: e2e-slot
         uses: ./.github/actions/e2e-slot
+      # In the merge queue, the changes are the merge group's: its PR and the
+      # PRs ahead of it in the queue, against the main commit it starts from.
+      # The script reads the E2E trailers from those PRs' head commits.
       - id: check
         env:
           E2E_ACCOUNT: ${{ steps.e2e-slot.outputs.account }}
-        run: scripts/ci/e2e-selection.sh origin/main
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_REF: ${{ github.event.merge_group.head_ref }}
+        run: scripts/ci/e2e-selection.sh "${MERGE_GROUP_BASE:-origin/main}"
+      # The E2E jobs that deploy to AWS run in the merge queue, on the merge
+      # result, once the AWS_E2E_IN_MERGE_QUEUE repository variable is true.
+      # Then a PR keeps only the local ones (E2E Templates and E2E Templates
+      # (Windows)), the others skip, and E2E Sandbox and E2E Production report
+      # as skipped on the PR, which lets it join the queue. Without the
+      # variable the PR runs them as before, so turning on the merge queue
+      # comes first. Tested in scripts/ci/e2e-selection.test.mjs.
+      - id: event
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_QUEUE: ${{ vars.AWS_E2E_IN_MERGE_QUEUE }}
+          E2E: ${{ steps.check.outputs.e2e }}
+          BLOCKED: ${{ steps.check.outputs.blocked }}
+          RUN: ${{ steps.check.outputs.run }}
+        run: |
+          set -euo pipefail
+          filter=.
+          if [ "$EVENT" = pull_request ] && [ "$IN_QUEUE" = true ]; then
+            filter='map(select(. == "templates" or . == "templates-windows"))'
+            if jq -e 'any(. != "templates" and . != "templates-windows")' <<<"$RUN" >/dev/null; then
+              echo "::notice::The E2E jobs that deploy to AWS run in the merge queue, on the merge result."
+            fi
+          fi
+          {
+            echo "e2e=$(jq -c "$filter" <<<"$E2E")"
+            echo "blocked=$(jq -c "$filter" <<<"$BLOCKED")"
+            echo "run=$(jq -c "$filter" <<<"$RUN")"
+          } >> "$GITHUB_OUTPUT"
 
   e2e-compute-smoke:
     # The compute suite: one app (test-apps/compute-smoke) with a scenario module
@@ -92,7 +131,7 @@ jobs:
       id-token: write  # assumes the AWS role below
     # No build-and-test-local edge on purpose, see e2e-sandbox.
     needs: [detect-changes]
-    if: contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'compute-smoke') && github.event.pull_request.head.repo.full_name == github.repository
+    if: contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'compute-smoke') && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 70
     environment: e2e
@@ -274,7 +313,7 @@ jobs:
       id-token: write  # assumes the AWS role below
     needs: [detect-changes, e2e-compute-smoke]
     if: >-
-      !cancelled() && github.event.pull_request.head.repo.full_name == github.repository &&
+      !cancelled() && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) &&
       (needs.e2e-compute-smoke.outputs.teardown-stacks != '')
     runs-on: ubuntu-latest
     timeout-minutes: 50
@@ -282,7 +321,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           sparse-checkout: |
             .github/actions

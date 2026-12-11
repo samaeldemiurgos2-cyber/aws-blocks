@@ -2,9 +2,10 @@ name: E2E account slot
 description: >-
   Picks which E2E account a run uses. A PR always maps to the same account
   (PR number plus offset, mod the number of accounts), so re-runs and new
-  commits update or delete their own stacks. Runs without a PR (push,
-  schedule, manual) count as PR 0, so they use account 1 unless an offset is
-  given.
+  commits update or delete their own stacks. A merge group uses the account of
+  the PR it was queued for (the pr-<number> in its ref), so parallel merge
+  groups spread across the pool. Runs without a PR (push, schedule, manual)
+  count as PR 0, so they use account 1 unless an offset is given.
 inputs:
   offset:
     description: >-
@@ -35,11 +36,16 @@ runs:
         # different length.
         E2E_ACCOUNTS: '9'
         PR_NUMBER: ${{ github.event.pull_request.number }}
+        # gh-readonly-queue/main/pr-<number>-<sha> in the merge queue.
+        QUEUE_REF: ${{ github.event.merge_group.head_ref }}
         OFFSET: ${{ inputs.offset }}
       run: |
         if ! [[ "$OFFSET" =~ ^[0-9]+$ ]]; then
           echo "::error::e2e-slot offset must be a whole number, got '$OFFSET'."
           exit 1
+        fi
+        if [ -z "$PR_NUMBER" ] && [[ $QUEUE_REF =~ /pr-([0-9]+)-[0-9a-f]+$ ]]; then
+          PR_NUMBER=${BASH_REMATCH[1]}
         fi
         index=$(( (${PR_NUMBER:-0} + 10#$OFFSET) % E2E_ACCOUNTS ))
         echo "E2E account $((index + 1)) of $E2E_ACCOUNTS"

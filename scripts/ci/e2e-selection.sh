@@ -6,7 +6,16 @@
 # .github/workflows/pr-checks.yml, which documents the E2E trailer, and its
 # copies in pr-e2e.yml, pr-e2e-hosting.yml and pr-e2e-compute.yml).
 #
-# Usage: e2e-selection.sh <base-ref>, run in a checkout of the PR head.
+# Usage: e2e-selection.sh <base-ref>, run in a checkout of the PR head, or of
+# the merge group's commit in the merge queue.
+#
+# In the merge queue (MERGE_GROUP_REF set to the merge group's head ref,
+# gh-readonly-queue/main/pr-<number>-<sha>), <base-ref> is the main commit the
+# merge group starts from, and HEAD has one squash commit per PR, whose subject
+# ends in " (#<number>)". Those commits carry no E2E trailer, so the trailers
+# come from the head commit of each PR (refs/pull/<number>/head, fetched from
+# origin). There a trailer only adds jobs: every job the changes call for runs,
+# so nothing is blocked, and an unknown job name runs every job.
 #
 # Writes three JSON arrays of job names to $GITHUB_OUTPUT:
 #   e2e      jobs to run
@@ -42,18 +51,50 @@ fi
 
 # Several E2E trailers are joined with commas; unfold joins a value that
 # continues on the next line.
-trailer=$(git log -1 --format='%(trailers:key=E2E,valueonly,unfold,separator=%x2C)' HEAD)
+trailer_of() {
+	git log -1 --format='%(trailers:key=E2E,valueonly,unfold,separator=%x2C)' "$1"
+}
+queue=${MERGE_GROUP_REF:-}
+if [ -z "$queue" ]; then
+	trailer=$(trailer_of HEAD)
+else
+	trailer=''
+	own=''
+	if [[ $queue =~ /pr-([0-9]+)-[0-9a-f]+$ ]]; then
+		own=${BASH_REMATCH[1]}
+	fi
+	prs=$({
+		[ -z "$own" ] || echo "$own"
+		git log --format=%s "$base..HEAD" | sed -nE 's/.*\(#([0-9]+)\)$/\1/p'
+	} | sort -nu)
+	if [ -z "$prs" ]; then
+		echo "::error::No PR found in the merge group $queue."
+		exit 1
+	fi
+	for pr in $prs; do
+		git fetch -q --no-tags origin "refs/pull/$pr/head"
+		pr_trailer=$(trailer_of FETCH_HEAD)
+		if [ -n "$pr_trailer" ]; then
+			echo "E2E trailer on the head commit of #$pr: $pr_trailer"
+			trailer=${trailer:+$trailer,}$pr_trailer
+		fi
+	done
+fi
 unknown=''
 if [ -z "$trailer" ]; then
 	selected=$changed
 else
-	echo "E2E trailer on the head commit: $trailer"
+	[ -n "$queue" ] || echo "E2E trailer on the head commit: $trailer"
 	selected=''
 	for key in $(echo "$trailer" | tr ',[:upper:]' ' [:lower:]'); do
 		if [ "$key" = all ]; then
 			selected=$all
 		elif [[ " $all " == *" $key "* ]]; then
 			selected="$selected $key"
+		elif [ -n "$queue" ]; then
+			echo "::warning::Unknown E2E job '$key' in an E2E trailer, so every E2E job runs. Use 'all' or any of: $all"
+			selected=$all
+			break
 		else
 			echo "::error::Unknown E2E job '$key' in the head commit's E2E trailer. Use 'all' or any of: $all"
 			unknown=1
@@ -61,6 +102,10 @@ else
 			break
 		fi
 	done
+	# In the merge queue the trailers add to the changes' jobs.
+	if [ -n "$queue" ]; then
+		selected="$changed $selected"
+	fi
 fi
 
 # E2E VPC Smoke has nothing to run while test-apps/vpc-smoke's sandbox script

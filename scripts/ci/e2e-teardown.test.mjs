@@ -684,9 +684,14 @@ describe('PR workflows', () => {
 				}
 			});
 
-			it('runs unless the run is cancelled, only for same-repo PRs, in the e2e environment', () => {
+			it('runs unless the run is cancelled, only for same-repo PRs and the merge queue, in the e2e environment', () => {
 				const cond = job.match(/^ {4}if: >-\n((?: {6}.*\n)+)/m)[1].replace(/\s+/g, ' ').trim();
-				assert.ok(cond.startsWith("!cancelled() && github.event.pull_request.head.repo.full_name == github.repository && ("), cond);
+				assert.ok(
+					cond.startsWith(
+						"!cancelled() && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) && (",
+					),
+					cond,
+				);
 				assert.match(job, /^ {4}environment: e2e$/m);
 				assert.match(job, /^ {4}permissions:\n {6}contents: read\n {6}id-token: write {2}# .*\n/m);
 				assert.ok(steps.some((st) => st.includes(CREDENTIALS)));
@@ -866,12 +871,12 @@ describe('PR workflows', () => {
 			assert.match(job, /^ {6}fail-fast: false$/m);
 		});
 
-		it('waits for every hosting leg, unless the run is cancelled, only for same-repo PRs, in the e2e environment', () => {
+		it('waits for every hosting leg, unless the run is cancelled, only for same-repo PRs and the merge queue, in the e2e environment', () => {
 			assert.equal(job.match(/^ {4}needs: \[(.*)\]$/m)[1], 'e2e-hosting');
 			const cond = job.match(/^ {4}if: >-\n((?: {6}.*\n)+)/m)[1].replace(/\s+/g, ' ').trim();
 			assert.equal(
 				cond,
-				"!cancelled() && github.event.pull_request.head.repo.full_name == github.repository && needs.e2e-hosting.result != 'skipped'",
+				"!cancelled() && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) && needs.e2e-hosting.result != 'skipped'",
 			);
 			assert.match(job, /^ {4}environment: e2e$/m);
 			assert.match(job, /^ {4}permissions:\n {6}contents: read\n {6}id-token: write {2}# .*\n/m);
