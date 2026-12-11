@@ -5,9 +5,8 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import { Annotations, Duration, RemovalPolicy, Token } from 'aws-cdk-lib';
-import { RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { BuildingBlockScope, synthGuard } from '@aws-cdk-blocks/core/cdk';
-import { resolveKmsEncryption } from '@aws-cdk-blocks/core/cdk/internal';
+import { createServerAccessLogBucket, resolveKmsEncryption } from '@aws-cdk-blocks/core/cdk/internal';
 import type { ScopeParent } from '@aws-cdk-blocks/core';
 import type { FileBucketOptions, CorsRule, ExternalBucketRef, ExternalKmsKeyRef } from './types.js';
 import { deriveBucketName, validateBucketName } from './bucket-name.js';
@@ -163,28 +162,14 @@ export class FileBucket<O extends FileBucketOptions = FileBucketOptions> extends
 			options?.accessLogging ?? this.defaults.storageAccessLogging ?? this.defaults.accessLogging;
 		let serverAccessLogsBucket: s3.Bucket | undefined;
 		if (accessLogging) {
-			// The access-log lifecycle expiry derives from the framework-wide
-			// `logRetention` default (a `RetentionDays` enum). `RetentionDays`
-			// is a numeric enum whose member value IS the day count
-			// (ONE_WEEK === 7, ONE_YEAR === 365), so it maps directly to
-			// `Duration.days(...)`. The one non-day member is INFINITE (=== 9999,
-			// "retain forever"): for it we omit the lifecycle rule so logs are
-			// never expired, rather than expiring them at a spurious 9999 days.
-			const logRetention = this.defaults.logRetention;
-			const logLifecycleRules =
-				logRetention === RetentionDays.INFINITE
-					? undefined
-					: [{ id: 'expire-access-logs', expiration: Duration.days(logRetention) }];
-			serverAccessLogsBucket = new s3.Bucket(this, 'access-logs', {
-				blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-				// Always SSE-S3, even when the data bucket uses SSE-KMS: S3 server
-				// access logging can't deliver to an SSE-KMS target bucket.
-				encryption: s3.BucketEncryption.S3_MANAGED,
-				enforceSSL: true,
-				removalPolicy,
-				autoDeleteObjects: destroy,
-				lifecycleRules: logLifecycleRules,
-			});
+			// Uses the block's own removal policy (which may override the stack
+			// default) and the stack's log retention.
+			serverAccessLogsBucket = createServerAccessLogBucket(
+				this,
+				'access-logs',
+				{ logRetention: this.defaults.logRetention, removalPolicy },
+				'expire-access-logs',
+			);
 		}
 
 		// Object Lock default retention (validated above; requires versioning and a

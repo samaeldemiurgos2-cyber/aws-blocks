@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as cdk from 'aws-cdk-lib';
-import { RetentionDays } from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import { Construct } from 'constructs';
 import { type BlocksDefaults, BlocksPresets } from './blocks-defaults.js';
 import type { ComputeBase } from './compute/compute.js';
 import { getBlocksRoot } from './root-registry.js';
+import { createServerAccessLogBucket } from './server-access-log-bucket.js';
 
 const REGISTRY_KEY = Symbol.for('BLOCKS_CONFIG_REGISTRY');
 
@@ -259,23 +259,12 @@ function ensureConfigBucket(scope: Construct): s3.Bucket {
 		// artifact here that is NOT re-derived every deploy, so under production (RETAIN, logRetention
 		// ONE_YEAR) they must not silently expire at a fixed window or be wiped by autoDelete.
 		const defaults = (root as { defaults?: BlocksDefaults }).defaults ?? BlocksPresets.production;
-		const logDestroy = defaults.removalPolicy === cdk.RemovalPolicy.DESTROY;
-		// Access-log retention follows the framework `logRetention` default (a `RetentionDays` enum
-		// whose member value IS the day count — ONE_WEEK === 7, ONE_YEAR === 365 — so it maps directly
-		// to Duration.days). INFINITE ("retain forever") omits the rule rather than expiring at a
-		// spurious 9999 days. Same conversion bb-file-bucket's access-logs bucket uses.
-		const logLifecycleRules =
-			defaults.logRetention === RetentionDays.INFINITE
-				? undefined
-				: [{ id: 'ExpireAccessLogs', expiration: cdk.Duration.days(defaults.logRetention) }];
 
 		// Dedicated, locked-down bucket that receives the config bucket's S3 server access logs, so any
 		// access to blocks-config.json is attributable. Kept separate from the config bucket (rather
-		// than self-logging) so log delivery can't loop back onto the audited data. Mirrors the
-		// access-logs bucket in packages/bb-file-bucket/src/index.cdk.ts — the closest precedent: same
-		// S3-server-access-log target with BLOCK_ALL / S3_MANAGED / enforceSSL, and removal + retention
-		// resolved from the stack defaults (INFINITE retention left unexpired). storage_construct.ts is
-		// the CloudFront/ACL variant and is deliberately NOT mirrored here (see the ACL note below).
+		// than self-logging) so log delivery can't loop back onto the audited data. Shares its
+		// construction with bb-file-bucket's access-logs bucket via createServerAccessLogBucket.
+		// storage_construct.ts is the CloudFront/ACL variant and is deliberately NOT mirrored here (see the ACL note below).
 		// Teardown race: a plain `cdk destroy` can empty this bucket before S3 finishes delivering the
 		// last access logs, yielding BucketNotEmpty; under production the posture is RETAIN so it does
 		// not arise, which narrows it to non-sandbox DESTROY — acknowledged, not worth a teardown
@@ -289,18 +278,11 @@ function ensureConfigBucket(scope: Construct): s3.Bucket {
 		// such constraint, so the bucket-policy path (ACLs off entirely) is preferred.
 		const logScope = new Construct(root, 'ConfigLogDelivery');
 		logScope.node.setContext('@aws-cdk/aws-s3:serverAccessLogsUseBucketPolicy', true);
-		const logBucket = new s3.Bucket(logScope, 'BlocksConfigLogsBucket', {
-			blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
-			encryption: s3.BucketEncryption.S3_MANAGED,
-			enforceSSL: true,
-			// Removal + retention follow the stack defaults (production ⇒ RETAIN + 365-day expiry,
-			// sandbox ⇒ DESTROY + 7-day expiry): the access logs are a genuine audit artifact, not a
-			// per-deploy derived file like blocks-config.json, so they inherit the stack's durability
-			// posture rather than being hardcoded to tear down.
-			removalPolicy: defaults.removalPolicy,
-			autoDeleteObjects: logDestroy,
-			lifecycleRules: logLifecycleRules,
-		});
+		// Removal + retention follow the stack defaults (production ⇒ RETAIN + 365-day expiry,
+		// sandbox ⇒ DESTROY + 7-day expiry): the access logs are a genuine audit artifact, not a
+		// per-deploy derived file like blocks-config.json, so they inherit the stack's durability
+		// posture rather than being hardcoded to tear down.
+		const logBucket = createServerAccessLogBucket(logScope, 'BlocksConfigLogsBucket', defaults, 'ExpireAccessLogs');
 
 		registry.bucket = new s3.Bucket(root, 'BlocksConfigBucket', {
 			// removalPolicy DESTROY + autoDeleteObjects are DELIBERATE, NOT preset-driven: the only

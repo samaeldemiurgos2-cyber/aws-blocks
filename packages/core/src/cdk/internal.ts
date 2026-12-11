@@ -126,3 +126,5 @@ export {
 	resolveKmsEncryption,
 } from './kms-encryption.js';
 export { assertEveryRoleBoundedAndReported, GUARD_BOUNDARY } from './permissions-boundary-guard.js';
+// The locked-down S3 server-access-log bucket shared by bb-file-bucket and the core config bucket.
+export { createServerAccessLogBucket, type ServerAccessLogBucketDefaults } from './server-access-log-bucket.js';
