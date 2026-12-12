@@ -6,11 +6,22 @@ import { cp, mkdir, readFile, writeFile, rename, access, readdir, rm } from 'nod
 import { realpathSync } from 'node:fs';
 import { join, dirname, basename, resolve, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { execSync } from 'node:child_process';
+import { execSync, type ExecSyncOptions } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { randomBytes } from 'node:crypto';
 import { minimatch } from 'minimatch';
 import { trackCommand } from './telemetry.js';
+import {
+  detectPackageManager,
+  ensurePnpmWorkspaceMember,
+  installCommand,
+  isPnpmWorkspaceMember,
+  nearestPnpmWorkspaceFile,
+  planPnpmWorkspaceEdit,
+  readPnpmPackages,
+  runCommand,
+  type PackageManager,
+} from './package-manager.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -269,42 +280,168 @@ function isWorkspaceMember(workspaces: string[], member: string): boolean {
 }
 
 /**
- * The npm workspace root that `appDir` is a workspace of, following npm's own lookup: the
- * nearest ancestor `package.json` whose `workspaces` include the app. `undefined` when the
- * app is not a workspace of any root, so it installs on its own.
+ * The npm workspace root that `appDir` is a workspace of, from {@link packageJsonWorkspaceRoot}
+ * (npm's own lookup: the nearest ancestor `package.json` whose `workspaces` include the app).
+ * `undefined` when the app is not a workspace of any root, so it installs on its own.
  *
  * npm installs a workspace's dependencies at that root and does not nest workspaces, so it
  * ignores the app's own `"workspaces": ["cdk-blocks"]`: `cdk-blocks` is linked only when the
  * root lists the app's `cdk-blocks/` folder too, and only by an install at the root. When the
  * root does not list it, this refuses (exit 1) before anything is written, with the entry to add.
  */
-async function enclosingWorkspaceRoot(appDir: string): Promise<string | undefined> {
+function enclosingWorkspaceRoot(appDir: string, found: PackageJsonWorkspace | undefined): string | undefined {
+  if (!found) return undefined;
+  const { root, patterns, member } = found;
+  if (isWorkspaceMember(patterns, `${member}/cdk-blocks`)) return root;
+  console.error(`Error: ${appDir} is a workspace of the npm workspace root ${root}.`);
+  console.error('npm installs its dependencies at that root and does not read the app\'s own');
+  console.error('"workspaces": ["cdk-blocks"], so the app\'s cdk-blocks/ package would never be linked.');
+  console.error('');
+  console.error(`Add the app's cdk-blocks/ folder to "workspaces" in ${join(root, 'package.json')}:`);
+  console.error(`  "workspaces": [${[...patterns.map((p) => JSON.stringify(p)), JSON.stringify(`${member}/cdk-blocks`)].join(', ')}]`);
+  console.error('then run this command again; it installs at that root. Nothing was written.');
+  process.exit(1);
+}
+
+interface PackageJsonWorkspace {
+  root: string;
+  patterns: string[];
+  /** The app's folder relative to `root`, with `/` separators. */
+  member: string;
+}
+
+/** The nearest ancestor `package.json` whose `workspaces` include the app, as npm, Yarn and Bun read them. */
+async function packageJsonWorkspaceRoot(appDir: string): Promise<PackageJsonWorkspace | undefined> {
   for (let root = dirname(appDir); ; root = dirname(root)) {
     const pkg = await readFile(join(root, 'package.json'), 'utf-8').then((text) => JSON.parse(text), () => undefined);
     const workspaces: unknown = Array.isArray(pkg?.workspaces) ? pkg.workspaces : pkg?.workspaces?.packages;
     if (Array.isArray(workspaces)) {
       const patterns = workspaces.filter((p): p is string => typeof p === 'string');
-      const member = relative(root, appDir).split(sep).join('/');
-      if (isWorkspaceMember(patterns, member)) {
-        if (isWorkspaceMember(patterns, `${member}/cdk-blocks`)) return root;
-        console.error(`Error: ${appDir} is a workspace of the npm workspace root ${root}.`);
-        console.error('npm installs its dependencies at that root and does not read the app\'s own');
-        console.error('"workspaces": ["cdk-blocks"], so the app\'s cdk-blocks/ package would never be linked.');
-        console.error('');
-        console.error(`Add the app's cdk-blocks/ folder to "workspaces" in ${join(root, 'package.json')}:`);
-        console.error(`  "workspaces": [${[...workspaces.map((p) => JSON.stringify(p)), JSON.stringify(`${member}/cdk-blocks`)].join(', ')}]`);
-        console.error('then run this command again; it installs at that root. Nothing was written.');
-        process.exit(1);
-      }
+      const member = posixRelative(root, appDir);
+      if (isWorkspaceMember(patterns, member)) return { root, patterns, member };
     }
     if (dirname(root) === root) return undefined;
   }
 }
 
-/** Runs `npm install` for the app: at its workspace root when it has one, since npm links workspaces only there. */
-function installDependencies(appDir: string, workspaceRoot: string | undefined): void {
-  console.log(workspaceRoot ? `\nInstalling dependencies at the npm workspace root ${workspaceRoot}...` : '\nInstalling dependencies...');
-  execSync('npm install', { cwd: workspaceRoot ?? appDir, stdio: 'inherit' });
+function posixRelative(from: string, to: string): string {
+  return relative(from, to).split(sep).join('/');
+}
+
+/** Whether a `pnpm-workspace.yaml` in `root` has the app as one of its projects. */
+function pnpmFileListsApp(file: { root: string; yaml: string }, appDir: string): boolean {
+  const packages = readPnpmPackages(file.yaml);
+  return packages.kind === 'list' && isPnpmWorkspaceMember(packages.entries, posixRelative(file.root, appDir));
+}
+
+/** Refuses (exit 1) before anything is written: pnpm reads `file` for the app, and this CLI does not edit its `packages`. */
+function refusePnpmWorkspace(file: string, entries: string[]): never {
+  console.error(`Error: pnpm reads ${file} for this app, and its "packages" are in a form this CLI does not edit.`);
+  console.error('pnpm links the app\'s cdk-blocks/ package only when that file lists it.');
+  console.error('');
+  console.error(`Make sure its "packages" list includes ${entries.map((e) => JSON.stringify(e)).join(' and ')},`);
+  console.error('then run this command again. Nothing was written.');
+  process.exit(1);
+}
+
+/**
+ * Where pnpm installs the app, and the folder its `pnpm-workspace.yaml` must list. pnpm reads the
+ * nearest `pnpm-workspace.yaml` from the app up. When that file has the app as a project, the install
+ * runs at its root; otherwise (a settings-only file, or one listing other projects) the app gets its
+ * own file, which pnpm then reads first. Refuses (exit 1) before anything is written when the file
+ * it would edit has a `packages` entry this CLI cannot read.
+ */
+function pnpmWorkspaceTarget(appDir: string, nearest: { root: string; yaml: string } | undefined): { root: string; member: string } {
+  if (nearest && nearest.root !== appDir) {
+    const rel = posixRelative(nearest.root, appDir);
+    const file = join(nearest.root, 'pnpm-workspace.yaml');
+    if (readPnpmPackages(nearest.yaml).kind === 'unsupported') refusePnpmWorkspace(file, [rel, `${rel}/cdk-blocks`]);
+    if (pnpmFileListsApp(nearest, appDir)) {
+      if (planPnpmWorkspaceEdit(nearest.yaml, `${rel}/cdk-blocks`) === 'unsupported') refusePnpmWorkspace(file, [`${rel}/cdk-blocks`]);
+      return { root: nearest.root, member: `${rel}/cdk-blocks` };
+    }
+    return { root: appDir, member: 'cdk-blocks' };
+  }
+  if (nearest && planPnpmWorkspaceEdit(nearest.yaml, 'cdk-blocks') === 'unsupported') {
+    refusePnpmWorkspace(join(appDir, 'pnpm-workspace.yaml'), ['cdk-blocks']);
+  }
+  return { root: appDir, member: 'cdk-blocks' };
+}
+
+/** How the app installs: its package manager, and the folder the install runs in. */
+interface InstallTarget {
+  packageManager: PackageManager;
+  /** The app's folder, or the workspace root that lists it: workspaces link only from there. */
+  root: string;
+  /** pnpm only: the app's `cdk-blocks/` folder relative to `root`, which `pnpm-workspace.yaml` there lists. */
+  pnpmMember?: string;
+}
+
+/**
+ * The app's {@link InstallTarget}, decided before anything is written. The package manager comes from
+ * the app's folder and the workspace roots that list it (nearest first). npm and the other
+ * `package.json#workspaces` managers refuse (exit 1) when an enclosing root does not list the app's
+ * `cdk-blocks/` folder; pnpm refuses when the `pnpm-workspace.yaml` it would edit has a form this CLI
+ * does not edit.
+ */
+async function resolveInstallTarget(appDir: string): Promise<InstallTarget> {
+  const packageJsonRoot = await packageJsonWorkspaceRoot(appDir);
+  const nearestPnpm = await nearestPnpmWorkspaceFile(appDir);
+  const pnpmRoot = nearestPnpm && nearestPnpm.root !== appDir && pnpmFileListsApp(nearestPnpm, appDir) ? nearestPnpm.root : undefined;
+  const roots = [pnpmRoot, packageJsonRoot?.root]
+    .filter((root): root is string => root !== undefined)
+    .sort((a, b) => b.length - a.length);
+  const packageManager = await detectPackageManager([appDir, ...roots]);
+  if (packageManager === 'pnpm') {
+    const { root, member } = pnpmWorkspaceTarget(appDir, nearestPnpm);
+    return { packageManager, root, pnpmMember: member };
+  }
+  return { packageManager, root: enclosingWorkspaceRoot(appDir, packageJsonRoot) ?? appDir };
+}
+
+/**
+ * The app's dependency on its `cdk-blocks/` workspace package, for pnpm: pnpm links a workspace
+ * package into the app's `node_modules` only when the app depends on it, which the frontend's
+ * `import ... from 'cdk-blocks'` needs. npm, Yarn Classic and Bun link every workspace at the root.
+ */
+function pnpmWorkspaceDependency(packageManager: PackageManager): Record<string, string> {
+  return packageManager === 'pnpm' ? { 'cdk-blocks': 'workspace:*' } : {};
+}
+
+/** The `MODIFY` lines of the change summary for the files that make `cdk-blocks/` a workspace package. */
+function printPackageJsonChanges(appDir: string, install: InstallTarget): void {
+  if (!install.pnpmMember) {
+    console.log('  MODIFY  package.json          (adds workspace, deps, scripts)');
+    return;
+  }
+  const file = install.root === appDir ? 'pnpm-workspace.yaml' : join(install.root, 'pnpm-workspace.yaml');
+  console.log('  MODIFY  package.json          (adds deps, scripts)');
+  console.log(`  MODIFY  ${file.padEnd(20)}  (lists ${install.pnpmMember}; created if missing)`);
+}
+
+/** Lists the app's `cdk-blocks/` folder in the pnpm workspace file, which pnpm reads instead of `package.json#workspaces`. */
+async function linkPnpmWorkspace(appDir: string, install: InstallTarget): Promise<void> {
+  if (!install.pnpmMember) return;
+  const edit = await ensurePnpmWorkspaceMember(install.root, install.pnpmMember);
+  const file = install.root === appDir ? 'pnpm-workspace.yaml' : join(install.root, 'pnpm-workspace.yaml');
+  if (edit === 'create') console.log(`  ✓ Created ${file} (lists ${install.pnpmMember})`);
+  if (edit === 'add' || edit === 'add-packages') console.log(`  ✓ Modified ${file} (+${install.pnpmMember})`);
+}
+
+/**
+ * Installs the app's dependencies with its package manager, at its workspace root when it has one,
+ * since workspaces link only there. Each command is a constant string: it runs through a shell so
+ * the `.cmd` shims on Windows start, and no value reaches that shell.
+ */
+function installDependencies({ packageManager, root }: InstallTarget): void {
+  console.log(`\nInstalling dependencies with ${packageManager} in ${root}...`);
+  const options: ExecSyncOptions = { cwd: root, stdio: 'inherit' };
+  switch (packageManager) {
+    case 'pnpm': execSync('pnpm install', options); break;
+    case 'yarn': execSync('yarn install', options); break;
+    case 'bun': execSync('bun install', options); break;
+    case 'npm': execSync('npm install', options); break;
+  }
 }
 
 /**
@@ -431,7 +568,8 @@ function rootDirectoryIgnoreState(lines: string[], name: string): 'ignored' | 'u
  * - Stamping `*` placeholders for `@aws-cdk-blocks/*` deps with the CLI's ranges
  *   (published CLI only; a range the project already lists in `dependencies`
  *   is kept)
- * - Running npm install
+ * - Listing the folder in `pnpm-workspace.yaml` instead, for a pnpm project
+ * - Running the project's package manager install (npm, pnpm, Yarn or Bun)
  */
 async function addBlocksWorkspace(targetDir: string, options: {
   devDeps: Record<string, string>;
@@ -441,11 +579,12 @@ async function addBlocksWorkspace(targetDir: string, options: {
   blocksConfig?: Record<string, unknown>;
   gitignoreEntries: string[];
   skipInstall?: boolean;
-  /** The npm workspace root the project is a workspace of, from {@link enclosingWorkspaceRoot}; it installs there. */
-  workspaceRoot?: string;
+  /** How the project installs, from {@link resolveInstallTarget}. */
+  install: InstallTarget;
 }): Promise<Record<string, string>> {
-  const { scripts, blocksConfig, gitignoreEntries, skipInstall, workspaceRoot } = options;
-  const deps = { ...options.deps };
+  const { scripts, blocksConfig, gitignoreEntries, skipInstall, install } = options;
+  const { packageManager } = install;
+  const deps = { ...options.deps, ...pnpmWorkspaceDependency(packageManager) };
   const devDeps = { ...options.devDeps };
 
   // From the published CLI, resolve `@aws-cdk-blocks/*` placeholders before any
@@ -464,10 +603,13 @@ async function addBlocksWorkspace(targetDir: string, options: {
   // Add workspaces — handle Yarn Classic object format.
   // Note: converting { packages: [...], nohoist: [...] } to a bare array drops sibling keys
   // like nohoist. Acceptable trade-off for our target audience (npm/Yarn Modern).
-  if (!pkg.workspaces) pkg.workspaces = [];
-  if (!Array.isArray(pkg.workspaces)) pkg.workspaces = pkg.workspaces?.packages || [];
-  if (!pkg.workspaces.includes('cdk-blocks')) {
-    pkg.workspaces.push('cdk-blocks');
+  // pnpm reads `pnpm-workspace.yaml` instead, which is completed before the install below.
+  if (packageManager !== 'pnpm') {
+    if (!pkg.workspaces) pkg.workspaces = [];
+    if (!Array.isArray(pkg.workspaces)) pkg.workspaces = pkg.workspaces?.packages || [];
+    if (!pkg.workspaces.includes('cdk-blocks')) {
+      pkg.workspaces.push('cdk-blocks');
+    }
   }
 
   // Add dependencies
@@ -534,7 +676,7 @@ async function addBlocksWorkspace(targetDir: string, options: {
   if (keptBlocks) {
     console.log(`  ⚠ package.json already depends on aws-cdk-blocks@${keptBlocks}, and that range is kept.`);
     console.log(`    The added scripts are for aws-cdk-blocks@${wantedBlocks}: they call its cdk-blocks bin.`);
-    console.log(`    If "npm run <task>" does not find cdk-blocks, change the dependency to ${wantedBlocks} and install again.`);
+    console.log(`    If "${runCommand(packageManager, '<task>')}" does not find cdk-blocks, change the dependency to ${wantedBlocks} and install again.`);
   }
 
   // Modify .gitignore
@@ -585,7 +727,8 @@ async function addBlocksWorkspace(targetDir: string, options: {
   }
 
   // Install dependencies
-  if (!skipInstall) installDependencies(targetDir, workspaceRoot);
+  await linkPnpmWorkspace(targetDir, install);
+  if (!skipInstall) installDependencies(install);
   return installedScripts;
 }
 
@@ -750,7 +893,9 @@ async function createFreshProject(targetDir: string, templateName: string, skipI
     process.exit(1);
   }
 
-  const workspaceRoot = await enclosingWorkspaceRoot(targetDir);
+  const install = await resolveInstallTarget(targetDir);
+  const { packageManager } = install;
+  const runScript = (script: string) => runCommand(packageManager, script);
 
   // Read template package.json to get template name
   const templateDir = join(__dirname, '../templates', templateName);
@@ -822,6 +967,7 @@ async function createFreshProject(targetDir: string, templateName: string, skipI
     stampBlocksVersions(pkg.dependencies, stampedVersions);
     stampBlocksVersions(pkg.devDependencies, stampedVersions);
   }
+  pkg.dependencies = { ...pkg.dependencies, ...pnpmWorkspaceDependency(packageManager) };
   
   await writeFile(pkgPath, JSON.stringify(pkg, null, 2));
   
@@ -831,7 +977,9 @@ async function createFreshProject(targetDir: string, templateName: string, skipI
   await mkdir(blocksConfigDir, { recursive: true });
   await writeFile(join(blocksConfigDir, 'config.json'), JSON.stringify({ stackId }, null, 2));
   
-  if (!skipInstall) installDependencies(targetDir, workspaceRoot);
+  // The templates list `cdk-blocks` in `package.json#workspaces`, which pnpm does not read.
+  await linkPnpmWorkspace(targetDir, install);
+  if (!skipInstall) installDependencies(install);
   
   // The template's local dev port: 3001 for the backend-only templates.
   const devPort = templatePkg.blocks?.dev?.port ?? 3000;
@@ -839,15 +987,15 @@ async function createFreshProject(targetDir: string, templateName: string, skipI
   console.log(`\nNext steps:`);
   console.log(`  cd ${quoteForShell(targetDir)}`);
   if (skipInstall) {
-    console.log(workspaceRoot ? `  (cd ${quoteForShell(workspaceRoot)} && npm install)` : `  npm install`);
+    console.log(install.root !== targetDir ? `  (cd ${quoteForShell(install.root)} && ${installCommand(packageManager)})` : `  ${installCommand(packageManager)}`);
   }
-  console.log(`  npm run dev`);
+  console.log(`  ${runScript('dev')}`);
   if (templatePkg.blocks?.dev?.frontend === false) {
     console.log(`\nThe API then listens on http://localhost:${devPort}/cdk-blocks/api (backend only; README.md has a curl example).`);
   } else {
     console.log(`\nThen open http://localhost:${devPort}`);
   }
-  console.log('\nRun `npm run help` to see available CDK Blocks tasks.');
+  console.log(`\nRun \`${runScript('help')}\` to see available CDK Blocks tasks.`);
   console.log(`\nSee README.md for an overview and AGENTS.md for AI agent instructions.`);
 }
 
@@ -861,14 +1009,16 @@ function quoteForShell(path: string): string {
 // ─── Amplify Gen 2 integration ──────────────────────────────────────────────
 
 async function integrateWithAmplify(targetDir: string, skipConfirm = false, skipInstall = false) {
-  const workspaceRoot = await enclosingWorkspaceRoot(targetDir);
+  const install = await resolveInstallTarget(targetDir);
+  const { packageManager } = install;
+  const runScript = (script: string) => runCommand(packageManager, script);
   console.log('\n🔍 Detected Amplify Gen 2 project (amplify/backend.ts found)\n');
   console.log('This will add AWS CDK Blocks to your existing Amplify project:');
   console.log('');
   console.log('  CREATE  cdk-blocks/           (CDK Blocks backend workspace)');
   console.log('  CREATE  amplify/blocks.ts     (wires CDK Blocks into Amplify backend)');
   console.log('  MODIFY  amplify/backend.ts    (adds import for blocks.ts)');
-  console.log('  MODIFY  package.json          (adds workspace, deps, scripts)');
+  printPackageJsonChanges(targetDir, install);
   console.log('  MODIFY  .gitignore            (adds CDK Blocks entries, node_modules if missing, and secret and key-material patterns)');
   console.log('  CREATE  amplify.yml           (or modify existing — adds CDK conditions)');
   console.log('');
@@ -996,7 +1146,7 @@ async function integrateWithAmplify(targetDir: string, skipConfirm = false, skip
     blocksConfig: { dev: { port: 3001, frontend: false, generateClient: false } },
     gitignoreEntries: ['.cdk-blocks-sandbox', '.cdk-blocks/local/', '.bb-data/'],
     skipInstall,
-    workspaceRoot,
+    install,
   });
   await tailorTaskExamples(awsBlocksDest, scripts, ['scripts/generate-client.ts']);
 
@@ -1005,10 +1155,10 @@ async function integrateWithAmplify(targetDir: string, skipConfirm = false, skip
 
   console.log('\n✓ CDK Blocks integrated with your Amplify Gen 2 app!\n');
   console.log('Next steps:');
-  console.log(`  npm run ${scripts.sandbox}  # Deploy Amplify + CDK Blocks to sandbox`);
-  console.log(`  npm run ${scripts['blocks:dev']}  # Run CDK Blocks local dev server`);
-  console.log(`  npm run ${scripts['generate-client']}  # Regenerate the Amplify-aware client`);
-  console.log(`  npm run ${scripts.help}  # List CDK Blocks tasks`);
+  console.log(`  ${runScript(scripts.sandbox)}  # Deploy Amplify + CDK Blocks to sandbox`);
+  console.log(`  ${runScript(scripts['blocks:dev'])}  # Run CDK Blocks local dev server`);
+  console.log(`  ${runScript(scripts['generate-client'])}  # Regenerate the Amplify-aware client`);
+  console.log(`  ${runScript(scripts.help)}  # List CDK Blocks tasks`);
   printTaskNames(scripts);
   console.log('Your CDK Blocks API is available at the /api endpoint alongside your Amplify backend.');
   console.log('');
@@ -1154,13 +1304,15 @@ async function integrateWithExistingProject(targetDir: string, templateName = 'd
     throw new Error('The amplify template requires an existing Amplify Gen 2 project (amplify/backend.ts).');
   }
   await refuseUnsupportedSvelteKit(targetDir);
-  const workspaceRoot = await enclosingWorkspaceRoot(targetDir);
+  const install = await resolveInstallTarget(targetDir);
+  const { packageManager } = install;
+  const runScript = (script: string) => runCommand(packageManager, script);
   console.log('\n🔍 Detected existing project (package.json found)\n');
   console.log('This will add an AWS CDK Blocks backend to your project:');
   console.log('');
   console.log('  CREATE  cdk-blocks/           (CDK Blocks backend workspace)');
   console.log('  CREATE  cdk.json              (CDK configuration)');
-  console.log('  MODIFY  package.json          (adds workspace, deps, scripts)');
+  printPackageJsonChanges(targetDir, install);
   console.log('  MODIFY  .gitignore            (adds CDK Blocks entries, node_modules if missing, and secret and key-material patterns)');
   console.log('');
 
@@ -1237,16 +1389,16 @@ async function integrateWithExistingProject(targetDir: string, templateName = 'd
     blocksConfig: backendDevConfig(templatePkg.blocks),
     gitignoreEntries: ['.cdk-blocks-sandbox', 'cdk.out/', 'cdk-blocks/client.js', 'cdk-blocks/blocks.spec.json', '.cdk-blocks/local/', '.bb-data/'],
     skipInstall,
-    workspaceRoot,
+    install,
   });
   await tailorTaskExamples(awsBlocksDest, scripts, ['index.ts', 'index.cdk.ts']);
 
   console.log('\n✓ CDK Blocks backend added to your project!\n');
   console.log('Next steps:');
-  console.log(`  npm run ${scripts.sandbox}  # Deploy backend to your AWS sandbox`);
-  console.log(`  npm run ${scripts['dev:server']}  # Run local dev server`);
-  console.log(`  npm run ${scripts.help}  # List CDK Blocks tasks`);
-  console.log(`  npm run ${scripts.docs}  # Browse Building Block documentation`);
+  console.log(`  ${runScript(scripts.sandbox)}  # Deploy backend to your AWS sandbox`);
+  console.log(`  ${runScript(scripts['dev:server'])}  # Run local dev server`);
+  console.log(`  ${runScript(scripts.help)}  # List CDK Blocks tasks`);
+  console.log(`  ${runScript(scripts.docs)}  # Browse Building Block documentation`);
   printTaskNames(scripts);
   console.log('');
   console.log('Import your API in frontend code:');
