@@ -39,6 +39,10 @@ jobs:
       # changesets on disk, so the release PR (no changesets left) passes.
       - name: Validate changeset structure
         run: node --experimental-strip-types scripts/changeset-guard.ts validate-structure
+      # A native changeset's summary is the line users read in that SDK's
+      # CHANGELOG.md, so a commit prefix (`fix(swift): …`) must not leak into it.
+      - name: Reject commit prefixes in native changeset summaries
+        run: node --experimental-strip-types scripts/changeset-guard.ts block-commit-prefix
       - name: Verify changeset covers all changed packages
         run: node --experimental-strip-types scripts/changeset-guard.ts verify-coverage
         env:

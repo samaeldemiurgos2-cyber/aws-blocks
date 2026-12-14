@@ -730,6 +730,157 @@ describe("validate-structure: native changesets", () => {
 	});
 });
 
+describe("validate-structure: empty changesets", () => {
+	// `changeset add --empty` writes "---\n---\n": a frontmatter block with no lines.
+	it("passes an empty native changeset", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, {
+			"native/kotlin/package.json": pkgJson("aws-blocks-kotlin"),
+			"native/kotlin/.changeset/empty.md": "---\n---\n",
+		});
+
+		const { status, output } = guard(dir, "validate-structure");
+		assert.equal(status, 0, output);
+	});
+
+	it("passes an empty root changeset", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, { ".changeset/empty.md": "---\n---\n" });
+
+		const { status, output } = guard(dir, "validate-structure");
+		assert.equal(status, 0, output);
+	});
+
+	it("still fails a changeset with no frontmatter", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, {
+			"native/kotlin/package.json": pkgJson("aws-blocks-kotlin"),
+			"native/kotlin/.changeset/bare.md": "Generated clients now retry on 503.\n",
+		});
+
+		const { status, output } = guard(dir, "validate-structure");
+		assert.equal(status, 1, output);
+		assert.match(output, /bare\.md: missing or malformed frontmatter/);
+	});
+});
+
+describe("block-commit-prefix", () => {
+	const NATIVE = "aws-blocks-kotlin";
+
+	it("passes a native changeset written as a release note", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, {
+			"native/kotlin/.changeset/ok.md": changeset({ [NATIVE]: "patch" }, "Generated clients now retry on 503."),
+		});
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 0, output);
+		assert.match(output, /✓ 1 native changeset\(s\) read as release notes/);
+	});
+
+	const prefixed = ["fix: retry on 503", "feat(swift): add a Blocks entry point", "chore!: drop iosX64", "Docs(kotlin): typo"];
+	for (const summary of prefixed) {
+		it(`fails a native changeset whose summary starts with a commit prefix ("${summary}")`, (t) => {
+			const dir = baseRepo(t);
+			commitPr(dir, {
+				"native/swift/.changeset/prefixed.md": changeset({ "aws-blocks-swift": "patch" }, summary),
+			});
+
+			const { status, output } = guard(dir, "block-commit-prefix");
+			assert.equal(status, 1, output);
+			assert.match(output, /native\/swift\/\.changeset\/prefixed\.md/);
+		});
+	}
+
+	it("reads only the summary line, not later prose or the frontmatter", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, {
+			"native/kotlin/.changeset/later.md": changeset(
+				{ [NATIVE]: "patch" },
+				"Generated clients now retry on 503.\n\nfix: this follow-up paragraph is not the summary.",
+			),
+		});
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 0, output);
+	});
+
+	it("does not mistake a word that merely starts like a type for a prefix", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, {
+			"native/kotlin/.changeset/fixes.md": changeset({ [NATIVE]: "patch" }, "Fixes a crash when the spec has no exports."),
+		});
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 0, output);
+	});
+
+	it("ignores prefixed changesets already on main, and the release PR that deletes them", (t) => {
+		const dir = baseRepo(t, {
+			"native/kotlin/.changeset/old.md": changeset({ [NATIVE]: "patch" }, "fix: shipped before this check"),
+		});
+		commitPr(dir, { "native/kotlin/.changeset/old.md": null, "native/kotlin/CHANGELOG.md": "# Changelog\n" });
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 0, output);
+		assert.match(output, /✓ No native changesets added or changed\./);
+	});
+
+	it("fails when this PR edits an existing changeset and leaves a prefix in it", (t) => {
+		const dir = baseRepo(t, {
+			"native/kotlin/.changeset/old.md": changeset({ [NATIVE]: "patch" }, "fix: shipped before this check"),
+		});
+		commitPr(dir, {
+			"native/kotlin/.changeset/old.md": changeset({ [NATIVE]: "minor" }, "fix: shipped before this check"),
+		});
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 1, output);
+	});
+
+	it("passes an empty native changeset", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, { "native/kotlin/.changeset/empty.md": "---\n---\n" });
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 0, output);
+	});
+
+	it("fails when this PR renames an existing changeset and adds a prefix to it", (t) => {
+		// Long enough that git pairs the two files as a rename (R) rather than D + A.
+		const prose = [
+			"The generated HTTP client now retries a request that fails with 503 Service Unavailable.",
+			"It backs off exponentially, starting at 200 ms, and gives up after three attempts.",
+			"Requests that are not idempotent are never retried, so a POST still fails on the first 503.",
+			"Set `retryPolicy = RetryPolicy.None` on the client builder to turn the behaviour off.",
+		].join("\n");
+		const dir = baseRepo(t, {
+			"native/kotlin/.changeset/retry-503.md": changeset({ [NATIVE]: "patch" }, `Generated clients now retry on 503.\n\n${prose}`),
+		});
+		commitPr(dir, {
+			"native/kotlin/.changeset/retry-503.md": null,
+			"native/kotlin/.changeset/http-retry.md": changeset({ [NATIVE]: "patch" }, `fix: generated clients now retry on 503.\n\n${prose}`),
+		});
+		const renames = execFileSync("git", ["diff", "--name-status", "origin/main"], { cwd: dir, encoding: "utf-8" });
+		assert.match(renames, /^R\d+\t/m, "fixture should exercise git's rename detection");
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 1, output);
+		assert.match(output, /http-retry\.md/);
+	});
+
+	it("leaves root .changeset entries and the native README alone", (t) => {
+		const dir = baseRepo(t);
+		commitPr(dir, {
+			".changeset/root.md": changeset({ [SIBLING]: "patch" }, "fix(core): out of scope for this guard"),
+			"native/kotlin/.changeset/README.md": "fix: not a changeset\n",
+		});
+
+		const { status, output } = guard(dir, "block-commit-prefix");
+		assert.equal(status, 0, output);
+	});
+});
+
 describe("cli", () => {
 	it("exits 2 on an unknown command", (t) => {
 		const dir = baseRepo(t);

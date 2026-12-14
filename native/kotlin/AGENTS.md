@@ -228,3 +228,26 @@ app. Leave out implementation details such as class names, file names, internal
 mechanisms, and how the change was tested; those belong in the PR description. For
 example, write "Drop the `androidx.security:security-crypto` dependency from the
 Android runtime." rather than explaining how the old credential file is now cleaned up.
+Don't start the entry with a commit prefix such as `fix:` or `feat(kotlin):`. The PR
+title keeps its prefix; the changeset does not. `changeset-guard.ts block-commit-prefix`
+fails a PR whose native changeset starts with one.
+
+### When the changeset gate fires on a change users can't see
+
+`changeset-check-native.yml` requires a changeset when a PR touches what ships in the
+published `runtime`, `codegen` or `plugin` artifacts: their `src/main` (or
+`src/*Main`) sources, their `build.gradle.kts`, the root `build.gradle.kts` and
+`settings.gradle.kts`, `gradle/libs.versions.toml`, and any line of `gradle.properties`
+other than `VERSION_NAME`. Tests, docs, `e2e/` and `example/` are not gated.
+
+A gated file can still change in a way no consumer sees, for example a comment in
+`runtime/build.gradle.kts` or a dependency bump that only affects tests. For that, add
+an empty changeset:
+
+```bash
+cd native/kotlin && npx changeset add --empty
+```
+
+It satisfies the gate and releases nothing. Use it only when the published artifacts
+are really unchanged. A changed `api` dependency, `minSdk`, target list, `GROUP` or
+module list reaches consumers and needs a real changeset.

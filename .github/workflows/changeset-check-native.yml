@@ -25,6 +25,12 @@ jobs:
         with:
           node-version-file: '.nvmrc'
 
+      # Gates what reaches the published runtime, codegen and plugin artifacts:
+      # their sources, their build scripts (an `api` dependency, minSdk or a
+      # target change ships to consumers), the root build and settings (group,
+      # module list), and gradle.properties (GROUP and the POM). Paths are listed
+      # one by one: a git pathspec `*` also matches `/`, so `*/build.gradle.kts`
+      # would gate the unpublished e2e and example builds too.
       - name: Check for Kotlin changes
         id: kotlin-changes
         run: |
@@ -32,8 +38,23 @@ jobs:
             'native/kotlin/runtime/src/*Main/**' \
             'native/kotlin/codegen/src/main/**' \
             'native/kotlin/plugin/src/main/**' \
-            'native/kotlin/gradle/libs.versions.toml')
+            'native/kotlin/gradle/libs.versions.toml' \
+            'native/kotlin/runtime/build.gradle.kts' \
+            'native/kotlin/codegen/build.gradle.kts' \
+            'native/kotlin/plugin/build.gradle.kts' \
+            'native/kotlin/build.gradle.kts' \
+            'native/kotlin/settings.gradle.kts')
+          # The release PR bumps VERSION_NAME and consumes every changeset, so a
+          # change to that line alone is the release itself, not a change that
+          # needs one. Any other changed line in gradle.properties is gated.
+          PROPS=$(git diff -U0 origin/main...HEAD -- native/kotlin/gradle.properties \
+            | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' | grep -vE '^[+-]VERSION_NAME=' || true)
+          if [ -n "$PROPS" ]; then
+            CHANGES="${CHANGES}${CHANGES:+$'\n'}native/kotlin/gradle.properties"
+          fi
           if [ -n "$CHANGES" ]; then
+            echo "Changes that need a Kotlin changeset:"
+            echo "$CHANGES"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -60,10 +81,18 @@ jobs:
       - name: Check for Swift changes
         id: swift-changes
         run: |
+          # Sources, the package plugins (products consumers run) and the manifest.
+          # Version.swift is excluded: the release PR regenerates it after
+          # consuming every changeset, and "Version constant is current" in
+          # native-sdk-swift.yml already ties it to package.json.
           CHANGES=$(git diff --name-only origin/main...HEAD -- \
             'native/swift/Sources/**' \
-            'native/swift/Package.swift')
+            'native/swift/Plugins/**' \
+            'native/swift/Package.swift' \
+            ':(exclude)native/swift/Sources/BlocksRuntime/Version.swift')
           if [ -n "$CHANGES" ]; then
+            echo "Changes that need a Swift changeset:"
+            echo "$CHANGES"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
