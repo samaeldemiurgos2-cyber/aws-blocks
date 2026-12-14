@@ -178,6 +178,32 @@ A namespace name that is not in `namespaces` throws an error named `InvalidNames
 - **Above 10K subscribers** a single Lambda invocation hits API Gateway TPS limits (~10K default): shard the fan-out across several `AsyncJob` invocations. [USE-CASES.md](./USE-CASES.md) shows both patterns.
 - **Message size:** at most 128 KiB (131,072 bytes) per published message, including the wire envelope.
 
+## Persist, then publish as a hint
+
+Treat the database as the source of truth and a published message as a hint to refresh. `publish()` is not part of your write: it can't be rolled back with it, and a failed delivery to one connection is logged, not thrown, so your code never sees that failure.
+
+- **Write first, publish second.** Never announce a change that did not commit.
+- **Make messages idempotent.** Carry an id and a version (or timestamp) so a client can drop a duplicate or an older message.
+- **Re-sync on reconnect.** Re-read the authoritative state in `onReconnect` (see [Disconnects and reconnects](#disconnects-and-reconnects)), and on tab focus if the view must be current.
+- **Publish from an `AsyncJob` when a failed publish must be retried.** `publish()` throws only when the WebSocket callback URL or the connections table is unavailable (`RealtimeErrors.PublishFailed`). Submitting the publish as a job retries that case, and a job that keeps failing lands in the dead-letter queue. Delivery to a single dropped connection is still not retried, so clients still need the re-sync above.
+
+```typescript
+import { AsyncJob } from '@aws-cdk-blocks/bb-async-job';
+
+type CardAdded = { id: string; version: number };
+
+const announce = new AsyncJob<CardAdded>(scope, 'announce-card', {
+  // Delivery is at-least-once, so subscribers must tolerate a repeated message.
+  handler: async (card) => {
+    await rt.publish('board', 'main', card);
+  },
+});
+
+// In your API method, after the write has committed:
+await saveCard(card); // your own write to the database
+await announce.submit({ id: card.id, version: card.version });
+```
+
 ## Disconnects and reconnects
 
 API Gateway closes a WebSocket after 2 hours, or after 10 minutes idle, so a long-lived subscription is dropped and re-established over its lifetime. On an unexpected drop the client reconnects with exponential backoff and resubscribes every active channel with its stored token. A keep-alive ping about every 9 minutes avoids the idle timeout.

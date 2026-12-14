@@ -128,6 +128,8 @@ const res = await api.ping('world');   // { message: 'hi world' }
 
 For data that changes while the page is open (dashboards, counters, feeds), prefer **push over poll**: the `Realtime` block delivers updates to the browser as they happen. A backend method returns a channel handle (`await rt.getChannel(namespace, channel)`), the frontend calls `subscribe(handler)` on it, and the backend calls `rt.publish(...)` when the data changes. See `npm run docs Realtime` for the full API.
 
+Realtime delivery is best-effort: a message can be missed (a dropped connection, a failed delivery to one subscriber), and a failed delivery to one connection does not throw. So **save the data first, publish second, and treat the message as a hint to refresh**, not as the record. Put an id and a version in each message so a repeat or an older one is harmless, and re-read the saved data in `subscribe({ onReconnect })`. If a failed publish must be retried, submit the publish from an `AsyncJob` after the write commits. `npm run docs Realtime` has the recipe.
+
 If you poll instead, every open tab calls the backend on a timer: each call is a Lambda invocation and an API Gateway request, so a careless poller wastes money and can hit the stage's rate limit. A safe poller:
 
 1. **Never overlaps calls.** Schedule the next call after the previous one settles: chain `setTimeout`, never a fixed `setInterval`.
