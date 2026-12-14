@@ -2,6 +2,8 @@
 
 Custom application metrics backed by Amazon CloudWatch (via Embedded Metric Format).
 
+**AWS services:** Amazon CloudWatch Metrics, through Embedded Metric Format. Metrics provisions no resources of its own.
+
 **When to use:** You need to track numeric measurements over time — request counts, error rates, latency, queue depths, business KPIs.
 
 **When NOT to use:** If you need structured log output, use `Logger`. If you need distributed request tracing, use `Tracer`. If you need to store time-series data for querying, use `Database` or `KVStore`.

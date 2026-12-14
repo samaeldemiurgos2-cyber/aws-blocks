@@ -4,6 +4,12 @@ TODO: one-sentence summary of what this Building Block does. (The first sentence
 becomes the block's blurb in the `aws-cdk-blocks` catalog table. The Keywords
 column of that table comes from `keywords` in `package.json`.)
 
+**AWS services:** TODO: the AWS services this block provisions or uses, or that it provisions none.
+
+(Keep that line on one line: it fills the AWS services column of the catalog
+table. `npm run sync-docs:check` fails while it is missing or still starts with
+`TODO`. Delete this paragraph.)
+
 TODO: delete this paragraph. A **primitive** block provisions and owns its own
 AWS infrastructure. The generated code is a storage-agnostic `Scope` skeleton
 with one example method: replace it with your block's real API and

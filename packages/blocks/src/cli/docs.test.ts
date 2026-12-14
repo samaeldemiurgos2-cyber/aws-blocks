@@ -25,11 +25,11 @@ const FILES: Record<string, string> = {
 	'README.md': [
 		'# CDK Blocks',
 		'<!-- BEGIN:block-catalog -->',
-		'| Block | What it does | Keywords |',
-		'|-------|--------------|----------|',
-		'| bb-distributed-table | Tables with indexes. | — |',
-		'| bb-kv-store | Values by key. | — |',
-		'| core | The framework core. | — |',
+		'| Block | What it does | AWS services | Keywords |',
+		'|-------|--------------|--------------|----------|',
+		'| bb-distributed-table | Tables with indexes. | — | — |',
+		'| bb-kv-store | Values by key. | — | — |',
+		'| core | The framework core. | — | — |',
 		'<!-- END:block-catalog -->',
 	].join('\n'),
 	'API.md': [

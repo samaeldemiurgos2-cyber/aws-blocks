@@ -2,6 +2,8 @@
 
 `Auth` is the single authentication Building Block for AWS CDK Blocks: one import and one options object for email + password, social sign-in, generic OIDC and SAML.
 
+**AWS services:** Amazon Cognito user pool with the default store (none with `store: 'builtin'`), plus an Amazon DynamoDB session table and a session secret in AWS Secrets Manager or Parameter Store. Amazon SES only when `email` is configured.
+
 Import it from `aws-cdk-blocks` (or `@aws-cdk-blocks/bb-auth`), and its UI helpers from `aws-cdk-blocks/ui` (or `@aws-cdk-blocks/bb-auth/ui`).
 
 > **First choice: where do your users live?** In a Cognito user pool (the default), or at their identity provider with `store: 'builtin'`. See [Where do your users live?](#where-do-your-users-live).

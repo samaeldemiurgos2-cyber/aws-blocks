@@ -2,6 +2,8 @@
 
 A single application secret backed by AWS Secrets Manager.
 
+**AWS services:** AWS Secrets Manager.
+
 **When to use:** You need to store a high-value credential — a third-party API key, OAuth client secret, database connection string, webhook signing key, or encryption key. Use `Secret` for any credential that protects a production app.
 
 **When NOT to use:** For non-sensitive configuration (feature flags, API URLs, thresholds) use [`AppSetting`](../bb-app-setting/README.md) — it is free for standard values. For a low-value secret in a prototype, `AppSetting` with `secret: true` is free and encrypts the value at rest. For application state, use `KVStore`.

@@ -944,7 +944,8 @@ function printNextSteps(mode: Mode, names: DerivedNames, targetRel: string): voi
 		console.log(`     (cdk-blocks/index.ts and test/${names.suffix}.test.ts — zero type casts).`);
 		console.log(`  3. Fill in the TODO summaries in packages/blocks/src/index.ts and the changeset.`);
 		console.log(`  4. Add keywords for what ${names.className} does to "keywords" in packages/${names.folder}/package.json,`);
-		console.log('     then run npm run sync-docs: they fill the Keywords column of the block catalog.');
+		console.log(`     and replace the "AWS services" line in packages/${names.folder}/README.md,`);
+		console.log('     then run npm run sync-docs: they fill the Keywords and AWS services columns of the block catalog.');
 		console.log('  5. npm run build && npm run lint:deps && npm test && npm run test:e2e:local');
 	} else if (mode === 'customer') {
 		console.log(`  1. Implement ${names.className}'s API in packages/${names.folder}/src/.`);

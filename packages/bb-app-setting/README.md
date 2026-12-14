@@ -2,6 +2,8 @@
 
 A single application configuration value backed by SSM Parameter Store.
 
+**AWS services:** AWS Systems Manager Parameter Store (String or SecureString).
+
 **When to use:** You need a non-sensitive configuration value (feature flag, API URL, threshold) stored as a single SSM parameter.
 
 **When NOT to use:** For a credential that protects a production app (API key, OAuth client secret, database connection string, token), use [`Secret`](../bb-secret/README.md). `AppSetting` with `secret: true` encrypts the value at rest and is free: use it for a low-value secret in a prototype. If you need structured key-value data with conditional writes and queries, use `KVStore`.

@@ -2,6 +2,8 @@
 
 Real-time pub/sub messaging backed by API Gateway WebSocket + DynamoDB.
 
+**AWS services:** Amazon API Gateway WebSocket and Amazon DynamoDB, plus a token secret in AWS Secrets Manager or Parameter Store.
+
 **When to use:** Push data from the server to connected clients in real time — chat messages, live notifications, dashboard updates, collaborative state sync.
 
 **When NOT to use:** If you need request-response APIs, use `ApiNamespace`. If you need durable message queuing with guaranteed delivery, use `AsyncJob`.

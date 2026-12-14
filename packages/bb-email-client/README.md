@@ -2,6 +2,8 @@
 
 Transactional email sending via Amazon SES.
 
+**AWS services:** Amazon SES.
+
 > Design & mock parity details: [DESIGN.md](./DESIGN.md)
 
 > **Never pass caller input straight to `send()` or `sendBatch()` from an `ApiNamespace` method.**

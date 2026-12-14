@@ -5,12 +5,12 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { escapeCell, extractBetweenMarkers, extractBlurb, formatKeywords, injectCatalog } from './sync-catalog.mjs';
+import { escapeCell, extractBetweenMarkers, extractBlurb, extractServices, formatKeywords, injectCatalog } from './sync-catalog.mjs';
 
 const BEGIN_MARKER = '<!-- BEGIN:block-catalog -->';
 const END_MARKER = '<!-- END:block-catalog -->';
@@ -101,6 +101,32 @@ describe('escapeCell', () => {
   });
 });
 
+describe('extractServices', () => {
+  it('returns the text of the services line', () => {
+    assert.equal(extractServices('# Block\n\nA block.\n\n**AWS services:** Amazon SQS.\n'), 'Amazon SQS.');
+  });
+
+  it('accepts the singular label and trims the line', () => {
+    assert.equal(extractServices('# B\n**AWS services:**   Amazon S3.  \n'), 'Amazon S3.');
+  });
+
+  it('returns the first services line when a README has several', () => {
+    assert.equal(extractServices('**AWS services:** First.\n\n**AWS services:** Second.\n'), 'First.');
+  });
+
+  it('returns an empty string when the README has no services line', () => {
+    assert.equal(extractServices('# Block\n\nA block.\n'), '');
+  });
+
+  it('ignores a services label that is not at the start of a line', () => {
+    assert.equal(extractServices('See **AWS services:** in the table.'), '');
+  });
+
+  it('returns an empty string for a label with no text after it', () => {
+    assert.equal(extractServices('**AWS services:**\n\nText.'), '');
+  });
+});
+
 describe('formatKeywords', () => {
   it('lists the keywords in package.json order', () => {
     assert.equal(formatKeywords(['queue', 'sqs', 'lambda']), 'queue, sqs, lambda');
@@ -131,7 +157,7 @@ describe('formatKeywords', () => {
 describe('--check', () => {
   const scriptsDir = dirname(fileURLToPath(import.meta.url));
 
-  function workspace(t, keywords) {
+  function workspace(t, keywords, services = '**AWS services:** Amazon SQS.\n') {
     const dir = mkdtempSync(join(tmpdir(), 'sync-catalog-'));
     t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -142,7 +168,7 @@ describe('--check', () => {
     mkdirSync(join(dir, 'packages', 'blocks'), { recursive: true });
     writeFileSync(join(dir, 'packages', 'blocks', 'README.md'), `# Blocks\n\n${BEGIN_MARKER}\n${END_MARKER}\n`);
     mkdirSync(join(dir, 'packages', 'bb-queue'));
-    writeFileSync(join(dir, 'packages', 'bb-queue', 'README.md'), '# Queue\n\nA message queue.\n');
+    writeFileSync(join(dir, 'packages', 'bb-queue', 'README.md'), `# Queue\n\nA message queue.\n\n${services}`);
     writeFileSync(join(dir, 'packages', 'bb-queue', 'package.json'), JSON.stringify({ name: 'bb-queue', keywords }));
     return dir;
   }
@@ -165,6 +191,33 @@ describe('--check', () => {
     const check = run(dir, '--check');
     assert.equal(check.status, 1);
     assert.match(check.stderr, /No keywords for the Building Block catalog: bb-queue\./);
+  });
+
+  it('fails when a block README has no AWS services line', (t) => {
+    const dir = workspace(t, ['cdk-blocks', 'queue'], '');
+    assert.equal(run(dir, '--write').status, 0);
+
+    const check = run(dir, '--check');
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /No AWS services line for the Building Block catalog: bb-queue\./);
+  });
+
+  it('fails when the AWS services line is still the scaffold TODO', (t) => {
+    const dir = workspace(t, ['cdk-blocks', 'queue'], '**AWS services:** TODO: the services this block uses.\n');
+    assert.equal(run(dir, '--write').status, 0);
+
+    const check = run(dir, '--check');
+    assert.equal(check.status, 1);
+    assert.match(check.stderr, /still a TODO placeholder .*: bb-queue\./);
+  });
+
+  it('renders the services as a catalog column', (t) => {
+    const dir = workspace(t, ['cdk-blocks', 'queue']);
+    assert.equal(run(dir, '--write').status, 0);
+
+    const readme = readFileSync(join(dir, 'packages', 'blocks', 'README.md'), 'utf-8');
+    assert.match(readme, /\| Block \| What it does \| AWS services \| Keywords \|/);
+    assert.match(readme, /\| bb-queue \| A message queue\. \| Amazon SQS\. \| queue \|/);
   });
 
   it('fails when the committed catalog no longer matches package.json keywords', (t) => {

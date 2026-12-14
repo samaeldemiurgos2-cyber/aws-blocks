@@ -2,6 +2,8 @@
 
 CDK Pipelines-based CI/CD construct for AWS CDK Blocks applications.
 
+**AWS services:** AWS CodePipeline and AWS CodeBuild, through CDK Pipelines.
+
 Creates one self-mutating CodePipeline V2 per branch. Each pipeline:
 
 - Pulls source from GitHub via AWS CodeConnections (OAuth, no tokens)

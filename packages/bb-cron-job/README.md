@@ -2,6 +2,8 @@
 
 Scheduled task execution backed by EventBridge Scheduler and Lambda, or a container compute for long-running jobs.
 
+**AWS services:** Amazon EventBridge Scheduler invoking AWS Lambda, or an Amazon SQS queue feeding a container `Compute`.
+
 **When to use:** Work that runs on a fixed schedule: cleanup, report generation, cache warming, data synchronization.
 
 **When NOT to use:** Work started by a request or an event: use `AsyncJob`. `CronJob` has no runtime methods, so code cannot start a run.

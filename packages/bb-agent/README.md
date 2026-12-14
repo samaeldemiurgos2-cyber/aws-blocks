@@ -2,6 +2,8 @@
 
 AI agent with streaming, tool calling, and conversation persistence. Powered by [Strands Agents SDK](https://strandsagents.com/).
 
+**AWS services:** Amazon Bedrock AgentCore Runtime and Amazon Bedrock. Composes KVStore (Amazon DynamoDB), Realtime (Amazon API Gateway WebSocket) and FileBucket (Amazon S3).
+
 **When to use:** Conversational AI experiences — chatbots, copilots, data extraction, or any LLM-powered feature.
 
 **Requires:** `zod` ^4.0.0 as a peer dependency. Tool parameters use Zod schemas for validation. If you see `ZodType missing properties` errors, check your zod version.

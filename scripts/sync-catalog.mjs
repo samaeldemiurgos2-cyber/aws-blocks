@@ -4,8 +4,8 @@
 
 /**
  * Keeps the committed Building Block *catalog table* in packages/blocks/README.md
- * in sync with the per-block packages: the blurb comes from each README, the
- * keywords from each package.json. This script ONLY manages the table between
+ * in sync with the per-block packages: the blurb and the AWS services come from
+ * each README, the keywords from each package.json. This script ONLY manages the table between
  * the `<!-- BEGIN:block-catalog -->` / `<!-- END:block-catalog -->` markers — it
  * leaves the rest of the README (the static decision-tree prose, etc.) untouched
  * and does NOT generate the shipped `docs/` artifact. That artifact (per-block
@@ -26,6 +26,10 @@
  *
  * Inclusion rule: every package under packages/ that has a README.md and is not in
  * EXCLUDED.
+ *
+ * AWS services: the `**AWS services:** ...` line in each package README is the only
+ * source. A README without that line fails `--check`, so a new block cannot ship
+ * without saying which services it uses (or that it provisions none).
  *
  * Keywords: package.json `keywords` is the only source, the same array npm search
  * indexes and scripts/keywords-guard.ts checks. A README carries no keyword list.
@@ -67,6 +71,22 @@ function main() {
 }
 
 function runCheck(catalog, table) {
+  const noServices = catalog.filter((entry) => !entry.services).map((entry) => entry.pkg);
+  if (noServices.length > 0) {
+    process.stderr.write(
+      `❌ No AWS services line for the Building Block catalog: ${noServices.join(', ')}. Add a "**AWS services:** ..." line to each README, naming the services the block uses or saying it provisions none. ${SYNC_HINT}\n`,
+    );
+    process.exit(1);
+  }
+
+  const placeholder = catalog.filter((entry) => /^TODO\b/.test(entry.services)).map((entry) => entry.pkg);
+  if (placeholder.length > 0) {
+    process.stderr.write(
+      `❌ The AWS services line is still a TODO placeholder for the Building Block catalog: ${placeholder.join(', ')}. Replace it with the services the block uses, or say it provisions none. ${SYNC_HINT}\n`,
+    );
+    process.exit(1);
+  }
+
   const blank = catalog.filter((entry) => !entry.keywords).map((entry) => entry.pkg);
   if (blank.length > 0) {
     process.stderr.write(
@@ -109,7 +129,7 @@ function buildCatalog(pkgs) {
   const entries = pkgs.map((pkg) => {
     const readme = readFileSync(join(packagesDir, pkg, 'README.md'), 'utf-8');
     const manifest = JSON.parse(readFileSync(join(packagesDir, pkg, 'package.json'), 'utf-8'));
-    return { pkg, blurb: extractBlurb(readme), keywords: formatKeywords(manifest.keywords) };
+    return { pkg, blurb: extractBlurb(readme), services: extractServices(readme), keywords: formatKeywords(manifest.keywords) };
   });
   entries.sort((a, b) => (a.pkg < b.pkg ? -1 : a.pkg > b.pkg ? 1 : 0));
   return entries;
@@ -117,9 +137,9 @@ function buildCatalog(pkgs) {
 
 function renderCatalogTable(entries) {
   const rows = entries.map(
-    (e) => `| ${e.pkg} | ${escapeCell(e.blurb.replaceAll('AWS CDK Blocks', 'CDK Blocks')) || '—'} | ${escapeCell(e.keywords) || '—'} |`,
+    (e) => `| ${e.pkg} | ${escapeCell(e.blurb.replaceAll('AWS CDK Blocks', 'CDK Blocks')) || '—'} | ${escapeCell(e.services) || '—'} | ${escapeCell(e.keywords) || '—'} |`,
   );
-  return ['| Block | What it does | Keywords |', '|-------|--------------|----------|', ...rows].join('\n');
+  return ['| Block | What it does | AWS services | Keywords |', '|-------|--------------|--------------|----------|', ...rows].join('\n');
 }
 
 export function escapeCell(value) {
@@ -164,6 +184,16 @@ export function extractBlurb(content) {
     return (firstSentence ? firstSentence[0] : line).trim();
   }
   return '';
+}
+
+/**
+ * The text of the first `**AWS services:** ...` line in a README, or '' when it
+ * has none. The text is one line, so a README states its services in a single
+ * sentence the catalog can show in one table cell.
+ */
+export function extractServices(content) {
+  const match = content.match(/^\*\*AWS services:\*\*[ \t]*(.+?)[ \t]*$/m);
+  return match ? match[1] : '';
 }
 
 // ─── package.json parsing ────────────────────────────────────────────────────

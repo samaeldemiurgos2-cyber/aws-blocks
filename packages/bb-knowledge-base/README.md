@@ -2,6 +2,8 @@
 
 Semantic document retrieval backed by Amazon Bedrock Knowledge Bases.
 
+**AWS services:** Amazon Bedrock Knowledge Bases, Amazon S3 and Amazon S3 Vectors.
+
 **When to use:** Search over your own documents — FAQs, product guides, support articles, internal wikis. Point it at a folder and query with natural language.
 
 **When NOT to use:** Structured key-value lookups (`KVStore`), relational queries (`Database`), or keyword-only full-text search: `KnowledgeBase` ranks by meaning, not by exact terms.

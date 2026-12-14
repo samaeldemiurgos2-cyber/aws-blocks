@@ -2,6 +2,8 @@
 
 `Database` is a PostgreSQL schema on a cluster: Aurora DSQL by default, or Aurora PostgreSQL Serverless v2 created with the express configuration. The block owns the cluster or shares it with other blocks. Query it with the `sql` tag. Write migration files for the cluster's engine (DSQL as the AWS documentation shows it, or plain PostgreSQL); the block runs them unchanged on the cluster. The query code is the same on every cluster.
 
+**AWS services:** Amazon Aurora DSQL (default) or Amazon Aurora PostgreSQL Serverless v2. A database that already exists adds no cluster.
+
 ```sh
 npm install @aws-cdk-blocks/bb-database
 ```

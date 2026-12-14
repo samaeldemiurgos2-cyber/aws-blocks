@@ -2,6 +2,8 @@
 
 Background job processing backed by SQS, run on Lambda or a container.
 
+**AWS services:** Amazon SQS, consumed by AWS Lambda or, on a container `Compute`, by Amazon ECS on AWS Fargate.
+
 **When to use:** Work that must not block the API response: sending email, processing an upload, generating a report.
 
 **When NOT to use:** Work that runs on a schedule: use `CronJob`.

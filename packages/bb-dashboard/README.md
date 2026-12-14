@@ -2,6 +2,8 @@
 
 Auto-generated CloudWatch Dashboard for application observability.
 
+**AWS services:** Amazon CloudWatch dashboards.
+
 **When to use:** You want one URL that shows health, logs, traces and custom metrics for every compute of a deployed app, without building a CloudWatch dashboard by hand.
 
 **When NOT to use:** You need custom visualizations or interactive data exploration: use the CloudWatch console.

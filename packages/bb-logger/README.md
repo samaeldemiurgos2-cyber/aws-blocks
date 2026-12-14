@@ -2,6 +2,8 @@
 
 Structured logging with consistent JSON format, log levels, and contextual metadata.
 
+**AWS services:** Amazon CloudWatch Logs. Logger provisions nothing itself; each compute creates its own log group.
+
 **When to use:** You need structured, queryable application logs, or request-scoped loggers with correlation IDs.
 
 **When NOT to use:** For numeric measurements over time, use `Metrics`. For distributed request tracing, use `Tracer`.

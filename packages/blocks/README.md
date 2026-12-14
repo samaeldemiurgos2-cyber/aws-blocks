@@ -161,29 +161,29 @@ MFA and passkeys apply only to email + password users; federated users get MFA f
 Run `npm run docs` in the app to list the Building Blocks shipped with its installed version of `aws-cdk-blocks`. `npm run docs KVStore` reads a block's README; `npm run docs:api KVStore` reads its API report. Look up an export such as `ApiError` or `ifFieldEquals` for its import line, declaration and docs, or run `npm run docs:search "sign in"` to search across the docs. `npm run docs -- --help` lists the other options.
 
 <!-- BEGIN:block-catalog -->
-| Block | What it does | Keywords |
-|-------|--------------|----------|
-| auth-common | Shared interfaces and UI components for CDK Blocks authentication: the `BlocksAuth` contract that `Auth` implements, the `AuthErrors` vocabulary, and the provider-agnostic sign-in UI. | authentication, auth-ui |
-| bb-agent | AI agent with streaming, tool calling, and conversation persistence. | ai, agent, llm, bedrock, chatbot |
-| bb-app-setting | A single application configuration value backed by SSM Parameter Store. | configuration, ssm, parameter-store, secrets |
-| bb-async-job | Background job processing backed by SQS, run on Lambda or a container. | background-jobs, queue, sqs, lambda, job, background, async, worker, submit, batch, retry, status, transitions |
-| bb-auth | `Auth` is the single authentication Building Block for CDK Blocks: one import and one options object for email + password, social sign-in, generic OIDC and SAML. | authentication, auth, cognito, oidc |
-| bb-compute | The `Compute` Building Block selects where a workload runs: `type: 'serverless'` (AWS Lambda) or `type: 'container'` (AWS Fargate). | compute, serverless, container, fargate |
-| bb-cron-job | Scheduled task execution backed by EventBridge Scheduler and Lambda, or a container compute for long-running jobs. | cron, scheduler, eventbridge, lambda, schedule, timer, periodic, recurring, rate, background, interval |
-| bb-dashboard | Auto-generated CloudWatch Dashboard for application observability. | cloudwatch, dashboard, observability |
-| bb-database | `Database` is a PostgreSQL schema on a cluster: Aurora DSQL by default, or Aurora PostgreSQL Serverless v2 created with the express configuration. | database, postgresql, sql, aurora, dsql, serverless |
-| bb-email-client | Transactional email sending via Amazon SES. | email, ses, transactional-email |
-| bb-file-bucket | File storage backed by Amazon S3. | storage, s3, file-upload |
-| bb-knowledge-base | Semantic document retrieval backed by Amazon Bedrock Knowledge Bases. | knowledge-base, bedrock, semantic-search |
-| bb-kv-store | Key-value and document storage backed by DynamoDB, with optional secondary indexes. | key-value, document, dynamodb, nosql, storage |
-| bb-logger | Structured logging with consistent JSON format, log levels, and contextual metadata. | logging, structured-logging, observability |
-| bb-metrics | Custom application metrics backed by Amazon CloudWatch (via Embedded Metric Format). | metrics, cloudwatch, observability, emf |
-| bb-realtime | Real-time pub/sub messaging backed by API Gateway WebSocket + DynamoDB. | realtime, websocket, pubsub, api-gateway |
-| bb-secret | A single application secret backed by AWS Secrets Manager. | secret, secrets-manager, credentials |
-| bb-tracer | Distributed tracing backed by AWS X-Ray. | tracing, distributed-tracing, xray, observability |
-| core | Core primitives for building full-stack applications with CDK Blocks. | framework, typescript, backend, primitives |
-| hosting | Low-level CDK L3 constructs for deploying web applications on AWS | hosting, cloudfront, s3, static-site, ssr |
-| pipeline | CDK Pipelines-based CI/CD construct for CDK Blocks applications. | ci-cd, pipelines, deployment, codepipeline |
+| Block | What it does | AWS services | Keywords |
+|-------|--------------|--------------|----------|
+| auth-common | Shared interfaces and UI components for CDK Blocks authentication: the `BlocksAuth` contract that `Auth` implements, the `AuthErrors` vocabulary, and the provider-agnostic sign-in UI. | None. This package defines the shared `BlocksAuth` contract and sign-in UI; it provisions no AWS resources. | authentication, auth-ui |
+| bb-agent | AI agent with streaming, tool calling, and conversation persistence. | Amazon Bedrock AgentCore Runtime and Amazon Bedrock. Composes KVStore (Amazon DynamoDB), Realtime (Amazon API Gateway WebSocket) and FileBucket (Amazon S3). | ai, agent, llm, bedrock, chatbot |
+| bb-app-setting | A single application configuration value backed by SSM Parameter Store. | AWS Systems Manager Parameter Store (String or SecureString). | configuration, ssm, parameter-store, secrets |
+| bb-async-job | Background job processing backed by SQS, run on Lambda or a container. | Amazon SQS, consumed by AWS Lambda or, on a container `Compute`, by Amazon ECS on AWS Fargate. | background-jobs, queue, sqs, lambda, job, background, async, worker, submit, batch, retry, status, transitions |
+| bb-auth | `Auth` is the single authentication Building Block for CDK Blocks: one import and one options object for email + password, social sign-in, generic OIDC and SAML. | Amazon Cognito user pool with the default store (none with `store: 'builtin'`), plus an Amazon DynamoDB session table and a session secret in AWS Secrets Manager or Parameter Store. Amazon SES only when `email` is configured. | authentication, auth, cognito, oidc |
+| bb-compute | The `Compute` Building Block selects where a workload runs: `type: 'serverless'` (AWS Lambda) or `type: 'container'` (AWS Fargate). | AWS Lambda for `type: 'serverless'`; Amazon ECS on AWS Fargate behind an internal Application Load Balancer for `type: 'container'`. The API Gateway in front belongs to the app's API, not to `Compute`. | compute, serverless, container, fargate |
+| bb-cron-job | Scheduled task execution backed by EventBridge Scheduler and Lambda, or a container compute for long-running jobs. | Amazon EventBridge Scheduler invoking AWS Lambda, or an Amazon SQS queue feeding a container `Compute`. | cron, scheduler, eventbridge, lambda, schedule, timer, periodic, recurring, rate, background, interval |
+| bb-dashboard | Auto-generated CloudWatch Dashboard for application observability. | Amazon CloudWatch dashboards. | cloudwatch, dashboard, observability |
+| bb-database | `Database` is a PostgreSQL schema on a cluster: Aurora DSQL by default, or Aurora PostgreSQL Serverless v2 created with the express configuration. | Amazon Aurora DSQL (default) or Amazon Aurora PostgreSQL Serverless v2. A database that already exists adds no cluster. | database, postgresql, sql, aurora, dsql, serverless |
+| bb-email-client | Transactional email sending via Amazon SES. | Amazon SES. | email, ses, transactional-email |
+| bb-file-bucket | File storage backed by Amazon S3. | Amazon S3. | storage, s3, file-upload |
+| bb-knowledge-base | Semantic document retrieval backed by Amazon Bedrock Knowledge Bases. | Amazon Bedrock Knowledge Bases, Amazon S3 and Amazon S3 Vectors. | knowledge-base, bedrock, semantic-search |
+| bb-kv-store | Key-value and document storage backed by DynamoDB, with optional secondary indexes. | Amazon DynamoDB. | key-value, document, dynamodb, nosql, storage |
+| bb-logger | Structured logging with consistent JSON format, log levels, and contextual metadata. | Amazon CloudWatch Logs. Logger provisions nothing itself; each compute creates its own log group. | logging, structured-logging, observability |
+| bb-metrics | Custom application metrics backed by Amazon CloudWatch (via Embedded Metric Format). | Amazon CloudWatch Metrics, through Embedded Metric Format. Metrics provisions no resources of its own. | metrics, cloudwatch, observability, emf |
+| bb-realtime | Real-time pub/sub messaging backed by API Gateway WebSocket + DynamoDB. | Amazon API Gateway WebSocket and Amazon DynamoDB, plus a token secret in AWS Secrets Manager or Parameter Store. | realtime, websocket, pubsub, api-gateway |
+| bb-secret | A single application secret backed by AWS Secrets Manager. | AWS Secrets Manager. | secret, secrets-manager, credentials |
+| bb-tracer | Distributed tracing backed by AWS X-Ray. | AWS X-Ray. Tracer provisions no resources of its own; it turns on active tracing for the app's Lambda computes. | tracing, distributed-tracing, xray, observability |
+| core | Core primitives for building full-stack applications with CDK Blocks. | Varies with the application. Hosting and the API use Amazon S3, Amazon CloudFront, Amazon API Gateway and AWS Lambda by default; each block you add provisions its own services. | framework, typescript, backend, primitives |
+| hosting | Low-level CDK L3 constructs for deploying web applications on AWS | Amazon CloudFront, Amazon S3, AWS Lambda and Amazon CloudWatch by default; AWS WAF when `waf` is enabled and Amazon Route 53 when `domain` is set. The front door can instead be an Application Load Balancer, Amazon API Gateway or an S3 website. | hosting, cloudfront, s3, static-site, ssr |
+| pipeline | CDK Pipelines-based CI/CD construct for CDK Blocks applications. | AWS CodePipeline and AWS CodeBuild, through CDK Pipelines. | ci-cd, pipelines, deployment, codepipeline |
 <!-- END:block-catalog -->
 
 ## Testing

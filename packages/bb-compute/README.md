@@ -2,6 +2,8 @@
 
 The `Compute` Building Block selects where a workload runs: `type: 'serverless'` (AWS Lambda) or `type: 'container'` (AWS Fargate).
 
+**AWS services:** AWS Lambda for `type: 'serverless'`; Amazon ECS on AWS Fargate behind an internal Application Load Balancer for `type: 'container'`. The API Gateway in front belongs to the app's API, not to `Compute`.
+
 **When to use:** A workload needs a runtime other than the app's default compute
 (serverless): a background job that runs longer than 15 minutes, needs more
 memory or needs system libraries in the image, or an `ApiNamespace` that needs

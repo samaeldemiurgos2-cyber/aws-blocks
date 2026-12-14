@@ -2,6 +2,8 @@
 
 Key-value and document storage backed by DynamoDB, with optional secondary indexes.
 
+**AWS services:** Amazon DynamoDB.
+
 **When to use:** Any data that you read by key. [Pick a form](#pick-a-form) lists the three forms.
 
 **Declare a key for anything you list.** A store fixes its key when you create it. A store with a string key reads one item for each key, and it cannot list its keys in order or by prefix.

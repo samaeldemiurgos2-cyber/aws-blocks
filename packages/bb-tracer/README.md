@@ -2,6 +2,8 @@
 
 Distributed tracing backed by AWS X-Ray.
 
+**AWS services:** AWS X-Ray. Tracer provisions no resources of its own; it turns on active tracing for the app's Lambda computes.
+
 > An enabled `Tracer` turns on X-Ray Active tracing for every Lambda compute in the app.
 > Setting `enabled: false` opts out only that instance. Container computes do not provision
 > an X-Ray collector. X-Ray is billed per trace recorded or retrieved.

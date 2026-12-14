@@ -2,6 +2,8 @@
 
 Core primitives for building full-stack applications with AWS CDK Blocks.
 
+**AWS services:** Varies with the application. Hosting and the API use Amazon S3, Amazon CloudFront, Amazon API Gateway and AWS Lambda by default; each block you add provisions its own services.
+
 | Entry point | Documented here |
 |---|---|
 | `@aws-cdk-blocks/core` | `Scope`, `ApiNamespace`, `RawRoute`, `ApiError`, `isBlocksError`, `hasAuthError` |
