@@ -19,6 +19,7 @@ import {
 	InvalidPinError,
 	pinnedDigest,
 	readPinned,
+	replacePinned,
 	run,
 } from './container-default-image-digest.mjs';
 
@@ -57,6 +58,31 @@ describe('pinnedDigest', () => {
 			assert.throws(() => pinnedDigest(ref), InvalidPinError);
 		});
 	}
+});
+
+describe('replacePinned', () => {
+	const NEWER = `public.ecr.aws/docker/library/node@sha256:${'b'.repeat(64)}`;
+
+	it('replaces only the assigned value, keeping comments and the trailing tag note', () => {
+		const source = [
+			`/** was 'public.ecr.aws/docker/library/node@${DIGEST}' before; see {@link DEFAULT_CONTAINER_IMAGE} */`,
+			'export const DEFAULT_CONTAINER_IMAGE =',
+			`\t'public.ecr.aws/docker/library/node@${DIGEST}'; // node:24-trixie-slim`,
+		].join('\n');
+		const updated = replacePinned(source, NEWER);
+		assert.equal(readPinned(updated), NEWER);
+		assert.ok(updated.startsWith(`/** was 'public.ecr.aws/docker/library/node@${DIGEST}' before;`));
+		assert.ok(updated.endsWith(`'${NEWER}'; // node:24-trixie-slim`));
+	});
+
+	it('rejects a replacement that is not a digest reference', () => {
+		const source = `export const DEFAULT_CONTAINER_IMAGE = 'public.ecr.aws/docker/library/node@${DIGEST}';`;
+		assert.throws(() => replacePinned(source, 'public.ecr.aws/docker/library/node:latest'), InvalidPinError);
+	});
+
+	it('throws when there is no assignment to replace', () => {
+		assert.throws(() => replacePinned('export const OTHER = 1;\n', NEWER), InvalidPinError);
+	});
 });
 
 describe('assertIndexMediaType', () => {
@@ -148,6 +174,54 @@ describe('run (exit codes, stubbed registry)', () => {
 		const { code, output } = await exitCode({ tag });
 		assert.equal(code, 1);
 		assert.match(output, new RegExp(`current: public\\.ecr\\.aws/docker/library/node@${NEWER}`));
+	});
+
+	it('with write, rewrites a pin that is behind to the current reference and still exits 1', async () => {
+		const tag = () =>
+			new Response(null, { headers: { 'content-type': INDEX_TYPE, 'docker-content-digest': NEWER } });
+		const written = [];
+		const code = await run({
+			write: true,
+			fetch: registry({ tag }),
+			readFile: () => pinSource(PINNED),
+			writeFile: (path, data) => written.push({ path, data }),
+			log: () => {},
+			error: () => {},
+		});
+		assert.equal(code, 1);
+		assert.equal(written.length, 1);
+		assert.match(written[0].path, /packages\/bb-container-compute\/src\/default-image\.ts$/);
+		assert.equal(written[0].data, pinSource(`public.ecr.aws/docker/library/node@${NEWER}`));
+	});
+
+	it('with write, leaves a current pin alone', async () => {
+		const written = [];
+		const code = await run({
+			write: true,
+			fetch: registry(),
+			readFile: () => pinSource(PINNED),
+			writeFile: (path, data) => written.push({ path, data }),
+			log: () => {},
+			error: () => {},
+		});
+		assert.equal(code, 0);
+		assert.equal(written.length, 0);
+	});
+
+	it('with write, exits 2, not 1, when the write fails', async () => {
+		const tag = () =>
+			new Response(null, { headers: { 'content-type': INDEX_TYPE, 'docker-content-digest': NEWER } });
+		const code = await run({
+			write: true,
+			fetch: registry({ tag }),
+			readFile: () => pinSource(PINNED),
+			writeFile: () => {
+				throw new Error('EACCES: permission denied');
+			},
+			log: () => {},
+			error: () => {},
+		});
+		assert.equal(code, 2);
 	});
 
 	it('exits 3 when the pin file is missing, not 1 (which means behind)', async () => {

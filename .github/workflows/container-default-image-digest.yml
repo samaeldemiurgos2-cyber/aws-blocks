@@ -2,8 +2,9 @@ name: Container default image digest
 # The ContainerCompute default image is pinned by digest
 # (packages/bb-container-compute/src/default-image.ts), so it no longer picks up
 # node:24-trixie-slim security patches on its own, and Dependabot doesn't track it.
-# This checks weekly whether the pin is behind the tag and opens (or comments on)
-# one tracking issue when it is, so the bump happens deliberately.
+# This checks weekly whether the pin is behind the tag and, when it is, opens (or
+# updates) one draft pull request that bumps the pin and adds a changeset. A
+# maintainer still reviews and merges it, so the bump happens deliberately.
 # On pull requests that touch the pin or the script, it verifies the pin against
 # the registry instead (it must resolve to an image index that lists
 # linux/arm64), so a typo'd or single-platform digest fails before merge. Being
@@ -19,7 +20,7 @@ on:
       - scripts/container-default-image-digest.test.mjs
       - .github/workflows/container-default-image-digest.yml
 
-# Only the tracking-issue job, which never runs on pull requests, can write issues.
+# Only the bump-pr job, which never runs on pull requests, can push and open pull requests.
 permissions:
   contents: read
 
@@ -56,7 +57,7 @@ jobs:
       - name: Verify the pin and compare it with the tag's current digest
         id: digest
         # Exit 0 = current, 1 = behind, 2 = registry/network error, 3 = invalid pin.
-        # Only 0 and 1 pass; 1 opens the tracking issue on the schedule. Any other
+        # Only 0 and 1 pass; 1 starts the bump-pr job on the schedule. Any other
         # code (2, 3, or a crash or kill) fails the job.
         run: |
           set +e
@@ -69,43 +70,127 @@ jobs:
             1) behind=true ;;
             *) echo "::error::the digest check exited $code"; exit 1 ;;
           esac
+          # A random delimiter, so no line of the report can end the multiline output early.
+          delimiter="DIGEST_REPORT_$(openssl rand -hex 16)"
           {
             echo "behind=$behind"
-            echo 'report<<DIGEST_REPORT_EOF'
+            echo "report<<$delimiter"
             cat digest.txt
-            echo 'DIGEST_REPORT_EOF'
+            echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
 
-  tracking-issue:
+  bump-pr:
     needs: check
-    if: github.event_name != 'pull_request' && needs.check.outputs.behind == 'true'
+    # Only from main: a manual run on another branch would otherwise open a pull
+    # request that carries that branch's commits.
+    if: >-
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.check.outputs.behind == 'true'
     runs-on: ubuntu-latest
+    # One bump at a time, so a manual run and the scheduled run can't race on the
+    # force push and the pull request. A queued run waits instead of cancelling.
+    concurrency:
+      group: container-digest-bump
+      cancel-in-progress: false
     permissions:
-      issues: write
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: chore/container-default-image-digest
+      PIN_FILE: packages/bb-container-compute/src/default-image.ts
     steps:
-      - name: Open or update the tracking issue
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Rewrite the pin to the tag's current digest
+        id: bump
+        # Re-runs the registry check with --write, so the pin written is the digest
+        # the registry serves now (the tag can move between the two jobs).
+        # Exit 0 = already current (nothing to do), 1 = rewritten, anything else fails.
+        run: |
+          set +e
+          node scripts/container-default-image-digest.mjs --write > digest.txt 2>&1
+          code=$?
+          set -e
+          cat digest.txt
+          case "$code" in
+            0) echo "bumped=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            1) ;;
+            *) echo "::error::the digest check exited $code"; exit 1 ;;
+          esac
+          current="$(grep -oE '^current: public\.ecr\.aws/docker/library/node@sha256:[0-9a-f]{64}' digest.txt | cut -d' ' -f2)"
+          if [ -z "$current" ]; then echo "::error::no current reference in the report"; exit 1; fi
+          # A random delimiter, so no line of the report can end the multiline output early.
+          delimiter="DIGEST_REPORT_$(openssl rand -hex 16)"
+          {
+            echo "bumped=true"
+            echo "current=$current"
+            echo "report<<$delimiter"
+            cat digest.txt
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the draft pull request
+        if: steps.bump.outputs.bumped == 'true'
         env:
-          REPORT: ${{ needs.check.outputs.report }}
+          CURRENT: ${{ steps.bump.outputs.current }}
+          REPORT: ${{ steps.bump.outputs.report }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          title='ContainerCompute default image digest is behind node:24-trixie-slim'
-          body="$(printf 'The pinned default image in `packages/bb-container-compute/src/default-image.ts` is behind the `node:24-trixie-slim` tag on ECR Public:\n\n```\n%s\n```\n\nTo bump: replace the digest in `DEFAULT_CONTAINER_IMAGE` with the `current` reference above, run the `@aws-cdk-blocks/bb-container-compute` tests, and add a changeset. Found by the scheduled `Container default image digest` workflow.' "$REPORT")"
-          # Dedup on a dedicated label, not a title search: issue search is
-          # full-text and tokenizes `node:24-trixie-slim`, so it can miss the open issue.
-          label='container-default-image-digest'
-          gh label create "$label" --force --color ededed --description 'Scheduled check: the ContainerCompute default image pin is behind node:24-trixie-slim'
-          existing="$(gh issue list --state open --label "$label" --limit 1 --json number --jq '.[0].number // empty')"
+          existing="$(gh pr list --state open --head "$BRANCH" --limit 1 --json number --jq '.[0].number // empty')"
+          # Skip when the open pull request already pins this digest, so a maintainer's
+          # commits on the branch aren't overwritten every week. If the branch can't be
+          # read, fail instead of falling through to the force push below.
           if [ -n "$existing" ]; then
-            # Skip when the latest post already reports this upstream digest, so a
-            # pin that stays behind the same digest doesn't get a comment every week.
-            current="$(printf '%s\n' "$REPORT" | grep '^current:')"
-            latest="$(gh issue view "$existing" --json body,comments --jq '([.body] + [.comments[].body]) | last')"
-            if printf '%s\n' "$latest" | grep -qxF -- "$current"; then
-              echo "#$existing already reports $current"
-            else
-              gh issue comment "$existing" --body "$body"
+            if ! git fetch --depth 1 origin "$BRANCH"; then
+              echo "::error::#$existing is open but $BRANCH could not be fetched"
+              exit 1
             fi
+            if ! branch_pin="$(git show "FETCH_HEAD:$PIN_FILE")"; then
+              echo "::error::#$existing is open but $PIN_FILE could not be read from $BRANCH"
+              exit 1
+            fi
+            if printf '%s\n' "$branch_pin" | grep -qF -- "'$CURRENT'"; then
+              echo "#$existing already pins $CURRENT"
+              exit 0
+            fi
+          fi
+
+          # One changeset per digest, so a bump that lands before an earlier one is
+          # released doesn't overwrite that one's changeset.
+          digest="${CURRENT##*sha256:}"
+          changeset=".changeset/container-default-image-${digest:0:12}.md"
+          printf '%s\n' '---' '"@aws-cdk-blocks/bb-container-compute": patch' '---' \
+            'Update the pinned default container image to the current `node:24-trixie-slim` digest.' > "$changeset"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "$PIN_FILE" "$changeset"
+          git commit -m "chore(bb-container-compute): bump default node:24-trixie-slim image digest"
+          # The branch belongs to this workflow and is rebuilt from main on each new digest.
+          git push --force origin "HEAD:refs/heads/$BRANCH"
+
+          title='chore(bb-container-compute): bump default node:24-trixie-slim image digest'
+          body="$(printf '%s\n' \
+            '## Problem' '' \
+            'The pinned default image in `packages/bb-container-compute/src/default-image.ts` is behind the `node:24-trixie-slim` tag on ECR Public. Found by the scheduled `Container default image digest` workflow:' '' \
+            '```' "$REPORT" '```' '' \
+            '## Changes' '' \
+            '- Pins `DEFAULT_CONTAINER_IMAGE` to the current reference above.' \
+            '- Adds a patch changeset for `@aws-cdk-blocks/bb-container-compute`.' '' \
+            '## Validation' '' \
+            'This pull request was opened with the workflow token, so its pull request checks have not run. Before merging:' '' \
+            '- [ ] Start the checks: close and reopen this pull request, or push a commit to it.' \
+            '- [ ] Confirm `E2E Compute Smoke` passes. It deploys the default image, which is the only check that the image still runs as the `node` user (uid/gid 1000).' \
+            '- [ ] Update the Node version in the "At this digest" note in `default-image.ts` if it changed.' \
+            '- [ ] Mark this pull request ready for review.' '' \
+            'A newer digest replaces this branch and this description.')"
+          if [ -n "$existing" ]; then
+            gh pr edit "$existing" --title "$title" --body "$body"
           else
-            gh issue create --title "$title" --body "$body" --label "$label"
+            gh pr create --draft --base main --head "$BRANCH" --title "$title" --body "$body"
           fi

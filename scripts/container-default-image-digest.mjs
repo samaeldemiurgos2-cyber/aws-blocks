@@ -13,7 +13,10 @@
 // runs on. A unit test can only check the reference's shape; this is the check
 // that a typo'd or single-platform digest fails in CI rather than at deploy.
 //
-// Run: node scripts/container-default-image-digest.mjs
+// Run: node scripts/container-default-image-digest.mjs [--write]
+// With --write, a pin that is valid but behind is also rewritten in place to the
+// tag's current reference (the exit code is still 1). The scheduled workflow
+// uses this to open the bump pull request.
 // Exit code: 0 when the pin is valid and matches the tag's current digest,
 // 1 when it is valid but behind the tag, 2 on a registry or network error,
 // 3 when the pin is invalid (the pin file can't be read, isn't a digest
@@ -24,7 +27,7 @@
 // Uses ECR Public's anonymous pull token and the OCI distribution API; no
 // Docker, crane or AWS credentials needed.
 
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,6 +48,17 @@ export class InvalidPinError extends Error {}
 /** Reads the value assigned to `DEFAULT_CONTAINER_IMAGE`. Anchored to the assignment, so a mention of the name in a comment can't shift the match. */
 export function readPinned(source) {
 	return /DEFAULT_CONTAINER_IMAGE\s*=\s*'([^']+)'/.exec(source)?.[1];
+}
+
+/**
+ * Returns `source` with the value assigned to `DEFAULT_CONTAINER_IMAGE` replaced by `reference`.
+ * Uses the same anchored match as readPinned, so comments and other strings are left alone.
+ */
+export function replacePinned(source, reference) {
+	pinnedDigest(reference);
+	const assignment = /(DEFAULT_CONTAINER_IMAGE\s*=\s*')([^']+)(')/;
+	if (!assignment.test(source)) throw new InvalidPinError('no DEFAULT_CONTAINER_IMAGE assignment to replace');
+	return source.replace(assignment, (_, before, _old, after) => `${before}${reference}${after}`);
 }
 
 /** Returns the digest of a `public.ecr.aws/docker/library/node@sha256:<64 hex>` reference, or throws InvalidPinError. */
@@ -121,17 +135,22 @@ const PIN_FILE = join(
 /**
  * Runs the check and returns the exit code (see the header), instead of exiting.
  * Every failure, including a missing pin file, maps to 2 or 3, so 1 always means "behind".
+ * With `write`, a valid pin that is behind is rewritten to the current reference.
  * The dependencies are injectable for the tests.
  */
 export async function run({
+	write = false,
 	fetch = globalThis.fetch,
 	readFile = (path) => readFileSync(path, 'utf8'),
+	writeFile = (path, data) => writeFileSync(path, data),
 	log = console.log,
 	error = console.error,
 } = {}) {
+	let source;
 	let pinned;
 	try {
-		pinned = readPinned(readFile(PIN_FILE));
+		source = readFile(PIN_FILE);
+		pinned = readPinned(source);
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
 		error(`The pinned default image is invalid: can't read ${PIN_FILE}: ${message}`);
@@ -151,6 +170,11 @@ export async function run({
 			return 0;
 		}
 		log('The pinned default image is behind the tag. Update DEFAULT_CONTAINER_IMAGE to the current reference.');
+		if (write) {
+			// A failed write is reported as a crash-like error (exit 2), never as "behind".
+			writeFile(PIN_FILE, replacePinned(source, latest));
+			log(`Updated DEFAULT_CONTAINER_IMAGE in ${PIN_FILE}.`);
+		}
 		return 1;
 	} catch (err) {
 		const message = err instanceof Error ? err.message : String(err);
@@ -165,4 +189,6 @@ export async function run({
 
 // Run only when executed directly, not when imported by the tests. Compare real
 // paths: import.meta.url is resolved through symlinks, process.argv[1] isn't.
-if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) process.exitCode = await run();
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+	process.exitCode = await run({ write: process.argv.includes('--write') });
+}
