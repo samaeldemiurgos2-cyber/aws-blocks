@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { dirname, join } from 'node:path';
 import type { SettingVersion } from '../contract/v1.js';
 import { awsClientConfig } from './aws-config.js';
+import { setJsonObjectEntry } from './json-entries.js';
 import { REDACTED, displayTextOrRedacted } from './redact.js';
 import { decodeSettingValue } from './settings-inventory.js';
 
@@ -336,8 +337,20 @@ export function writeLocalSetting(projectRoot: string, fullId: string, value: un
 			);
 		}
 	}
-	const current = readLocalSettings(projectRoot);
-	current.set(fullId, value);
+	// Only the edited entry is encoded: the others keep their text, so a value such as `-0`,
+	// `1e400` or an integer above 2^53 is not changed by saving a different setting. The
+	// legacy file seeds the new one only while the new one is absent, as `readLocalSettings`.
+	let existing = '';
+	for (const candidate of [path, join(projectRoot, LEGACY_LOCAL_SETTINGS_FILE)]) {
+		try {
+			existing = readFileSync(candidate, 'utf8');
+			break;
+		} catch (error) {
+			// Only an ABSENT file falls through to the next one.
+			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') break;
+		}
+	}
+	const next = setJsonObjectEntry(existing, fullId, value) ?? JSON.stringify({ [fullId]: value }, null, 2);
 	mkdirSync(dirname(path), { recursive: true });
 	// `.cdk-blocks/local/` ignores itself, and `getMockDataDir` writes that marker when a
 	// BLOCK first opens a store. The dashboard can get here first in an upgraded project,
@@ -351,7 +364,7 @@ export function writeLocalSetting(projectRoot: string, fullId: string, value: un
 	// @aws-cdk-blocks/core, so the few lines are repeated here instead of imported.
 	const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
 	try {
-		writeFileSync(tmp, `${JSON.stringify(Object.fromEntries(current), null, 2)}\n`);
+		writeFileSync(tmp, `${next}\n`);
 		renameSync(tmp, path);
 	} catch (error) {
 		try {

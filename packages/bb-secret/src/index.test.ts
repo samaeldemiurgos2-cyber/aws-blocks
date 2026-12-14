@@ -471,3 +471,32 @@ describe('Secret (mock)', () => {
 		});
 	});
 });
+
+describe('Secret (mock) – shared settings file', () => {
+	test('put() leaves the text of other entries unchanged', async () => {
+		mkdirSync(BB_DATA, { recursive: true });
+		const file = join(BB_DATA, 'settings.json');
+		const others = '  "offset": -0,\n  "exponent": 1e400,\n  "precise": 9007199254740993';
+		writeFileSync(file, `{\n${others}\n}`);
+
+		const secret = writable(freshScope(), 'token');
+		await secret.put('synthetic-test-value');
+
+		const text = readFileSync(file, 'utf8');
+		assert.ok(text.includes(others), text);
+		assert.strictEqual(await secret.get(), 'synthetic-test-value');
+	});
+
+	test('put() stores the same value in settings.json and the version history for a key-sensitive toJSON', async () => {
+		mkdirSync(BB_DATA, { recursive: true });
+		writeFileSync(join(BB_DATA, 'settings.json'), '{\n  "other": 1\n}');
+
+		const secret = writable(freshScope(), 'shaped', { schema: z.unknown() });
+		await secret.put({ toJSON: (key: string) => ({ form: key ? 'nested' : 'root' }) });
+
+		const [current] = await secret.listVersions();
+		assert.ok(current);
+		assert.deepStrictEqual(await secret.get(), { form: 'nested' });
+		assert.deepStrictEqual(await secret.get({ version: current }), await secret.get());
+	});
+});

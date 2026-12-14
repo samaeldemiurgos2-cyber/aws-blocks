@@ -12,6 +12,7 @@ import {
 	getMockDataDir,
 	MockDataFileError,
 	readMockJsonObject,
+	setJsonObjectEntry,
 	writeMockFileAtomic,
 } from '@aws-cdk-blocks/core/bb-utils';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
@@ -62,8 +63,19 @@ function readSettings(scope: Scope): Record<string, unknown> {
 	return readJsonObject(join(getMockDataDir(scope, { root: true }), 'settings.json'));
 }
 
-function writeSettings(scope: Scope, data: Record<string, unknown>): void {
-	writeJsonAtomic(join(getMockDataDir(scope, { root: true }), 'settings.json'), data);
+/**
+ * Store one entry in the shared settings file. Every other entry keeps its text as it is,
+ * so a value this block did not write (such as `-0` or `1e400`) is not re-encoded.
+ *
+ * @throws {MockDataFileError} If the file exists but is not a JSON object. It is left unchanged.
+ */
+function writeSetting(scope: Scope, key: string, value: unknown): void {
+	const fp = join(getMockDataDir(scope, { root: true }), 'settings.json');
+	const current = readMockJsonObject(fp);
+	// readMockJsonObject has checked the text is a JSON object, so only an absent file
+	// reaches the new-document fallback.
+	const text = (current && setJsonObjectEntry(current.text, key, value)) ?? JSON.stringify({ [key]: value }, null, 2);
+	writeMockFileAtomic(fp, text);
 }
 
 /** Internal mock version record — a public SecretVersionInfo plus the stored value. */
@@ -232,8 +244,7 @@ class SecretImpl<T = string> extends Scope {
 				// throws before settings.json changes.
 				const all = readVersions(this);
 				const seeded = generateMockValue();
-				settings[this.storeKey] = seeded;
-				writeSettings(this, settings);
+				writeSetting(this, this.storeKey, seeded);
 				all[this.storeKey] = [
 					{ versionId: randomUUID(), stages: ['AWSCURRENT'], createdDate: new Date(), value: seeded },
 				];
@@ -329,13 +340,12 @@ class SecretImpl<T = string> extends Scope {
 		serializeSecretValue(value, this.schema !== undefined);
 
 		// Read both files before writing either, so a corrupt one throws before
-		// anything changes and a put() is never half-applied.
-		const settings = readSettings(this);
+		// anything changes and a put() is never half-applied. writeSetting reads
+		// settings.json, and throws on a corrupt one, before it writes.
 		const all = readVersions(this);
 
 		// Live value in the shared settings file (human-editable via the route).
-		settings[this.storeKey] = value;
-		writeSettings(this, settings);
+		writeSetting(this, this.storeKey, value);
 
 		// Version history sidecar: prepend the new current, demote the old current
 		// to previous, keep at most 2 (current + previous) — mirroring the AWSCURRENT
