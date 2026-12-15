@@ -524,6 +524,13 @@ async function adminGate() {
 	await full.admin.addUserToGroup('u', 'admins');
 	await full.admin.createUser('u');
 	await full.admin.createUser('u', { temporaryPassword: 'Aa1!aaaa', attributes: { email: 'u@example.com' } });
+	await full.admin.createUser('u', { messageAction: 'RESEND' });
+	await full.admin.createUser('u', { messageAction: 'SUPPRESS', temporaryPassword: 'Aa1!aaaa' });
+	await full.admin.createUser('u', { suppressInvite: true });
+	// @ts-expect-error — `messageAction` and `suppressInvite` are alternatives.
+	await full.admin.createUser('u', { messageAction: 'RESEND', suppressInvite: true });
+	// @ts-expect-error — `messageAction` and `suppressInvite` are alternatives, whatever the value.
+	await full.admin.createUser('u', { messageAction: 'SUPPRESS', suppressInvite: false });
 	await full.admin.setUserPassword('u', 'Aa1!aaaa', { permanent: true });
 	// @ts-expect-error — 'editor' is not in 'admins' | 'readers'.
 	await full.admin.addUserToGroup('u', 'editor');

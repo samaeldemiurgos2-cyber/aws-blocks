@@ -24,11 +24,16 @@ export type AdminAction = 'groups' | 'lifecycle';
 export type AdminActionGate<O extends AuthOptions, A extends AdminAction, T extends unknown[] = []> = AuthOptions extends O ? T | [ERROR_admin_action_not_granted: never] : [AdminGrants<O, A>] extends [true] ? T : [ERROR_admin_action_not_granted: never];
 
 // @public
-export interface AdminCreateInit<O extends AuthOptions = AuthOptions> {
-    attributes?: Partial<Record<AttrOf<O>, string>>;
-    suppressInvite?: boolean;
+export type AdminCreateInit<O extends AuthOptions = AuthOptions> = {
     temporaryPassword?: string;
-}
+    attributes?: Partial<Record<AttrOf<O>, string>>;
+} & ({
+    messageAction?: 'RESEND' | 'SUPPRESS';
+    suppressInvite?: never;
+} | {
+    messageAction?: never;
+    suppressInvite?: boolean;
+});
 
 // @public
 export type AdminDisabled = {

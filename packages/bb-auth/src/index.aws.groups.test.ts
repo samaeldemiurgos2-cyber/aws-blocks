@@ -366,6 +366,39 @@ describe('AWS admin surface — command shapes', () => {
 		});
 	});
 
+	test('createUser sends the messageAction as MessageAction, and a resend creates no user', async () => {
+		const h = makeAwsAuth({ admin: {} });
+		h.on('AdminCreateUserCommand', () => ({
+			User: { Username: 'bob', Enabled: true, Attributes: [{ Name: 'sub', Value: 'sub-bob' }] },
+		}));
+		await h.auth.admin.createUser('bob', { messageAction: 'SUPPRESS' });
+		assert.strictEqual(h.sent[0].input.MessageAction, 'SUPPRESS');
+
+		const resent = await h.auth.admin.createUser('bob', { messageAction: 'RESEND' });
+		assert.deepStrictEqual(h.sent[1].input, { UserPoolId: TEST_POOL_ID, Username: 'bob', MessageAction: 'RESEND' });
+		// The groups of an existing user are not read by this call, so they are not reported.
+		assert.deepStrictEqual(resent, {
+			username: 'bob',
+			userSub: 'sub-bob',
+			enabled: true,
+			attributes: { sub: 'sub-bob' },
+		});
+		assert.strictEqual(h.sent.length, 2);
+
+		// The type forbids setting both; plain JavaScript can, and a pair that disagrees reaches no engine.
+		for (const init of [
+			{ messageAction: 'RESEND', suppressInvite: true },
+			{ messageAction: 'SUPPRESS', suppressInvite: false },
+		]) {
+			await assert.rejects(
+				Promise.resolve(Reflect.apply(Reflect.get(h.auth.admin, 'createUser'), h.auth.admin, ['bob', init])),
+				(e: unknown) => isBlocksError(e, AuthErrors.InvalidParameter),
+				JSON.stringify(init),
+			);
+		}
+		assert.strictEqual(h.sent.length, 2, 'the conflicting calls reach no engine');
+	});
+
 	test('getUser maps attributes + live groups; an unknown user is null', async () => {
 		const h = makeAwsAuth({ users: { groups: ['admins'] }, admin: {} });
 		h.on('AdminGetUserCommand', (input) => {

@@ -67,6 +67,17 @@ export interface AdminDeps<O extends AuthOptions> {
 }
 
 /**
+ * Why `messageAction` and `suppressInvite` disagree, or `undefined`. The type
+ * forbids setting both; plain JavaScript can, and `true` means `'SUPPRESS'`
+ * while `false` means anything else.
+ */
+function inviteContradiction(init: { messageAction?: 'RESEND' | 'SUPPRESS'; suppressInvite?: boolean } | undefined) {
+	if (init?.messageAction === undefined || init.suppressInvite === undefined) return undefined;
+	if (init.suppressInvite === (init.messageAction === 'SUPPRESS')) return undefined;
+	return `messageAction '${init.messageAction}' contradicts suppressInvite: ${init.suppressInvite}`;
+}
+
+/**
  * Build the admin surface. Every method exists at runtime; `actions` scoping is
  * enforced by {@link AdminActionGate} at compile time and by a 403 here.
  *
@@ -136,16 +147,26 @@ export function buildAdminSurface<O extends AuthOptions>(deps: AdminDeps<O>): Ad
 			...rest: AdminActionGate<O, 'lifecycle', [init?: AdminCreateInit<O>]>
 		): Promise<AdminUser<O>> => {
 			const [init]: [AdminCreateInit<O>?] = rest;
+			// Plain JavaScript can set both, which the type forbids: refuse a pair that disagrees.
+			const contradiction = inviteContradiction(init);
+			if (contradiction) {
+				// A rejection, like every other failure of this method, and after the gate.
+				return run('lifecycle', () =>
+					Promise.reject(new ApiError(contradiction, 400, { name: AuthErrors.InvalidParameter })),
+				);
+			}
+			const messageAction = init?.messageAction ?? (init?.suppressInvite ? 'SUPPRESS' : undefined);
 			return run('lifecycle', async (n) => {
 				const attributes = deps.prefixAttributes(init?.attributes ?? {});
 				// `validateUser` covers admin-created users too, as the pool's
-				// PreSignUp trigger does (`PreSignUp_AdminCreateUser`).
-				const clientMetadata = await deps.validateNewUser(username, attributes);
+				// PreSignUp trigger does (`PreSignUp_AdminCreateUser`). A resend creates no user.
+				const clientMetadata =
+					messageAction === 'RESEND' ? undefined : await deps.validateNewUser(username, attributes);
 				return toAdminUser(
 					await n.admin.createUser(username, {
 						attributes,
 						...(init?.temporaryPassword !== undefined ? { temporaryPassword: init.temporaryPassword } : {}),
-						...(init?.suppressInvite ? { suppressInvite: true } : {}),
+						...(messageAction ? { messageAction } : {}),
 						...(clientMetadata ? { clientMetadata } : {}),
 					}),
 				);

@@ -120,7 +120,7 @@ export function cognitoAdminEngine(deps: CognitoAdminDeps): NativeAdminEngine {
 					// Omitted: Cognito generates a temporary password that meets the pool policy.
 					...(init.temporaryPassword !== undefined ? { TemporaryPassword: init.temporaryPassword } : {}),
 					...(attributes.length > 0 ? { UserAttributes: attributes } : {}),
-					...(init.suppressInvite ? { MessageAction: 'SUPPRESS' } : {}),
+					...(init.messageAction ? { MessageAction: init.messageAction } : {}),
 					...(init.clientMetadata ? { ClientMetadata: init.clientMetadata } : {}),
 				}),
 			);
@@ -129,7 +129,8 @@ export function cognitoAdminEngine(deps: CognitoAdminDeps): NativeAdminEngine {
 			const created = resp.User
 				? fromUserType(resp.User)
 				: { username, userSub: '', enabled: true, attributes: {} };
-			return { ...created, groups: [] };
+			// A resend targets an existing user, whose groups this call does not read.
+			return init.messageAction === 'RESEND' ? created : { ...created, groups: [] };
 		},
 		async updateUserAttributes(username, attributes) {
 			// The schema-independent rules, before the SDK call; IAM-authorized, so the

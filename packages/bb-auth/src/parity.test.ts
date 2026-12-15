@@ -394,6 +394,45 @@ describe('parity: auth.admin', () => {
 		assert.deepStrictEqual(read[0].groups, ['admins']);
 	});
 
+	test("createUser with messageAction 'RESEND' answers the same user, and the same errors, in both runtimes", async () => {
+		const mock = new MockAuth(root(), 'auth', ADMIN);
+		const aws = makeAwsAuth(ADMIN);
+		aws.on('AdminCreateUserCommand', () => ({
+			User: { Username: 'bob', Enabled: true, Attributes: [{ Name: 'sub', Value: 'sub-bob' }] },
+		}));
+		await mock.admin.createUser('bob', { temporaryPassword: 'Temp-Passw0rd!', suppressInvite: true });
+		const norm = <T extends { userSub: string; attributes: Partial<Record<string, string>> }>(u: T) => ({
+			...u,
+			userSub: 'SUB',
+			attributes: { ...u.attributes, sub: 'SUB' },
+		});
+		const resent = [
+			await mock.admin.createUser('bob', { messageAction: 'RESEND' }),
+			await aws.auth.admin.createUser('bob', { messageAction: 'RESEND' }),
+		];
+		assert.deepStrictEqual(norm(resent[0]), norm(resent[1]));
+		assert.strictEqual(resent[0].groups, undefined);
+		assert.strictEqual(aws.sent.at(-1)?.input.MessageAction, 'RESEND');
+
+		// The client sees the error's name, status and a fixed message per name, so the
+		// wording the local pool (or Cognito) puts in the exception text never reaches it.
+		await mock.admin.setUserPassword('bob', 'Admin-Set-Passw0rd!', { permanent: true });
+		for (const [login, name, code] of [
+			['ghost', 'UserNotFoundException', 404],
+			['bob', 'UnsupportedUserStateException', 400],
+		] as const) {
+			aws.on('AdminCreateUserCommand', () => {
+				throw cognitoError(name, 'raised by Cognito', code);
+			});
+			const views = [
+				await failure(mock.admin.createUser(login, { messageAction: 'RESEND' })),
+				await failure(aws.auth.admin.createUser(login, { messageAction: 'RESEND' })),
+			];
+			assert.strictEqual(views[0].name, name);
+			assert.deepStrictEqual(views[0], views[1]);
+		}
+	});
+
 	test('getUser of an unknown user is null in both runtimes (never UserNotFoundException)', async () => {
 		const mock = new MockAuth(root(), 'auth', ADMIN);
 		const aws = makeAwsAuth(ADMIN);

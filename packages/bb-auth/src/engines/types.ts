@@ -476,8 +476,12 @@ export interface NativeAdminEngine {
 	 * `TemporaryPassword` (the engine generates a policy-compliant one when
 	 * omitted), `UserAttributes` (already prefixed; when the pool signs in with
 	 * email/phone only, the username is also the alias attribute) and
-	 * `MessageAction: 'SUPPRESS'` when `suppressInvite`. Throw
-	 * `UsernameExistsException` for an existing user.
+	 * `MessageAction` when `messageAction` is set. Throw
+	 * `UsernameExistsException` for an existing user, except with `'RESEND'`:
+	 * that sends the invitation again to an existing user in
+	 * `FORCE_CHANGE_PASSWORD` and creates nothing. It throws
+	 * `UserNotFoundException` for an unknown user and
+	 * `UnsupportedUserStateException` for one that has signed in.
 	 *
 	 * The Cognito engine sends what `AuthCognito` sent: no `TemporaryPassword`
 	 * when omitted (Cognito then generates one that meets the pool policy) and
@@ -489,7 +493,7 @@ export interface NativeAdminEngine {
 		init: {
 			temporaryPassword?: string;
 			attributes: Record<string, string>;
-			suppressInvite?: boolean;
+			messageAction?: 'RESEND' | 'SUPPRESS';
 			/** `ClientMetadata` for the pool's PreSignUp trigger (the "validated in-process" marker). */
 			clientMetadata?: Record<string, string>;
 		},

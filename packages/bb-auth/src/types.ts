@@ -2870,8 +2870,11 @@ export interface AdminUser<O extends AuthOptions = AuthOptions> {
 	groups?: GroupOf<O>[];
 }
 
-/** Initial state for {@link LifecycleAdmin.createUser}. */
-export interface AdminCreateInit<O extends AuthOptions = AuthOptions> {
+/**
+ * Initial state for {@link LifecycleAdmin.createUser}. `messageAction` and
+ * `suppressInvite` are alternatives: set at most one of them.
+ */
+export type AdminCreateInit<O extends AuthOptions = AuthOptions> = {
 	/** Temporary password. When omitted, the runtime generates one. */
 	temporaryPassword?: string;
 	/**
@@ -2880,9 +2883,34 @@ export interface AdminCreateInit<O extends AuthOptions = AuthOptions> {
 	 * typos the same way `signUp`'s attributes do.
 	 */
 	attributes?: Partial<Record<AttrOf<O>, string>>;
-	/** Suppress the Cognito invitation email/SMS (AWS runtime only). */
-	suppressInvite?: boolean;
-}
+} & (
+	| {
+			/**
+			 * Cognito's `MessageAction` for `AdminCreateUser`.
+			 *
+			 * - `'SUPPRESS'`: create the user without sending the invitation.
+			 * - `'RESEND'`: send the invitation again to a user that already exists and has not signed in
+			 *   yet (`FORCE_CHANGE_PASSWORD`), with a new temporary password (`temporaryPassword`, else a
+			 *   generated one) whose expiry starts again, so the old one stops working. No user is
+			 *   created, so `validateUser` does not run. A user that does not exist is refused with
+			 *   `UserNotFoundException`, and one that has already signed in with `UnsupportedUserStateException`.
+			 *
+			 * Setting it together with a `suppressInvite` that disagrees (`true` with `'RESEND'`, `false`
+			 * with `'SUPPRESS'`) is refused with `InvalidParameterException` (400), also from plain JavaScript.
+			 */
+			messageAction?: 'RESEND' | 'SUPPRESS';
+			suppressInvite?: never;
+	  }
+	| {
+			messageAction?: never;
+			/**
+			 * Suppress the Cognito invitation email/SMS (AWS runtime only).
+			 *
+			 * @deprecated Use `messageAction: 'SUPPRESS'`.
+			 */
+			suppressInvite?: boolean;
+	  }
+);
 
 /** Options for {@link LifecycleAdmin.setUserPassword}. */
 export interface SetPasswordOptions {

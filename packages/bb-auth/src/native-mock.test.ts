@@ -895,6 +895,75 @@ describe('mock engine — admin', () => {
 		assert.strictEqual((await Array.fromAsync(auth.admin.scan())).length, 3);
 	});
 
+	test("createUser messageAction 'RESEND' re-sends to a user who has not signed in, and creates nothing", async () => {
+		const auth = new Auth(root(), 'auth', { admin: {}, users: { groups: ['admins'] } });
+		await auth.admin.createUser('rita', { temporaryPassword: 'Temp-Passw0rd', suppressInvite: true });
+		await auth.admin.addUserToGroup('rita', 'admins');
+		const before = await auth.admin.getUser('rita');
+
+		const resent = await auth.admin.createUser('rita', { messageAction: 'RESEND' });
+		assert.ok(before);
+		const { groups: _groups, ...withoutGroups } = before;
+		assert.deepStrictEqual(resent, withoutGroups, 'the user as it is, without groups (as on AWS)');
+		assert.strictEqual((await Array.fromAsync(auth.admin.scan())).length, 1);
+
+		// The resend replaced the temporary password: the old one is refused, the new one
+		// works, and the user still has to choose a password.
+		const b = new Browser();
+		assert.strictEqual(
+			(await observe(b.request((ctx) => auth.signIn('rita', 'Temp-Passw0rd', ctx)))).name,
+			AuthErrors.NotAuthorized,
+		);
+		await auth.admin.createUser('rita', { messageAction: 'RESEND', temporaryPassword: 'Newer-Passw0rd' });
+		const r = await b.request((ctx) => auth.signIn('rita', 'Newer-Passw0rd', ctx));
+		assert.ok(r.status === 'continueSignIn' && r.nextStep.name === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED');
+		assert.strictEqual(
+			(await observe(auth.admin.createUser('rita', { messageAction: 'RESEND', temporaryPassword: 'weak' }))).name,
+			AuthErrors.InvalidPassword,
+			'a given temporary password is checked against the policy',
+		);
+
+		// Without RESEND an existing user is still refused, with SUPPRESS too.
+		assert.strictEqual((await observe(auth.admin.createUser('rita'))).name, AuthErrors.UserAlreadyExists);
+		assert.strictEqual(
+			(await observe(auth.admin.createUser('rita', { messageAction: 'SUPPRESS' }))).name,
+			AuthErrors.UserAlreadyExists,
+		);
+	});
+
+	test("createUser messageAction 'RESEND' refuses an unknown user, a signed-in user and a conflicting suppressInvite", async () => {
+		const auth = new Auth(root(), 'auth', { admin: {} });
+		assert.strictEqual(
+			(await observe(auth.admin.createUser('ghost', { messageAction: 'RESEND' }))).name,
+			AuthErrors.UserNotFound,
+		);
+		assert.strictEqual(await auth.admin.getUser('ghost'), null);
+
+		await auth.admin.createUser('sam', { temporaryPassword: 'Temp-Passw0rd' });
+		await auth.admin.setUserPassword('sam', 'Admin-Set-Passw0rd', { permanent: true });
+		assert.strictEqual(
+			(await observe(auth.admin.createUser('sam', { messageAction: 'RESEND' }))).name,
+			AuthErrors.UnsupportedUserState,
+		);
+
+		// The type forbids setting both; plain JavaScript can, and a pair that disagrees is refused.
+		for (const init of [
+			{ messageAction: 'RESEND', suppressInvite: true },
+			{ messageAction: 'SUPPRESS', suppressInvite: false },
+		]) {
+			const conflict = await observe(callUntyped(auth.admin, 'createUser', 'sam', init));
+			assert.strictEqual(conflict.name, AuthErrors.InvalidParameter, JSON.stringify(init));
+			assert.strictEqual(conflict.status, 400);
+		}
+		// A pair that agrees is accepted: the same answers as the option alone.
+		await auth.admin.createUser('tia', { temporaryPassword: 'Temp-Passw0rd' });
+		await callUntyped(auth.admin, 'createUser', 'tia', { messageAction: 'RESEND', suppressInvite: false });
+		await assert.rejects(
+			callUntyped(auth.admin, 'createUser', 'tia', { messageAction: 'SUPPRESS', suppressInvite: true }),
+			(e: unknown) => isBlocksError(e, AuthErrors.UserAlreadyExists),
+		);
+	});
+
 	test('revokeUserSessions signs the user out immediately, on every browser', async () => {
 		const sink = codeSink();
 		const auth = new Auth(root(), 'auth', { admin: {}, codeDelivery: sink.deliver });
