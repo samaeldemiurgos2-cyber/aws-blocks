@@ -43,8 +43,12 @@ CREATE TABLE IF NOT EXISTS no_pk_log (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-ALTER TABLE no_pk_log DISABLE ROW LEVEL SECURITY;
-GRANT SELECT, INSERT, UPDATE, DELETE ON no_pk_log TO authenticated;
+-- No test reaches this table through an API role: the E2E only reads its column
+-- types over the direct connection. RLS is on with no policy and the API roles
+-- hold no privilege on it (TRUNCATE included, which RLS does not restrict), so
+-- the project's Data API cannot read or change it.
+ALTER TABLE no_pk_log ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON no_pk_log FROM anon, authenticated;
 
 -- ── Unmapped PG types ───────────────────────────────────────────────────
 
@@ -96,3 +100,16 @@ CREATE POLICY "jwt_sub_policy" ON jwt_policy_table
   FOR ALL USING ((auth.jwt() ->> 'sub') = owner_sub);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON jwt_policy_table TO authenticated;
+
+-- ── anon: nothing but SELECT on todos ───────────────────────────────────
+
+-- Supabase grants anon every privilege on each table and sequence created in
+-- public, and the anon key is publishable. RLS does not restrict TRUNCATE, so
+-- the grants are removed here, for the objects above, for the ones the suites
+-- left behind, and for the ones they create later. The scoped E2E reads todos
+-- as anon to show that RLS returns no rows, so that one SELECT stays.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon;
+GRANT SELECT ON todos TO anon;

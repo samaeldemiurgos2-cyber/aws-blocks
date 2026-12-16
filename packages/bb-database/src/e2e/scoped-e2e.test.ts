@@ -497,5 +497,48 @@ for (const { id, label, port } of MODES) {
 			const viaKysely = new Kysely<Tables>({ dialect: new DatabaseDialect(anon) });
 			assert.deepStrictEqual(await viaKysely.selectFrom('todos').selectAll().execute(), []);
 		});
+
+		test('the Data API roles hold no more than the fixture leaves them', async () => {
+			// What each role may do, grants to PUBLIC included, on every table, view and sequence in public.
+			const held = await db.query<{ role: string; name: string; privilege: string }>(sql`
+				SELECT r.role, c.relname::text AS name, p.privilege
+				FROM pg_class c
+				JOIN pg_namespace n ON n.oid = c.relnamespace
+				CROSS JOIN (VALUES ('anon'), ('authenticated')) AS r(role)
+				CROSS JOIN LATERAL unnest(
+					CASE WHEN c.relkind = 'S' THEN ARRAY['USAGE', 'SELECT', 'UPDATE']
+					     ELSE ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] END
+				) AS p(privilege)
+				WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+				  AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(r.role, c.oid, p.privilege)
+				           ELSE has_table_privilege(r.role, c.oid, p.privilege) END
+				ORDER BY 1, 2, 3
+			`);
+			assert.deepStrictEqual(
+				held.filter((row) => row.role === 'anon'),
+				[{ role: 'anon', name: 'todos', privilege: 'SELECT' }],
+				'anon reads todos and nothing else',
+			);
+			assert.deepStrictEqual(
+				held.filter((row) => row.name === 'no_pk_log'),
+				[],
+				'no_pk_log is closed to both roles',
+			);
+			assert.deepStrictEqual(
+				await db.query<{ rls: boolean }>(
+					sql`SELECT relrowsecurity AS rls FROM pg_class WHERE oid = 'public.no_pk_log'::regclass`,
+				),
+				[{ rls: true }],
+				'no_pk_log has row-level security on',
+			);
+
+			const denied = (e: unknown) => isBlocksError(e, DatabaseErrors.PermissionDenied);
+			await assert.rejects(db.asRole('anon').query(sql`SELECT event_type FROM no_pk_log`), denied, 'as anon');
+			await assert.rejects(
+				scoped(user1).query(sql`SELECT event_type FROM no_pk_log`),
+				denied,
+				'as a signed-in user',
+			);
+		});
 	});
 }
