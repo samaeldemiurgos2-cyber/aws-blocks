@@ -23,6 +23,20 @@ Override inference settings with spread:
 model: { deployed: { ...BedrockModels.BALANCED, inferenceConfig: { temperature: 0.9, maxTokens: 8192 } } }
 ```
 
+## Prompt caching
+
+On by default for every Bedrock model. Strands decides per model: it adds cache points for the models it lists as taking them, which includes every `BedrockModels` preset, and sends the request unchanged for the rest. An Anthropic model ID that Strands does not list also gets cache points. The `openai-api` and `canned` providers ignore the option.
+
+```typescript
+model: { deployed: { ...BedrockModels.BALANCED, cacheConfig: false } }                               // no cache points
+model: { deployed: { provider: 'bedrock', modelId: profileArn, cacheConfig: { strategy: 'anthropic' } } } // application inference profile
+```
+
+- `false` sends no cache points. A cache write costs more than uncached input, so use it for an agent whose prompt prefix rarely repeats, or for a model that rejects cache points. It also silences the warning Strands logs once for a model it cannot cache. Caching that Bedrock applies on its own for some models, such as Amazon Nova, is not affected.
+- `anthropic` skips model detection. Use it for an application inference profile that routes to a cache-capable Anthropic model, which the default cannot detect; Bedrock can reject the call otherwise. The execution role needs `bedrock:GetInferenceProfile`, `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream` on the profile ARN, which the default grant does not cover.
+- A cache hit needs an identical prefix. Calls without a conversation ID that use an `untrustedOutput` tool get a different system prompt each time, so they cannot reuse the system or message checkpoints of an earlier call. Identical tool definitions can still hit.
+- Bedrock's `usage.inputTokens` excludes cache reads and writes; check invocation metrics or logs for cache hits.
+
 ## Ollama Presets
 
 Convenience shortcuts for local development using [Ollama](https://ollama.com/). Requires Ollama installed and running (`ollama serve`), model pulled (`ollama pull <model-id>`). Uses the default endpoint `http://localhost:11434/v1`.

@@ -41,6 +41,15 @@ export interface ModelConfig {
 	cannedResponses?: Record<string, string> | string;
 	inferenceConfig?: InferenceConfig;
 	/**
+	 * Bedrock prompt caching. Other providers ignore this option.
+	 * Omitted or `auto`: Strands adds cache points when it knows the model takes them, and
+	 * leaves the request unchanged otherwise. `false` sends no cache points; caching that
+	 * Bedrock applies on its own for some models is not affected.
+	 * `anthropic` is for an inference profile backed by a cache-capable Anthropic model: it
+	 * skips model detection and an unsupported model can fail at invocation.
+	 */
+	cacheConfig?: false | { strategy: 'auto' | 'anthropic' };
+	/**
 	 * @deprecated Not applied: no model provider reads this field, so setting it has no effect.
 	 * Use {@link ModelConfig.guardrail} to attach an existing Bedrock guardrail. The agent logs a
 	 * warning when this field is set.

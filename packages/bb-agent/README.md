@@ -214,6 +214,7 @@ The backend under [Client API](#client-api--createchat-recommended) applies thes
 | `endpoint` | `string` | API endpoint. For openai-api (defaults to api.openai.com). |
 | `apiKey` | `string \| () => Promise<string>` | API key for openai-api. Accepts a string or async resolver. Falls back to `OPENAI_API_KEY` env var. For a Mantle endpoint, see [Bedrock via Mantle](./MODELS.md#bedrock-via-mantle). |
 | `inferenceConfig` | `{ temperature?, topP?, maxTokens?, stopSequences? }` | Optional inference parameters. |
+| `cacheConfig` | `false \| { strategy: 'auto' \| 'anthropic' }` | [Bedrock prompt caching](./MODELS.md#prompt-caching). On by default (`auto`); `false` sends no cache points. Ignored by other providers. |
 | `cannedResponses` | `Record<string, string> \| string` | Canned-provider response dictionary, or path to a JSON dictionary. Ignored by real model providers. |
 | `guardrail` | `{ identifier, version, trace? }` | Bedrock only. Attach an existing Amazon Bedrock guardrail to every model call. See [Bedrock Guardrails](./MODELS.md#bedrock-guardrails). |
 

@@ -5,6 +5,7 @@ import { test, describe, afterEach } from 'node:test';
 import assert from 'node:assert';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { BedrockModel } from '@strands-agents/sdk';
 import { Scope, getSdkIdentifiers, isBlocksError } from '@aws-cdk-blocks/core';
 import { Agent, AgentErrors, InterruptError, BedrockModels, OllamaModels } from './index.mock.js';
 import { createChat, realtimeTransport } from './index.chat.js';
@@ -3193,6 +3194,20 @@ describe('model-factory', () => {
 		// This will create an OpenAIModel — we just verify it doesn't throw
 		const model = await createStrandsModel({ provider: 'openai-api', modelId: 'gpt-4', apiKey: resolver });
 		assert.ok(model);
+	});
+
+	test('Bedrock prompt caching defaults to auto, turns off with false, and keeps an explicit strategy', async () => {
+		const cases: [ModelConfig, { strategy: 'auto' | 'anthropic' } | undefined][] = [
+			[BedrockModels.BALANCED, { strategy: 'auto' }],
+			[{ provider: 'bedrock', modelId: 'amazon.nova-pro-v1:0' }, { strategy: 'auto' }],
+			[{ ...BedrockModels.BALANCED, cacheConfig: false }, undefined],
+			[{ ...BedrockModels.BALANCED, cacheConfig: { strategy: 'anthropic' } }, { strategy: 'anthropic' }],
+		];
+		for (const [config, expected] of cases) {
+			const model = await createStrandsModel(config);
+			assert.ok(model instanceof BedrockModel);
+			assert.deepStrictEqual(model.getConfig().cacheConfig, expected, JSON.stringify(config));
+		}
 	});
 
 	test('passes ModelConfig.guardrail to the Bedrock model', async () => {
