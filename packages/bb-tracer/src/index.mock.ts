@@ -7,7 +7,7 @@ import type { ScopeParent } from '@aws-cdk-blocks/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { TracerOptions, Segment as ISegment, AnnotationValue } from './types.js';
 import { Logger } from '@aws-cdk-blocks/bb-logger';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
@@ -52,6 +52,61 @@ interface SegmentContext {
 }
 
 /**
+ * Generate a trace id in X-Ray's format, `1-<8 hex epoch seconds>-<24 hex random>`,
+ * so code that parses or validates ids behaves the same locally and deployed.
+ */
+function newTraceId(): string {
+	return `1-${Math.floor(Date.now() / 1000).toString(16).padStart(8, '0')}-${randomBytes(12).toString('hex')}`;
+}
+
+/**
+ * Whether the X-Ray SDK (`aws-xray-sdk-core`, `Subsegment.addAnnotation`) accepts
+ * an annotation. The key must be a string. The value must be a boolean, a
+ * string, or anything the global `isFinite` accepts. `isFinite` coerces its
+ * argument to a number, so `null`, `[]`, `[7]` and `new Date()` pass while
+ * `undefined`, `NaN`, `Infinity`, functions, plain objects and arrays that do not
+ * coerce to a finite number (`[1, 2]`, `['a']`) do not. `isFinite` throws a `TypeError` for BigInt and Symbol values,
+ * which the SDK lets escape; here they are dropped with the warning instead,
+ * the one deliberate difference.
+ */
+function isAcceptedAnnotation(key: unknown, value: unknown): boolean {
+	if (typeof key !== 'string') return false;
+	if (typeof value === 'boolean' || typeof value === 'string') return true;
+	try {
+		return Reflect.apply(isFinite, undefined, [value]);
+	} catch {
+		return false;
+	}
+}
+
+/** Whether to keep an annotation; warns when the X-Ray SDK would reject it. */
+function acceptAnnotation(key: unknown, value: unknown): boolean {
+	if (isAcceptedAnnotation(key, value)) return true;
+	console.warn(
+		`[bb-tracer] Annotation "${String(key)}" ignored: the X-Ray SDK rejects non-string keys and values that are not a boolean, a string or a finite number.`,
+	);
+	return false;
+}
+
+/**
+ * Key under which the Logger looks up functions that report the active trace
+ * id, so local log entries carry `traceId` like deployed ones.
+ */
+const TRACE_ID_PROVIDERS_KEY = Symbol.for('@aws-cdk-blocks/bb-logger/trace-id-providers');
+
+/**
+ * Register a provider without keeping it alive: the registry holds a weak
+ * reference, and the Tracer owns the provider, so a discarded Tracer can be
+ * collected and the Logger prunes its dead entry on the next lookup.
+ */
+function registerTraceIdProvider(provider: () => string | null): void {
+	const existing: unknown = Reflect.get(globalThis, TRACE_ID_PROVIDERS_KEY);
+	const providers = existing instanceof Set ? existing : new Set<unknown>();
+	Reflect.set(globalThis, TRACE_ID_PROVIDERS_KEY, providers);
+	providers.add(new WeakRef(provider));
+}
+
+/**
  * Convert a thrown or reported value into the `{ name, message }` the mock
  * records, following what X-Ray's `Subsegment.addError` accepts: a string is
  * recorded as the message, an object contributes its string `name` and
@@ -83,6 +138,7 @@ class MockSegment implements ISegment {
 	public httpStatus?: number;
 
 	addAnnotation(key: string, value: AnnotationValue): void {
+		if (!acceptAnnotation(key, value)) return;
 		this.annotations[key] = value;
 	}
 
@@ -128,6 +184,9 @@ class MockSegment implements ISegment {
  */
 export class Tracer extends Scope {
 	private enabled: boolean;
+	/** Reports the trace id of the segment running in the caller's async chain, for the Logger. */
+	private readonly traceIdProvider = (): string | null =>
+		this.enabled ? (this.context.getStore()?.trace.traceId ?? null) : null;
 	private samplingRate: number;
 	private tracesFilePath: string;
 	/**
@@ -161,6 +220,9 @@ export class Tracer extends Scope {
 		}
 		this.samplingRate = rate;
 		this.tracesFilePath = join(getMockDataDir(this), 'traces.json');
+		// Local log entries carry the active trace id, as deployed ones do.
+		// Only a running segment counts: an id held for the next trace belongs to no request yet.
+		registerTraceIdProvider(this.traceIdProvider);
 	}
 
 	/**
@@ -253,6 +315,7 @@ export class Tracer extends Scope {
 	addAnnotation(key: string, value: AnnotationValue): void {
 		if (!this.enabled) return;
 		// Inside a segment: the running trace. Outside: held for the next trace.
+		if (!acceptAnnotation(key, value)) return;
 		const target = this.context.getStore()?.trace.rootAnnotations ?? this.rootAnnotations;
 		target[key] = value;
 	}
@@ -275,14 +338,14 @@ export class Tracer extends Scope {
 	 * Useful for correlating logs with traces.
 	 *
 	 * In AWS: returns the X-Ray trace ID from _X_AMZN_TRACE_ID.
-	 * In mock: returns a generated UUID trace ID.
+	 * In mock: returns a generated trace ID in X-Ray format.
 	 */
 	getTraceId(): string | null {
 		if (!this.enabled) return null;
 		const active = this.context.getStore();
 		if (active) return active.trace.traceId;
 		if (!this.currentTraceId) {
-			this.currentTraceId = randomUUID();
+			this.currentTraceId = newTraceId();
 		}
 		return this.currentTraceId;
 	}
@@ -300,7 +363,7 @@ export class Tracer extends Scope {
 	 */
 	private beginTrace(sampled: boolean): TraceState {
 		const trace: TraceState = {
-			traceId: this.currentTraceId ?? randomUUID(),
+			traceId: this.currentTraceId ?? newTraceId(),
 			sampled,
 			rootAnnotations: this.rootAnnotations,
 			rootMetadata: this.rootMetadata,

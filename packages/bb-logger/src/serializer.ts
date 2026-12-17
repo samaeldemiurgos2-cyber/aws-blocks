@@ -105,6 +105,36 @@ export function safeStringify(obj: Record<string, unknown>): string {
 const RESERVED_FIELDS = new Set(['level', 'message', 'timestamp', 'logger', 'traceId', 'awsRequestId']);
 
 /**
+ * Key under which the local Tracer registers functions that report the active
+ * trace id. Deployed, the trace id comes from `_X_AMZN_TRACE_ID`; locally the
+ * mock Tracer registers a provider here so entries carry the same field. It is
+ * a global symbol rather than an import because the Tracer depends on the Logger.
+ */
+const TRACE_ID_PROVIDERS_KEY = Symbol.for('@aws-cdk-blocks/bb-logger/trace-id-providers');
+
+function localTraceIdFromProviders(): string | undefined {
+	const providers: unknown = Reflect.get(globalThis, TRACE_ID_PROVIDERS_KEY);
+	if (!(providers instanceof Set)) return undefined;
+	for (const ref of providers) {
+		if (!(ref instanceof WeakRef)) continue;
+		const provider: unknown = ref.deref();
+		if (provider === undefined) {
+			// The Tracer that owned this provider was collected.
+			providers.delete(ref);
+			continue;
+		}
+		if (typeof provider !== 'function') continue;
+		try {
+			const id = provider();
+			if (typeof id === 'string' && id) return id;
+		} catch {
+			// A failing provider must never break logging.
+		}
+	}
+	return undefined;
+}
+
+/**
  * Build a serialized log entry string. Structural fields are written first to
  * guarantee consistent JSON property order (`level` always appears first), then
  * user contexts are merged — reserved keys are skipped so user data can never
@@ -148,6 +178,9 @@ export function buildEntry(
 	if (rawTraceId) {
 		const rootMatch = rawTraceId.match(/Root=([^;]+)/);
 		entry.traceId = rootMatch ? rootMatch[1] : rawTraceId;
+	} else {
+		const localTraceId = localTraceIdFromProviders();
+		if (localTraceId) entry.traceId = localTraceId;
 	}
 
 	return safeStringify(entry);

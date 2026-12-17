@@ -115,5 +115,5 @@ The mock entry point (`index.mock.ts`) re-exports the AWS runtime (`index.aws.ts
 | No CloudWatch Logs Insights | Cannot test Insights queries locally | Sandbox testing for Insights queries |
 | No log retention enforcement | Logs are ephemeral in local terminal | No mitigation needed — local logs don't persist |
 | No log group/stream structure | Cannot test subscription filters | Sandbox testing covers these |
-| No X-Ray trace ID injection | `traceId` field absent locally | Set `_X_AMZN_TRACE_ID` env var manually if needed |
+| Trace ID source differs | Deployed, `traceId` comes from `_X_AMZN_TRACE_ID`. Locally it comes from the active mock Tracer trace, and is absent when no trace is active | `_X_AMZN_TRACE_ID`, when set, takes precedence locally too. Each Tracer reports only the segment running in the logging call's own async chain, so concurrent requests handled under different Tracers keep their own ids. If one Tracer's segment runs inside another's, the first-created Tracer's id is used |
 | No request id | `awsRequestId` field absent locally (the dev server sets none) | Pass your own correlation field (e.g. `requestId`) in `child()` context if you need correlation locally |

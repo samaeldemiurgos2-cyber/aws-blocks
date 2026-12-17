@@ -75,7 +75,7 @@ Every log entry is a JSON object written to stdout (or stderr for errors):
 }
 ```
 
-`traceId` is the X-Ray trace id: the `Root=` part of the `_X_AMZN_TRACE_ID` environment variable, the same id `getTraceId()` of an enabled `Tracer` returns on AWS. An entry carries it when that variable is set; it is absent in local dev.
+`traceId` is the X-Ray trace id: the `Root=` part of the `_X_AMZN_TRACE_ID` environment variable, the same id `getTraceId()` of an enabled `Tracer` returns on AWS. An entry carries it when that variable is set. In local dev the variable is not set, so an entry written inside a running `Tracer` segment carries that segment's trace id (an X-Ray format id the mock generates), and an entry written outside any segment has no `traceId`. The variable takes precedence when both exist.
 
 `awsRequestId`:
 

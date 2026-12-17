@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Scope } from '@aws-cdk-blocks/core';
+import { Logger } from '@aws-cdk-blocks/bb-logger';
 import { Tracer } from './index.mock.js';
 import { BB_NAME, BB_VERSION } from './version.js';
 
@@ -207,18 +208,209 @@ test('an unsampled trace never promotes a subsegment into its own root trace', a
 
 // ── getTraceId ──────────────────────────────────────────────────────────────
 
-test('getTraceId returns a UUID string', () => {
+test('getTraceId returns an X-Ray format id', () => {
 	const tracer = new Tracer({ id: 'root' } as any, 'test');
 	const id = tracer.getTraceId();
 	assert.ok(id);
-	assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+	assert.match(id, /^1-[0-9a-f]{8}-[0-9a-f]{24}$/);
 });
 
-test('getTraceId returns same value across calls within a trace', () => {
+test('recorded traces use X-Ray format ids', async () => {
 	const tracer = new Tracer({ id: 'root' } as any, 'test');
-	const id1 = tracer.getTraceId();
-	const id2 = tracer.getTraceId();
-	assert.strictEqual(id1, id2);
+	await tracer.startSegment('op', async () => {});
+	const traces = JSON.parse(readFileSync('.cdk-blocks/local/data/root-test/traces.json', 'utf8'));
+	assert.match(traces[0].traceId, /^1-[0-9a-f]{8}-[0-9a-f]{24}$/);
+});
+
+// ── Annotation filtering (matches X-Ray) ────────────────────────────────────
+
+describe('annotations follow the X-Ray SDK check', () => {
+	const dropped: [string, unknown][] = [
+		['NaN', Number.NaN],
+		['Infinity', Number.POSITIVE_INFINITY],
+		['-Infinity', Number.NEGATIVE_INFINITY],
+		['undefined', undefined],
+		['empty object', {}],
+		['object', { a: 1 }],
+		['array of numbers', [1, 2]],
+		['array of strings', ['a']],
+		['function', () => 1],
+		['BigInt', 1n],
+		['Symbol', Symbol('s')],
+	];
+	const kept: [string, unknown][] = [
+		['finite number', 1.5],
+		['negative number', -3],
+		['zero', 0],
+		['boolean', false],
+		['empty string', ''],
+		['numeric string', '42'],
+		['long string', 'x'.repeat(1001)],
+		['null', null],
+		['empty array', []],
+		['single-element numeric array', [7]],
+		['Date', new Date(0)],
+	];
+
+	async function recorded(run: (tracer: Tracer) => Promise<void>): Promise<{ trace: any; warnings: string[] }> {
+		const tracer = new Tracer({ id: 'root' } as any, 'test');
+		const warnings: string[] = [];
+		const original = console.warn;
+		console.warn = (m: string) => warnings.push(m);
+		try {
+			await run(tracer);
+		} finally {
+			console.warn = original;
+		}
+		const traces = JSON.parse(readFileSync('.cdk-blocks/local/data/root-test/traces.json', 'utf8'));
+		return { trace: traces[0], warnings };
+	}
+
+	for (const [name, value] of dropped) {
+		test(`segment annotation ${name} is dropped with a warning`, async () => {
+			const { trace, warnings } = await recorded((tracer) =>
+				tracer.startSegment('op', async (segment) => {
+					segment.addAnnotation('k', value as any);
+					segment.addAnnotation('ok', 'yes');
+				}),
+			);
+			assert.deepStrictEqual(trace.annotations, { ok: 'yes' });
+			assert.strictEqual(warnings.length, 1);
+			assert.match(warnings[0], /"k"/);
+		});
+
+		test(`tracer annotation ${name} is dropped with a warning`, async () => {
+			const { trace, warnings } = await recorded((tracer) =>
+				tracer.startSegment('op', async () => {
+					tracer.addAnnotation('k', value as any);
+				}),
+			);
+			assert.deepStrictEqual(trace.rootAnnotations, {});
+			assert.strictEqual(warnings.length, 1);
+		});
+	}
+
+	for (const [name, value] of kept) {
+		test(`annotation ${name} is kept`, async () => {
+			const { trace, warnings } = await recorded((tracer) =>
+				tracer.startSegment('op', async (segment) => {
+					segment.addAnnotation('k', value as any);
+					tracer.addAnnotation('r', value as any);
+				}),
+			);
+			assert.deepStrictEqual(trace.annotations, JSON.parse(JSON.stringify({ k: value })));
+			assert.deepStrictEqual(trace.rootAnnotations, JSON.parse(JSON.stringify({ r: value })));
+			assert.strictEqual(warnings.length, 0);
+		});
+	}
+
+	const badKeys: [string, unknown][] = [
+		['number', 1],
+		['null', null],
+		['object', {}],
+		['Symbol', Symbol('key')],
+	];
+	for (const [name, key] of badKeys) {
+		test(`a ${name} key is dropped with a warning`, async () => {
+			const { trace, warnings } = await recorded((tracer) =>
+				tracer.startSegment('op', async (segment) => {
+					segment.addAnnotation(key as any, 'v');
+					tracer.addAnnotation(key as any, 'v');
+				}),
+			);
+			assert.deepStrictEqual(trace.annotations, {});
+			assert.deepStrictEqual(trace.rootAnnotations, {});
+			assert.strictEqual(warnings.length, 2);
+		});
+	}
+});
+
+// ── Logger correlation ──────────────────────────────────────────────────────
+
+describe('local log entries carry the active trace id', () => {
+	async function captureEntries(run: () => void | Promise<void>): Promise<Record<string, unknown>[]> {
+		const lines: string[] = [];
+		const original = process.stdout.write;
+		process.stdout.write = ((chunk: unknown) => {
+			lines.push(String(chunk));
+			return true;
+		}) as typeof process.stdout.write;
+		try {
+			await run();
+		} finally {
+			process.stdout.write = original;
+		}
+		const entries: Record<string, unknown>[] = [];
+		for (const line of lines.flatMap((l) => l.split('\n'))) {
+			try {
+				const parsed = JSON.parse(line);
+				if (parsed && typeof parsed === 'object' && 'message' in parsed) entries.push(parsed);
+			} catch {
+				// Not a log line (test runner output).
+			}
+		}
+		return entries;
+	}
+
+	test('inside a segment, entries use the segment trace id', async () => {
+		delete process.env._X_AMZN_TRACE_ID;
+		const tracer = new Tracer({ id: 'root' } as any, 'test');
+		const log = new Logger({ id: 'root' } as any, 'log');
+		let traceId: string | null = null;
+		const entries = await captureEntries(() =>
+			tracer.startSegment('op', async () => {
+				traceId = tracer.getTraceId();
+				log.info('in segment');
+			}),
+		);
+		assert.ok(traceId);
+		assert.strictEqual(entries.find((e) => e.message === 'in segment')?.traceId, traceId);
+	});
+
+	test('outside any trace, entries have no traceId', async () => {
+		delete process.env._X_AMZN_TRACE_ID;
+		new Tracer({ id: 'root' } as any, 'test');
+		const log = new Logger({ id: 'root' } as any, 'log');
+		const entries = await captureEntries(() => log.info('idle'));
+		assert.strictEqual(entries.find((e) => e.message === 'idle')?.traceId, undefined);
+	});
+
+	test('concurrent segments of two Tracers each stamp their own trace id', async () => {
+		delete process.env._X_AMZN_TRACE_ID;
+		const first = new Tracer({ id: 'root' } as any, 'first');
+		const second = new Tracer({ id: 'root' } as any, 'second');
+		const log = new Logger({ id: 'root' } as any, 'log');
+		const seen: Record<string, string | null> = {};
+		const entries = await captureEntries(() =>
+			Promise.all([
+				first.startSegment('a', async () => {
+					await new Promise((r) => setTimeout(r, 5));
+					seen.first = first.getTraceId();
+					log.info('from first');
+				}),
+				second.startSegment('b', async () => {
+					seen.second = second.getTraceId();
+					await new Promise((r) => setTimeout(r, 10));
+					log.info('from second');
+				}),
+			]).then(() => undefined),
+		);
+		assert.notStrictEqual(seen.first, seen.second);
+		assert.strictEqual(entries.find((e) => e.message === 'from first')?.traceId, seen.first);
+		assert.strictEqual(entries.find((e) => e.message === 'from second')?.traceId, seen.second);
+	});
+
+	test('the deployed trace header wins over the local trace', async () => {
+		process.env._X_AMZN_TRACE_ID = 'Root=1-header;Sampled=1';
+		try {
+			const tracer = new Tracer({ id: 'root' } as any, 'test');
+			const log = new Logger({ id: 'root' } as any, 'log');
+			const entries = await captureEntries(() => tracer.startSegment('op', async () => log.info('hdr')));
+			assert.strictEqual(entries.find((e) => e.message === 'hdr')?.traceId, '1-header');
+		} finally {
+			delete process.env._X_AMZN_TRACE_ID;
+		}
+	});
 });
 
 // ── Persistence ─────────────────────────────────────────────────────────────
