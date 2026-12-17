@@ -28,7 +28,8 @@
  * (`@aws-cdk-blocks/hosting:DoorRulesNotApplied`).
  *
  * With a custom domain (`domain`) the listener is HTTPS (TLS 1.2+, the
- * `RECOMMENDED_TLS` policy) with a port 80 → 443 redirect, Route 53 alias
+ * `TLS13_12_PQ` policy, which prefers hybrid post-quantum key exchange with
+ * the clients that offer it) with a port 80 → 443 redirect, Route 53 alias
  * records point the names at the ALB, and the URL is the primary name.
  */
 import { Annotations, CfnOutput, Duration, Fn, RemovalPolicy } from 'aws-cdk-lib';
@@ -361,8 +362,10 @@ export class AlbConstruct extends Construct {
       port,
       protocol: httpsCert ? elbv2.ApplicationProtocol.HTTPS : elbv2.ApplicationProtocol.HTTP,
       certificates: httpsCert ? [httpsCert] : undefined,
-      // TLS 1.2+ (ELB's own default policy still accepts TLS 1.0 / 1.1).
-      ...(httpsCert ? { sslPolicy: elbv2.SslPolicy.RECOMMENDED_TLS } : {}),
+      // TLS 1.2+ (ELB's own default policy still accepts TLS 1.0 / 1.1), with the
+      // protocols and ciphers of `RECOMMENDED_TLS` plus the hybrid post-quantum
+      // key exchange groups (ML-KEM), preferred with the clients that offer them.
+      ...(httpsCert ? { sslPolicy: elbv2.SslPolicy.TLS13_12_PQ } : {}),
       ...(originSecret
         ? {
             // Not open to the world: the ingress below admits CloudFront only.

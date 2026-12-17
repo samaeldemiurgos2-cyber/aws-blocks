@@ -281,6 +281,13 @@ describe('ApiGatewayRestConstruct — custom domain', () => {
 		t.resourceCountIs('AWS::ApiGateway::BasePathMapping', 1);
 	});
 
+	it('serves the domain with the TLS 1.2+ policy that prefers post-quantum key exchange', () => {
+		t.hasResourceProperties('AWS::ApiGateway::DomainName', {
+			SecurityPolicy: 'SecurityPolicy_TLS13_1_2_PQ_2025_09',
+			EndpointAccessMode: 'BASIC',
+		});
+	});
+
 	it('creates a regional ACM cert (stack region, not us-east-1) and A+AAAA alias records', () => {
 		t.resourceCountIs('AWS::CertificateManager::Certificate', 1);
 		// One A + one AAAA alias.

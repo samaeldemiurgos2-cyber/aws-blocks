@@ -379,14 +379,14 @@ describe('AlbConstruct — custom domain', () => {
     assert.match(String(stacked[0]?.entry.data), /stacked door's edge connects to that name/);
   });
 
-  it('serves HTTPS (TLS 1.2+) at the domain, redirects port 80 to 443, and points the names at the ALB', () => {
+  it('serves HTTPS (TLS 1.2+, post-quantum key exchange preferred) at the domain, redirects port 80 to 443, and points the names at the ALB', () => {
     const { t, alb } = synthDomain({ names: ['app.example.com', 'www.example.com'], hostedZone: 'example.com', hostedZoneId: 'Z123' });
     assert.equal(alb.url, 'https://app.example.com');
     assert.equal(alb.originHandle.domainName, 'app.example.com');
     t.hasResourceProperties('AWS::ElasticLoadBalancingV2::Listener', {
       Port: 443,
       Protocol: 'HTTPS',
-      SslPolicy: 'ELBSecurityPolicy-TLS13-1-2-2021-06',
+      SslPolicy: 'ELBSecurityPolicy-TLS13-1-2-PQ-2025-09',
     });
     t.hasResourceProperties('AWS::ElasticLoadBalancingV2::Listener', {
       Port: 80,

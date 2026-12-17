@@ -47,6 +47,7 @@ import {
 	BasePathMapping,
 	ConnectionType,
 	DomainName,
+	EndpointAccessMode,
 	EndpointType,
 	Integration,
 	IntegrationType,
@@ -332,7 +333,11 @@ export class ApiGatewayRestConstruct extends Construct {
 					domainName: name,
 					certificate,
 					endpointType: EndpointType.REGIONAL,
-					securityPolicy: SecurityPolicy.TLS_1_2,
+					// TLS 1.2+, preferring hybrid post-quantum key exchange (ML-KEM) with
+					// the clients that offer it. `BASIC` keeps the access checks of the
+					// legacy `TLS_1_2` policy this replaced (an enhanced policy needs a mode).
+					securityPolicy: SecurityPolicy.TLS13_1_2_PQ_2025_09,
+					endpointAccessMode: EndpointAccessMode.BASIC,
 				});
 				new BasePathMapping(this, `DomainMap${i}`, { domainName: dn, restApi: this.api });
 				if (hostedZone) {

@@ -109,9 +109,9 @@ locked origin requires on every request, so it only answers its own door.
 |---|---|---|---|
 | CloudFront (default) | HTTPS (HTTP redirects to HTTPS; TLS 1.2+ with a custom `domain`) | HTTPS: S3 through origin access control, Lambda function URLs through origin access control, and the API Gateway REST APIs in front of the server and the image optimizer | `Referer` carrying a Secrets Manager secret, which each server-origin REST API's resource policy requires (plus the `x-blocks-front-door` marker); over HTTPS only |
 | `stacked` (CloudFront edge over an ALB router) | HTTPS at the edge (HTTP redirects to HTTPS) | Static routes: HTTPS to S3 (origin access control). Edge → router: HTTPS :443 with a router `certificate` and `features.router.domain`, otherwise plain HTTP :80 (see [the stacked door](#the-stacked-door)) | `x-blocks-origin-verify` carrying a Secrets Manager secret, which every listener rule requires |
-| `alb` | HTTPS with `certificate` and `features.domain` (port 80 redirects to 443), otherwise plain HTTP :80 | None on the network: the ALB invokes its Lambda targets through the Lambda service, and the asset proxy reads S3 over HTTPS | None: the standalone ALB door is public by design |
+| `alb` | HTTPS with `certificate` and `features.domain` (TLS 1.2+, post-quantum key exchange preferred; port 80 redirects to 443), otherwise plain HTTP :80 | None on the network: the ALB invokes its Lambda targets through the Lambda service, and the asset proxy reads S3 over HTTPS | None: the standalone ALB door is public by design |
 | `apiGateway`, `api: 'http'` | HTTPS only (the `execute-api` endpoint, or a custom `domain`) | None on the network: API Gateway invokes Lambda through the Lambda service | None |
-| `apiGateway`, `api: 'rest'` | HTTPS only, at the required custom `domain` (TLS 1.2) | None on the network: API Gateway invokes Lambda through the Lambda service | None |
+| `apiGateway`, `api: 'rest'` | HTTPS only, at the required custom `domain` (TLS 1.2+, post-quantum key exchange preferred) | None on the network: API Gateway invokes Lambda through the Lambda service | None |
 | `'none'` | None: S3 website endpoints are HTTP only | None: the website bucket serves the files itself | None: the bucket is public read |
 
 A bring-your-own door (`{ kind: 'custom', door }`) decides all three itself.
@@ -599,7 +599,8 @@ with more than six wildcards (`*` or `?`) fails synth
 synth warns above that (`@aws-cdk-blocks/hosting:AlbRuleLimit`).
 
 **ALB custom domain.** `{ kind: 'alb', certificate, features: { domain } }`
-serves HTTPS (TLS 1.2+, the `RECOMMENDED_TLS` policy) with a port 80 → 443
+serves HTTPS (TLS 1.2+, the `TLS13_12_PQ` policy, which prefers hybrid
+post-quantum key exchange with the clients that offer it) with a port 80 → 443
 redirect, Route 53 alias records to the ALB when you give a hosted zone, and
 the domain as the app's URL. Without `certificate`, `domain.certificate` is
 used, else a DNS-validated regional certificate (needs `hostedZone` /
