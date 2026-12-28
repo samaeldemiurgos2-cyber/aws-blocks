@@ -86,9 +86,35 @@ jobs:
           fi
           echo "templates=$templates" >> "$GITHUB_OUTPUT"
 
+  # Builds and packs the packages once; every cell installs from this artifact.
+  build:
+    name: Build and pack packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/npm-install
+
+      - name: Build
+        run: npm run build
+
+      - name: Pack for local registry
+        run: npm run publish:local
+
+      - name: Upload registry artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-registry
+          path: dist-registry/
+          retention-days: 1
+          if-no-files-found: error
+
   canary:
     name: Canary (${{ matrix.template }}, local mocks)
-    needs: discover
+    needs: [discover, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -102,22 +128,21 @@ jobs:
         with:
           persist-credentials: false
 
+      # No npm ci: the canary script and the local registry use only Node
+      # built-ins, and the scaffolded app installs its own dependencies.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
-          cache: npm
 
-      - run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Publish to local registry
-        run: npm run publish:local
+      - name: Download registry artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-registry
+          path: dist-registry/
 
       - name: Start local registry
         run: |
-          npx tsx scripts/publish/serve-local-registry.ts &
+          node --experimental-strip-types scripts/publish/serve-local-registry.ts &
           for i in $(seq 1 15); do
             if curl -sf http://localhost:4873/registry/aws-cdk-blocks > /dev/null 2>&1; then
               echo "Registry ready"
@@ -136,4 +161,4 @@ jobs:
           # The template name comes from a directory name in the checked-out
           # tree, so it reaches the shell as data, not as script text.
           TEMPLATE: ${{ matrix.template }}
-        run: npm run canary -- --template "$TEMPLATE"
+        run: node --experimental-strip-types scripts/canary/run-canary.ts --template "$TEMPLATE"
