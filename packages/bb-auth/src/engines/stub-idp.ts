@@ -42,9 +42,13 @@
  * label. So every Lambda instance (and every dev-server restart) signs with
  * the same key and serves the same JWKS: a token minted by one instance
  * verifies on another, and an authorize answered by one instance redeems at
- * another's `/token`. Refresh tokens are self-contained too; rotation and
- * revocation are remembered per process (exact on the single-process dev
- * server, best-effort across Lambda instances). And because the keys are a
+ * another's `/token`. Refresh tokens are self-contained too: an HMAC-signed
+ * (readable, not encrypted) `jti`, client id, user, granted scopes and a
+ * 30-day expiry, so a refresh token one instance issues refreshes at another.
+ * Rotation and revocation are remembered per process (exact on the
+ * single-process dev server, best-effort across Lambda instances: a spent or
+ * revoked token can still refresh at an instance that has not seen it spent).
+ * And because the keys are a
  * deployment's own secret, not a constant in this file, nobody can mint a
  * code or token for a user the stub did not sign in.
  *
@@ -238,11 +242,19 @@ function decodeCode(key: Buffer, code: string): CodePayload | null {
 /** Refresh tokens live 30 days, like a typical IdP's. */
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600;
 
+/** The scopes a refresh grants when its token predates carrying them (what every refresh granted before). */
+const LEGACY_REFRESH_SCOPES = ['openid', 'email', 'profile'];
+
 interface RefreshEntry {
 	/** The token's id, remembered once it is spent (rotated or revoked). */
 	jti: string;
 	clientId: string;
 	user: StubUser;
+	/**
+	 * The scopes the user granted at `/authorize`. A refresh re-grants exactly these, never more
+	 * (RFC 6749 §6); a `scope` parameter on the refresh request is ignored.
+	 */
+	scopes: string[];
 	exp: number;
 }
 
@@ -257,11 +269,16 @@ function decodeRefreshToken(key: Buffer, token: string): RefreshEntry | null {
 	const clientId: unknown = Reflect.get(raw, 'clientId');
 	const user: unknown = Reflect.get(raw, 'user');
 	const exp: unknown = Reflect.get(raw, 'exp');
+	const scopes: unknown = Reflect.get(raw, 'scopes');
 	if (typeof jti !== 'string' || typeof clientId !== 'string' || !isStubUser(user) || typeof exp !== 'number') {
 		return null;
 	}
 	if (exp <= Math.floor(Date.now() / 1000)) return null;
-	return { jti, clientId, user, exp };
+	// A token issued before tokens carried their scopes refreshes to what every refresh granted then.
+	const granted = Array.isArray(scopes)
+		? scopes.filter((s): s is string => typeof s === 'string')
+		: [...LEGACY_REFRESH_SCOPES];
+	return { jti, clientId, user, scopes: granted, exp };
 }
 
 /**
@@ -667,6 +684,7 @@ async function tokenResponse(
 		jti: randomToken(),
 		clientId,
 		user,
+		scopes,
 		exp: now + REFRESH_TOKEN_TTL_SECONDS,
 	});
 	json(ctx, 200, {
@@ -705,7 +723,7 @@ async function handleToken(stub: StubInstance, ctx: BlocksContext): Promise<void
 			return;
 		}
 		spend(stub, entry); // rotate
-		await tokenResponse(stub, ctx, entry.clientId, entry.user, '', ['openid', 'email', 'profile']);
+		await tokenResponse(stub, ctx, entry.clientId, entry.user, '', entry.scopes);
 		return;
 	}
 	if (grantType !== 'authorization_code') {

@@ -17,10 +17,15 @@
  * - **two Lambda instances** built from the same configuration (same session
  *   secret, no shared memory) interoperate: tokens one mints verify on the
  *   other, a code one issues redeems at the other, a refresh token one issues
- *   refreshes at the other, and a sign-in started on one completes on the other.
+ *   refreshes at the other, and a sign-in started on one completes on the other;
+ * - a fresh instance validates a refresh token from the token alone: it refuses
+ *   an altered, foreign-key, other-client or expired one, and a code presented
+ *   as one; rotation and revocation hold on the instance that saw them (only
+ *   there, as documented); and a refresh keeps the scope the user granted.
  */
 
 import assert from 'node:assert';
+import { createHmac, randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, mock, test } from 'node:test';
 import {
@@ -112,7 +117,7 @@ async function pick(b: TestBrowser, authorize: string, sub: string): Promise<str
 }
 
 /** A code for `sub` minted through the picker, plus what redeeming it needs. */
-async function mintCode(sub: string) {
+async function mintCode(sub: string, scope = 'openid email profile') {
 	const verifier = 'v'.repeat(64);
 	// The app's own callback on the gateway: the stub's only registered redirect URI.
 	const redirectUri = `${gw.base}/cdk-blocks/auth/callback`;
@@ -124,7 +129,7 @@ async function mintCode(sub: string) {
 		code_challenge_method: 'S256',
 		state: 's',
 		nonce: 'nonce-1',
-		scope: 'openid email profile',
+		scope,
 		sub,
 	});
 	const res = await fetch(`${issuer()}/authorize`, {
@@ -334,6 +339,98 @@ describe('AWS runtime — stubIdp() on a sandbox deployment', () => {
 		assert.strictEqual(user.userId, `${issuer()}:u-1`);
 	});
 
+	test('a fresh instance validates a refresh token on its own: altered, foreign-key, other-client and expired ones are refused', async (t) => {
+		// Instance A issues the token.
+		lambdaInstance();
+		const { code, verifier, redirectUri } = await mintCode('u-2');
+		const issued = await (
+			await token({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier })
+		).json();
+		const refreshToken: string = issued.refresh_token;
+		const dot = refreshToken.lastIndexOf('.');
+		const body = refreshToken.slice(0, dot);
+		const mac = refreshToken.slice(dot + 1);
+		const claims = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+		assert.strictEqual(claims.clientId, 'stub-client-id', 'the token carries the client it was issued to');
+		assert.strictEqual(claims.user.sub, 'u-2', 'and the user');
+		const ttl = claims.exp - Math.floor(Date.now() / 1000);
+		assert.ok(Math.abs(ttl - 30 * 24 * 3600) < 60, `and a 30-day expiry, got ${ttl}s`);
+
+		// Instance B: a cold start, nothing in memory from A.
+		lambdaInstance();
+		const refused = async (form: Record<string, string>, status: number, error: string, why: string) => {
+			const res = await token(form);
+			assert.strictEqual(res.status, status, why);
+			assert.strictEqual((await res.json()).error, error, why);
+		};
+
+		// The payload changed (another user), the MAC kept.
+		claims.user = { sub: 'root', email: 'root@example.com', name: 'Root', extra: { groups: ['admin'] } };
+		const altered = `${Buffer.from(JSON.stringify(claims)).toString('base64url')}.${mac}`;
+		await refused({ grant_type: 'refresh_token', refresh_token: altered }, 400, 'invalid_grant', 'altered payload');
+		// The MAC changed.
+		const flipped = `${body}.${mac.startsWith('A') ? 'B' : 'A'}${mac.slice(1)}`;
+		await refused({ grant_type: 'refresh_token', refresh_token: flipped }, 400, 'invalid_grant', 'altered MAC');
+		// A well-formed token signed with a key that is not this deployment's.
+		const foreignMac = createHmac('sha256', randomBytes(32)).update(body).digest('base64url');
+		await refused(
+			{ grant_type: 'refresh_token', refresh_token: `${body}.${foreignMac}` },
+			400,
+			'invalid_grant',
+			'sealed with another key',
+		);
+		// An authorization code is no refresh token (another key and another shape).
+		const second = await mintCode('u-1');
+		await refused(
+			{ grant_type: 'refresh_token', refresh_token: second.code },
+			400,
+			'invalid_grant',
+			'a code presented as a refresh token',
+		);
+		// The genuine token, presented by another client.
+		await refused(
+			{ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: 'other-client' },
+			401,
+			'invalid_client',
+			'another client',
+		);
+		// The genuine token after its 30 days.
+		t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 31 * 24 * 3600 * 1000 });
+		await refused({ grant_type: 'refresh_token', refresh_token: refreshToken }, 400, 'invalid_grant', 'expired');
+		t.mock.timers.reset();
+
+		// None of those spent it: the genuine token still refreshes at B, rotates, and the new one works too.
+		const refreshed = await token({ grant_type: 'refresh_token', refresh_token: refreshToken });
+		assert.strictEqual(refreshed.status, 200, 'the genuine token refreshes at a fresh instance');
+		const next: string = (await refreshed.json()).refresh_token;
+		assert.notStrictEqual(next, refreshToken, 'a new refresh token on every refresh');
+		await refused(
+			{ grant_type: 'refresh_token', refresh_token: refreshToken },
+			400,
+			'invalid_grant',
+			'the rotated token is spent on the instance that rotated it',
+		);
+		const again = await token({ grant_type: 'refresh_token', refresh_token: next });
+		assert.strictEqual(again.status, 200, 'the rotated-in token refreshes');
+
+		// A known limitation, pinned so that changing it updates DESIGN.md too: rotation is
+		// remembered per instance, so an instance that has not seen the old token spent
+		// still refreshes it. Shared rotation state would turn this into a 400.
+		lambdaInstance();
+		const replayed = await token({ grant_type: 'refresh_token', refresh_token: refreshToken });
+		assert.strictEqual(replayed.status, 200, 'a third instance has not seen the rotation');
+
+		// Revoked (RFC 7009) on this instance: refused here afterwards.
+		const latest: string = (await again.json()).refresh_token;
+		const revoked = await fetch(`${issuer()}/revoke`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({ token: latest }).toString(),
+		});
+		assert.strictEqual(revoked.status, 200);
+		await refused({ grant_type: 'refresh_token', refresh_token: latest }, 400, 'invalid_grant', 'revoked');
+	});
+
 	test('/authorize accepts only the registered client and redirect URI: anything else is a 400, never a redirect', async () => {
 		lambdaInstance();
 		const query = (overrides: Record<string, string>) =>
@@ -402,6 +499,22 @@ describe('AWS runtime — stubIdp() on a sandbox deployment', () => {
 		} finally {
 			delete process.env.BLOCKS_PUBLIC_ORIGIN;
 		}
+	});
+
+	test('a refresh keeps the scope the user granted, on any instance (RFC 6749 §6)', async () => {
+		lambdaInstance();
+		const { code, verifier, redirectUri } = await mintCode('u-1', 'openid email');
+		const issued = await (
+			await token({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: verifier })
+		).json();
+		assert.strictEqual(issued.scope, 'openid email');
+		lambdaInstance();
+		const refreshed = await (
+			await token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token })
+		).json();
+		assert.strictEqual(refreshed.scope, 'openid email', 'the refresh grants no scope the user did not grant');
+		const again = await (await token({ grant_type: 'refresh_token', refresh_token: refreshed.refresh_token })).json();
+		assert.strictEqual(again.scope, 'openid email', 'and the rotated-in token carries it on');
 	});
 
 	test("a forged code (signed with any key but this deployment's secret) is refused", async () => {

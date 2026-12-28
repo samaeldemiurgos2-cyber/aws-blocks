@@ -26,8 +26,8 @@
  * The extra load also changes which Lambda instance serves each of the
  * parent's requests. A parent suite whose flow relies on state one instance
  * keeps in memory between requests must run before the background suites
- * start (AuthOIDC's stub IdP refresh tokens, see e2e.test.ts and
- * https://github.com/aws-devtools-labs/aws-blocks/issues/988).
+ * start. No suite needs this today: the stub IdP's refresh tokens, once
+ * kept in one instance's memory, are self-contained and work on any instance.
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';

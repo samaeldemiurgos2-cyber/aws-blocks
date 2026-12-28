@@ -10,6 +10,7 @@
  */
 
 import assert from 'node:assert';
+import { createHmac } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
@@ -19,7 +20,7 @@ import { ApiError, type BlocksContext, clearRouteRegistry, isBlocksError } from 
 import { getMockDataDir } from '@aws-cdk-blocks/core/bb-utils';
 import { pkceChallenge } from './engines/federation-direct.js';
 import { decodePendingAuth, encodePendingAuth } from './engines/pending-auth.js';
-import { stubValueMatches } from './engines/stub-idp.js';
+import { deriveStubKeys, stubValueMatches } from './engines/stub-idp.js';
 import { AuthErrors } from './errors.js';
 import { Auth, stubIdp } from './index.mock.js';
 import { readMockSessionSecret } from './sessions.js';
@@ -457,6 +458,32 @@ describe('stub IdP — protocol checks', () => {
 		const start = await b.fetch(`${server.origin}/cdk-blocks/auth/signin/corp`);
 		return new URL(location(start, server.origin)).searchParams;
 	}
+
+	test('a refresh token issued before tokens carried their scope still refreshes, to openid email profile', async () => {
+		const auth = makeStubAuth();
+		const idp = `${server.origin}/cdk-blocks/auth/idp/corp`;
+		assert.strictEqual((await fetch(`${idp}/jwks.json`)).status, 200); // the stub has derived its keys
+		const { refreshKey } = deriveStubKeys(readMockSessionSecret(getMockDataDir(auth)), 'corp');
+		// The shape every stub issued before: no `scopes`.
+		const legacy = { jti: 'legacy-1', clientId: 'stub-client-id', user: ALICE, exp: Math.floor(Date.now() / 1000) + 3600 };
+		const body = Buffer.from(JSON.stringify(legacy)).toString('base64url');
+		const refreshToken = `${body}.${createHmac('sha256', refreshKey).update(body).digest('base64url')}`;
+		const res = await fetch(`${idp}/token`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/x-www-form-urlencoded' },
+			body: new URLSearchParams({
+				grant_type: 'refresh_token',
+				refresh_token: refreshToken,
+				client_id: 'stub-client-id',
+			}).toString(),
+		});
+		assert.strictEqual(res.status, 200, 'a token issued before this change keeps working');
+		const tokens = await res.json();
+		assert.strictEqual(tokens.scope, 'openid email profile', 'what every refresh granted before');
+		const [next] = String(tokens.refresh_token).split('.');
+		const claims = JSON.parse(Buffer.from(next ?? '', 'base64url').toString('utf8'));
+		assert.deepStrictEqual(claims.scopes, ['openid', 'email', 'profile'], 'and the rotated-in token now carries it');
+	});
 
 	test('PKCE S256 is required, and the verifier is really checked at /token', async () => {
 		makeStubAuth();
