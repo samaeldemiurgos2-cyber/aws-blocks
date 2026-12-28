@@ -173,7 +173,6 @@ describe('stackNameCandidates', () => {
 	// instead of producing a status, so a mid-edit package.json blanked the report.
 	it('returns [] and does not throw when package.json is corrupt', () => {
 		const root = makeProject({ 'package.json': '{ "name": ' });
-		assert.doesNotThrow(() => stackNameCandidates(root));
 		assert.deepStrictEqual(stackNameCandidates(root), []);
 	});
 

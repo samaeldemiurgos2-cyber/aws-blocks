@@ -107,7 +107,6 @@ describe('buildDoctorChecks — local dev server', () => {
 		);
 		const check = byId(checks, 'local-dev-server');
 		assert.strictEqual(check.status, 'warn');
-		assert.notStrictEqual(check.status, 'fail');
 		assert.match(check.detail, /not running at http:\/\/localhost:3000/);
 		assert.match(check.remediation ?? '', /npm run dev/);
 		assertRemediationInvariant(checks);

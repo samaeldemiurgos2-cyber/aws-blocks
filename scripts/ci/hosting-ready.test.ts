@@ -223,7 +223,16 @@ describe('waitForHostingReady', () => {
 			const { port } = server.address() as AddressInfo;
 			const url = `http://127.0.0.1:${port}/`;
 			const lines: string[] = [];
-			const r = await waitForHostingReady(url, { intervalMs: 20, spanMs: 100, log: (l) => lines.push(l) });
+			let clock = 0;
+			const r = await waitForHostingReady(url, {
+				intervalMs: 20,
+				spanMs: 100,
+				log: (l) => lines.push(l),
+				now: () => clock,
+				sleep: async (ms) => {
+					clock += ms;
+				},
+			});
 			// After the flap, HTML must last 100 ms at a request every ≥20 ms: at least 6 more requests.
 			assert.ok(r.attempts >= 4 + 6, `ready after ${r.attempts} requests`);
 			assert.equal(requests, r.attempts);

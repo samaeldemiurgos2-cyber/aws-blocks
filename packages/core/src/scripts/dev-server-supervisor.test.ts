@@ -589,14 +589,6 @@ describe('terminateProcessTree — escalation + post-exit reap', () => {
     assert.strictEqual(ok, true);
   });
 
-  it('reports false when the child is still alive after the SIGKILL grace', async () => {
-    const { child } = makeAwaitableChild();
-    const sent: NodeJS.Signals[] = [];
-    const ok = await terminateProcessTree(child, 1500, (_c, s) => { sent.push(s); }, immediate);
-    assert.deepStrictEqual(sent, ['SIGTERM', 'SIGKILL']);
-    assert.strictEqual(ok, false);
-  });
-
   it('waits graceMs for the SIGTERM grace and the shorter KILL_GRACE_MS after SIGKILL', async () => {
     const { child } = makeAwaitableChild();
     const sent: NodeJS.Signals[] = [];

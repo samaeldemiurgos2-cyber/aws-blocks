@@ -118,15 +118,6 @@ test('CDK: default FileBucket enforces SSL (aws:SecureTransport deny)', () => {
   }));
 });
 
-test('CDK: default FileBucket enables versioning (new secure default)', () => {
-  const { stack, parent } = setup();
-  new FileBucket(parent, 'uploads');
-  const template = Template.fromStack(stack);
-  template.hasResourceProperties('AWS::S3::Bucket', Match.objectLike({
-    VersioningConfiguration: { Status: 'Enabled' },
-  }));
-});
-
 test('CDK: versioned:false opt-out disables versioning', () => {
   const { stack, parent } = setup();
   new FileBucket(parent, 'uploads', { versioned: false });

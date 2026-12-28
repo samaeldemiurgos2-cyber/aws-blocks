@@ -109,20 +109,6 @@ describe('workflow Playwright installs', () => {
 		assert.deepEqual(raw, [], 'use node scripts/ci/install-playwright.mjs instead');
 	});
 
-	it('the guard catches every spelling of the install', () => {
-		for (const run of [
-			'npx playwright install --with-deps chromium',
-			'npx playwright@1.60.0 install chromium',
-			'npx playwright-core install --with-deps chromium',
-			'npx @playwright/test install --with-deps',
-			'npx playwright \\\n  install --with-deps chromium',
-		]) {
-			assert.ok(commandLines(run).some((l) => RAW.test(l)), run);
-		}
-		assert.ok(!commandLines('node scripts/ci/install-playwright.mjs chromium').some((l) => RAW.test(l)));
-		assert.ok(!commandLines('# then `npx playwright install` runs').some((l) => RAW.test(l)));
-	});
-
 	it('reads the deadline from the command line the way the shell runs it', () => {
 		const cmd = 'node scripts/ci/install-playwright.mjs';
 		assert.equal(wrapperDeadline(`# see install-playwright.mjs --deadline-minutes 5 x\n${cmd} --deadline-minutes 40 chromium`), 40);

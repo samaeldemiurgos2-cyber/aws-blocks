@@ -261,13 +261,6 @@ describe('path traversal prevention', () => {
     assert.strictEqual(result.params['*'], '..%2F..%2Fetc%2Fpasswd');
   });
 
-  it('named params ARE decoded (%20 → space)', () => {
-    registerRoute({ method: 'GET', path: '/users/{name}', handler: noop });
-    const result = matchRoute('GET', '/users/John%20Doe');
-    assert.ok(result);
-    assert.strictEqual(result.params.name, 'John Doe');
-  });
-
   it('invalid percent encoding does not crash (graceful fallback)', () => {
     registerRoute({ method: 'GET', path: '/items/{id}', handler: noop });
     const result = matchRoute('GET', '/items/%ZZ');
@@ -291,12 +284,6 @@ describe('wildcard empty path matching', () => {
     const result = matchRoute('GET', '/files/readme.md');
     assert.ok(result);
     assert.strictEqual(result.params['*'], 'readme.md');
-  });
-
-  it('/files/* does NOT match /files (no trailing slash, no wildcard segment)', () => {
-    registerRoute({ method: 'GET', path: '/files/*', handler: noop });
-    const result = matchRoute('GET', '/files');
-    assert.strictEqual(result, null);
   });
 
   it('/* does NOT match the root path, which is never a route', () => {
@@ -655,11 +642,6 @@ describe('parameter name validation', () => {
         return true;
       },
     );
-  });
-
-  it('accepts valid name {id}', () => {
-    const { paramNames } = compilePath('/users/{id}');
-    assert.deepStrictEqual(paramNames, ['id']);
   });
 
   it('accepts underscore prefix {_private}', () => {

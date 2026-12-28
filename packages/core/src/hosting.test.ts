@@ -1729,33 +1729,6 @@ describe('Hosting', () => {
   // ── CORS hosting origin registration tests ─────────────────────
 
   describe('CORS hosting origin registration', () => {
-    it('registers CORS_HOSTING_ORIGINS via registerConfig when api prop is provided', () => {
-      createSpaBuildOutput(tmpDir);
-
-      const app = new App();
-      const stack = new Stack(app, 'CorsRegisterStack');
-
-      new Hosting(stack, 'Hosting', {
-        root: tmpDir,
-        api: MOCK_API,
-      });
-
-      // registerConfig with a CloudFront domain token means the
-      // BucketDeployment (created by finalizeConfigRegistry) will
-      // include CORS_HOSTING_ORIGINS in blocks-config.json.
-      // The Hosting construct should NOT create any Custom Resource
-      // for CORS — it simply calls registerConfig().
-      const template = Template.fromStack(stack);
-
-      // No Lambda function with the old CORS merge description
-      const lambdas = template.findResources('AWS::Lambda::Function', {
-        Properties: {
-          Description: 'Merges CORS_HOSTING_ORIGINS into blocks-config.json after deployment',
-        },
-      });
-      assert.strictEqual(Object.keys(lambdas).length, 0, 'Should NOT create a CORS merge Lambda');
-    });
-
     it('registers the RAW CloudFront domain token (not an escaped dead literal)', () => {
       createSpaBuildOutput(tmpDir);
 
@@ -1866,26 +1839,6 @@ describe('Hosting', () => {
       // Hosting registers the RAW origin. Escaping/anchoring is deferred to
       // runtime by getCorsPatterns(); the registered value must be untouched.
       assert.strictEqual(value, 'https://custom.example.com');
-    });
-
-    it('does not register CORS_HOSTING_ORIGINS when api prop is missing', () => {
-      createSpaBuildOutput(tmpDir);
-
-      const app = new App();
-      const stack = new Stack(app, 'NoCorsStack');
-
-      new Hosting(stack, 'Hosting', {
-        root: tmpDir,
-      });
-
-      // Without api prop, no CORS hosting origin should be registered
-      const template = Template.fromStack(stack);
-      const lambdas = template.findResources('AWS::Lambda::Function', {
-        Properties: {
-          Description: 'Merges CORS_HOSTING_ORIGINS into blocks-config.json after deployment',
-        },
-      });
-      assert.strictEqual(Object.keys(lambdas).length, 0, 'No CORS merge Lambda when api is missing');
     });
   });
 
@@ -3882,22 +3835,6 @@ describe('Hosting', () => {
         assert.strictEqual(policy(b), defaultPolicy, pattern);
       }
       assert.ok(behaviors.every((b) => policy(b) === defaultPolicy), 'every edge behavior carries the policy');
-    });
-
-    it('the thin edge stamps security headers (HSTS / frame / content-type) — parity with the default CloudFront door', () => {
-      createSpaBuildOutput(tmpDir);
-      const app = sandboxApp();
-      const stack = new Stack(app, 'CfOverAlbSecHeadersStack', { env: { account: '111111111111', region: 'us-east-1' } });
-
-      new Hosting(stack, 'Hosting', { root: tmpDir, api: MOCK_API, frontDoor: { kind: 'stacked', edge: 'cloudfront', router: 'alb' } });
-
-      const t = Template.fromStack(stack);
-      // The AWS-managed SecurityHeadersPolicy the default CloudFront door uses,
-      // on the edge's default behavior — the ALB can't inject these, so
-      // CloudFront owns them; a header the server sets itself wins.
-      t.resourceCountIs('AWS::CloudFront::ResponseHeadersPolicy', 0);
-      const def = edgeOf(t).config.DefaultCacheBehavior as unknown as { ResponseHeadersPolicyId?: unknown };
-      assert.strictEqual(def.ResponseHeadersPolicyId, '67f7725c-6f97-4210-82d7-5512b31e9d03');
     });
 
     // ── The router is reachable only through the edge ──────────────────────

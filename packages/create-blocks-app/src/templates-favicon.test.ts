@@ -19,8 +19,7 @@
  */
 
 import assert from 'node:assert';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -60,17 +59,6 @@ describe('template favicons', () => {
 			assert.ok(frontendTemplates.includes(name), `${name} should count as a frontend template`);
 		}
 		assert.ok(!frontendTemplates.includes('backend'), 'backend has no frontend');
-	});
-
-	it('skips a directory without a package.json instead of throwing', () => {
-		const root = mkdtempSync(join(tmpdir(), 'favicon-filter-'));
-		try {
-			const stray = join(root, 'not-a-template');
-			mkdirSync(stray);
-			assert.strictEqual(isFrontendTemplate(stray), false);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
-		}
 	});
 
 	for (const name of frontendTemplates) {

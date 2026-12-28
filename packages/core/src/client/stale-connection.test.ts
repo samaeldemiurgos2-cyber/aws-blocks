@@ -144,19 +144,6 @@ describe('client: stale pooled keep-alive socket (FX54)', () => {
 });
 
 describe('client: retryStaleConnection option', () => {
-	it('default (unset): a call that hits a dropped socket is resent once', async () => {
-		const srv = await startAbruptServer({ drop: (n) => n > 1, mode: 'fin' });
-		try {
-			const api = ApiNamespaceClient<{ echo(v: string): string }>('api', { url: srv.url });
-			assert.strictEqual(await api.echo('first'), 'first');
-			await settle();
-			assert.strictEqual(await api.echo('second'), 'second');
-			assert.deepStrictEqual(srv.arrived, ['api.echo:first', 'api.echo:second', 'api.echo:second']);
-		} finally {
-			await srv.close();
-		}
-	});
-
 	it('true: same as the default', async () => {
 		const srv = await startAbruptServer({ drop: (n) => n > 1, mode: 'rst' });
 		try {

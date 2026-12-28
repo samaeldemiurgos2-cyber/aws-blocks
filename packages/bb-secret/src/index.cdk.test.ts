@@ -260,11 +260,3 @@ test('CDK: BB-created secret is tagged aws-blocks-stack (joins the settings reso
 	});
 });
 
-test('CDK: fromExisting secret is NOT tagged (owned outside this stack)', () => {
-	const { stack, parent } = setup();
-	new Secret(parent, 'legacy-key', {
-		secret: Secret.fromExisting('arn:aws:secretsmanager:us-east-1:123456789012:secret:legacy-AbCdEf'),
-	});
-	// No secret resource is created at all, so there is nothing to tag.
-	Template.fromStack(stack).resourceCountIs('AWS::SecretsManager::Secret', 0);
-});

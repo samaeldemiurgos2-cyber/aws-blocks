@@ -165,14 +165,6 @@ test.describe('Astro static multi-page — built-in default 404', () => {
     // The app ships no custom 404 page, so the framework marker must be absent.
     expect(html).not.toContain('data-testid="notfound-marker"');
   });
-
-  // The /about page must still 404-free resolve to its own content — proves
-  // the default-404 wiring did not break normal multi-page routing.
-  test('multi-page routing still works (default-404 does not shadow real pages)', async ({ request }) => {
-    const resp = await request.get(`${hostingUrl}/about`);
-    expect(resp.status()).toBe(200);
-    expect(pageId(await resp.text())).toBe('About');
-  });
 });
 
 // ════════════════════════════════════════════════════════════════

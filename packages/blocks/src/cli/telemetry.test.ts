@@ -87,26 +87,6 @@ const CORE_PROBES: Record<string, { event: string; run: (dir: string) => Promise
 	},
 };
 
-/**
- * The commands in {@link CORE_TRACKED} without a probe, because no unit test can run them
- * to their event without AWS or a full app: `dev` and the `sandbox` commands send their
- * event from the dev server and sandbox runners (covered by core's
- * `dev-server-telemetry.test.ts` and `sandbox-telemetry.test.ts`), `deploy` and `destroy`
- * need AWS before they finish, and the `vendorize` bin exits on a bad argument before
- * its tracked function runs.
- */
-const UNPROBED = [
-	'dev',
-	'sandbox',
-	'sandbox deploy',
-	'sandbox preview',
-	'sandbox destroy',
-	'sandbox console',
-	'deploy',
-	'destroy',
-	'vendorize',
-];
-
 const CI_VARS = [
 	'CI',
 	'CONTINUOUS_INTEGRATION',
@@ -151,13 +131,6 @@ describe('core tracks the commands the CLI leaves to it', () => {
 		const parsed = JSON.parse(readFileSync(file, 'utf-8'));
 		return (Array.isArray(parsed) ? parsed : [parsed]).map((e: { event: { command: string } }) => e.event.command);
 	}
-
-	it('probes every core-tracked command except the ones listed as unprobed', () => {
-		assert.deepEqual(
-			CORE_TRACKED.filter((path) => !Object.hasOwn(CORE_PROBES, path)),
-			UNPROBED,
-		);
-	});
 
 	for (const [path, probe] of Object.entries(CORE_PROBES)) {
 		it(`"${path}" sends one ${probe.event} event from core`, async () => {

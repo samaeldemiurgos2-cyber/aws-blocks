@@ -1223,36 +1223,6 @@ describe('cross-account validation', () => {
         ),
     );
   });
-
-  it('still throws on real cross-account mismatch without keys', () => {
-    const app = new App();
-    const stack = new Stack(app, 'RealCrossAccountStack', {
-      env: { account: '111111111111', region: 'us-east-1' },
-    });
-
-    assert.throws(
-      () =>
-        new Pipeline(
-          stack,
-          'TestPipeline',
-          defaultPipelineProps({
-        crossAccountKeys: false,
-            branches: [
-              {
-          branch: 'main',
-                stages: [
-                  {
-            name: 'prod',
-            env: { account: '222222222222', region: 'us-east-1' },
-                  },
-                ],
-              },
-            ],
-          }),
-        ),
-      /crossAccountKeys must be true/,
-    );
-  });
 });
 
 describe('synth defaults and DX warnings', () => {

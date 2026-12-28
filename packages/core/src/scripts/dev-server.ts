@@ -698,6 +698,8 @@ export async function reclaimPort(port: number, deps: Partial<ReclaimPortDeps> =
   const foreignOf = (pids: number[]): PortHolder[] =>
     pids.filter((pid) => !owned(pid)).map((pid) => ({ pid, command: commandOf(pid) }));
   const pids = listPids(port);
+  // Its holder can exit between the probe and the listing.
+  if (pids.length === 0 && !(await probe(port))) return { wasOpen: false, reclaimed: true, pids: [], foreign: [] };
   const foreign = foreignOf(pids);
   if (pids.length === 0 || foreign.length > 0) return { wasOpen: true, reclaimed: false, pids: [], foreign };
 

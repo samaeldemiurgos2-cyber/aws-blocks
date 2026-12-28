@@ -163,6 +163,11 @@ describe('reclaimPort — frees a port only from listeners this app owns', () =>
     assert.deepStrictEqual(result, { wasOpen: true, reclaimed: false, pids: [], foreign: [] });
   });
 
+  it('reports the port free when its holder exits before it can be listed', async () => {
+    const result = await reclaimPort(3000, { probe: scriptedProbe([true, false]), listPids: () => [] });
+    assert.deepStrictEqual(result, { wasOpen: false, reclaimed: true, pids: [], foreign: [] });
+  });
+
   it('does not SIGKILL a new, foreign owner that grabbed the port during the wait', async () => {
     // The owned listener (111) exits on SIGTERM, and an unrelated process (222)
     // binds the port before the SIGKILL pass: it must be judged afresh, not killed.

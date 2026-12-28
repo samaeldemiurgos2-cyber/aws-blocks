@@ -170,10 +170,6 @@ describe('Pipeline synth integration', () => {
 
 describe('Pipeline synth with default appFile', () => {
 
-  test('synth succeeds with default appFile (no explicit appFile or stageFactory)', () => {
-    assert.doesNotThrow(defaultAppAssembly);
-  });
-
   test('default appFile produces pipeline stack with CodePipeline resource', () => {
     const CDK_OUT = defaultAppAssembly();
     const files = readdirSync(CDK_OUT);

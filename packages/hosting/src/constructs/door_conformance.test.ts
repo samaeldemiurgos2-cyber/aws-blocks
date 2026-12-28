@@ -567,10 +567,4 @@ describe('built-in doors — behavioral conformance (same status, Location and h
   for (const c of CASES) {
     it(`${c.plan}: ${c.name} [${c.path}]`, () => runCase(c));
   }
-
-  it('covers every built-in door and plan', () => {
-    for (const plan of Object.keys(PLANS) as PlanId[]) {
-      for (const door of DOORS) assert.ok(runnerFor(plan, door), `${plan}/${door}`);
-    }
-  });
 });

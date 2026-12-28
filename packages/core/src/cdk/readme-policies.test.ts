@@ -22,10 +22,6 @@ const doc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..
 const jsonBlocks = [...doc.matchAll(/```json\n([\s\S]*?)```/g)].map((m) => m[1]);
 
 describe('SHARED-ACCOUNT.md: the shared platform policies', () => {
-	test('the document has JSON blocks', () => {
-		assert.ok(jsonBlocks.length > 0, 'no JSON blocks in SHARED-ACCOUNT.md');
-	});
-
 	test('every JSON block parses', () => {
 		for (const [i, block] of jsonBlocks.entries()) {
 			assert.doesNotThrow(() => JSON.parse(block), `JSON block ${i + 1} in SHARED-ACCOUNT.md doesn't parse`);

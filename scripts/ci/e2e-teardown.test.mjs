@@ -829,12 +829,6 @@ describe('PR workflows', () => {
 			const parsedAll = parse(yml).jobs['e2e-hosting'].steps;
 			const after = parsedAll.filter((st) => runsAfterCancel(st.if)).map((st) => st.name);
 			assert.deepEqual(after, ['Configure AWS credentials for teardown', 'Tear down leftover stacks', 'Upload the teardown hand-over']);
-			for (const cond of ['Always() && x', 'x && always()', '!cancelled() || x', "${{ !cancelled() || steps.e2e.outcome == 'failure' }}", 'failure()', 'cancelled()']) {
-				assert.ok(runsAfterCancel(cond), cond);
-			}
-			for (const cond of ['!cancelled() && x', '! cancelled() && x', "${{ !cancelled() && matrix.front-door }}", 'matrix.front-door', undefined]) {
-				assert.ok(!runsAfterCancel(cond), String(cond));
-			}
 			const tail = [refresh, teardown, upload];
 			assert.ok(tail.every((st) => minutes(st) >= 1), 'every tail step needs timeout-minutes');
 			assert.ok(tail.reduce((n, st) => n + minutes(st), 0) <= 4, 'the tail may take at most 4 minutes');

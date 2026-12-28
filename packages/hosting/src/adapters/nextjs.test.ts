@@ -1780,12 +1780,6 @@ void describe('patchImageOptimizerMissingSource — a missing source image is a 
     return fs.readFileSync(bundle, 'utf-8');
   };
 
-  void it('unpatched: a missing source image is a 500 the edge caches for 60 s', async () => {
-    const res = await runOne(BUNDLE, s3Error('NoSuchKey', 'The specified key does not exist.'));
-    assert.equal(res.statusCode, 500);
-    assert.equal(res.headers['Cache-Control'], 'public,max-age=60,immutable');
-  });
-
   void it('returns 404 for an S3 NoSuchKey (the default `s3` loader)', async () => {
     const res = await runOne(patchAll(), s3Error('NoSuchKey', 'The specified key does not exist.'));
     assert.equal(res.statusCode, 404);

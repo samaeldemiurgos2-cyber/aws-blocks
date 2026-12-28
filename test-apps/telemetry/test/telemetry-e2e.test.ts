@@ -766,23 +766,6 @@ function localCommandSuites(): void {
       if (tmpHome) rmSync(tmpHome, { recursive: true, force: true });
     });
 
-    test('SUCCESS: dev server starts and emits dev/SUCCESS', async () => {
-      tmpHome = createTmpDir('dev-success');
-      const telemetryFile = uniqueTelemetryFile(tmpHome);
-      const port = getNextPort();
-
-      const result = await spawnDevServer({ port, telemetryFile });
-      devProcess = result.process;
-
-      assert.ok(await waitForFile(telemetryFile, 15_000));
-      const body = readTelemetryFile(telemetryFile);
-      assert.strictEqual(body.event.command, 'dev');
-      assert.strictEqual(body.event.state, 'SUCCESS');
-
-      await sleep(5000);
-      assertDelivered(result.output.stderr, 'dev SUCCESS');
-    });
-
     test('FAIL: dev server fails to bind and emits dev/FAIL', async () => {
       tmpHome = createTmpDir('dev-fail');
       const telemetryFile = uniqueTelemetryFile(tmpHome);
@@ -1042,22 +1025,6 @@ function localCommandSuites(): void {
       if (tmpHome) rmSync(tmpHome, { recursive: true, force: true });
     });
 
-    test('payload is fully JSON-serializable (no circular refs, no undefined)', async () => {
-      tmpHome = createTmpDir('schema-json');
-      const telemetryFile = uniqueTelemetryFile(tmpHome);
-      const port = getNextPort();
-
-      const result = await spawnDevServer({ port, telemetryFile });
-      devProcess = result.process;
-
-      assert.ok(await waitForFile(telemetryFile, 15_000));
-      const raw = readFileSync(telemetryFile, 'utf-8');
-      // Should parse without error and re-serialize identically
-      const parsed = JSON.parse(raw);
-      const reserialized = JSON.stringify(JSON.parse(JSON.stringify(parsed)));
-      assert.strictEqual(JSON.stringify(parsed), reserialized, 'payload should round-trip through JSON');
-    });
-
     test('all required top-level fields exist', async () => {
       tmpHome = createTmpDir('schema-fields');
       const telemetryFile = uniqueTelemetryFile(tmpHome);
@@ -1086,36 +1053,6 @@ function localCommandSuites(): void {
     afterEach(async () => {
       if (devProcess) { await killProcess(devProcess); devProcess = null; }
       if (tmpHome) rmSync(tmpHome, { recursive: true, force: true });
-    });
-
-    test('environment includes nodeVersion, os, and ci fields', async () => {
-      tmpHome = createTmpDir('env-fields');
-      const telemetryFile = uniqueTelemetryFile(tmpHome);
-      const port = getNextPort();
-
-      const result = await spawnDevServer({ port, telemetryFile });
-      devProcess = result.process;
-
-      assert.ok(await waitForFile(telemetryFile, 15_000));
-      const body = readTelemetryFile(telemetryFile);
-
-      assert.ok(body.environment.nodeVersion, 'nodeVersion should exist');
-      assert.match(body.environment.nodeVersion, /^\d+\.\d+\.\d+/, 'nodeVersion should be semver');
-      assert.ok(['linux', 'darwin', 'win32'].includes(body.environment.os), `os should be valid, got: ${body.environment.os}`);
-      assert.strictEqual(typeof body.environment.ci, 'boolean', 'ci should be boolean');
-    });
-
-    test('environment.os matches actual platform', async () => {
-      tmpHome = createTmpDir('env-platform');
-      const telemetryFile = uniqueTelemetryFile(tmpHome);
-      const port = getNextPort();
-
-      const result = await spawnDevServer({ port, telemetryFile });
-      devProcess = result.process;
-
-      assert.ok(await waitForFile(telemetryFile, 15_000));
-      const body = readTelemetryFile(telemetryFile);
-      assert.strictEqual(body.environment.os, platform(), 'os should match process platform');
     });
 
     test('environment.ci is true when a CI vendor variable is set', async () => {

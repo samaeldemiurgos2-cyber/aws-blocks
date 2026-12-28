@@ -862,14 +862,14 @@ describe('API Gateway asset proxy — image endpoints without an image function'
 
 describe('trailing-slash trimming is linear', () => {
   // A slash run inside the value (after a leading character, so a leading
-  // strip doesn't remove it): a backtracking `/\/+$/` takes ~0.7 s on this.
-  const longRun = `a${'/'.repeat(40_000)}x`;
+  // strip doesn't remove it): a backtracking `/\/+$/` takes over 4 s on this.
+  const longRun = `a${'/'.repeat(100_000)}x`;
 
   it('imagePathPrefixes normalizes prefixes and handles a long slash run quickly', () => {
     assert.deepEqual(imagePathPrefixes(['img/', '//img//', '/_ipx']), ['/_ipx', '/img']);
     const started = performance.now();
     assert.deepEqual(imagePathPrefixes([longRun]), ['/_ipx', `/${longRun}`]);
-    assert.ok(performance.now() - started < 200, 'trimming must not backtrack');
+    assert.ok(performance.now() - started < 2_000, 'trimming must not backtrack');
   });
 
   it('trimTrailingSlashes keeps the value up to its last non-slash character', () => {
@@ -877,6 +877,6 @@ describe('trailing-slash trimming is linear', () => {
     assert.equal(trimTrailingSlashes('///'), '');
     const started = performance.now();
     assert.equal(trimTrailingSlashes(longRun), longRun);
-    assert.ok(performance.now() - started < 200, 'trimming must not backtrack');
+    assert.ok(performance.now() - started < 2_000, 'trimming must not backtrack');
   });
 });

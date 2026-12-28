@@ -21,6 +21,7 @@ import {
 	PromptInterrupted,
 	promptLine,
 	resultFormat,
+	STOP_GRACE_MS,
 } from './context.js';
 import { CliError } from './errors.js';
 import { Output, type OutputStream } from './output.js';
@@ -328,13 +329,15 @@ describe('the children of a watcher', () => {
 // the waits check that a signal did not arrive, which has no event to await.
 describe('signals sent to the CLI while a child runs', { skip: process.platform === 'win32' }, () => {
 	const GRACE_MS = 300;
+	/** For a signal that must not wait for the grace period: longer than a loaded machine delays it. */
+	const LONG_GRACE_MS = 10_000;
 
 	/**
 	 * Start a fake child that appends each signal it receives to a log, and exits
 	 * 50 ms after a SIGTERM; with `exitOnSigint`, after a SIGINT too, as the dev
 	 * server and the sandbox clean up after a Ctrl-C. SIGINT is otherwise ignored.
 	 */
-	async function start(options: { exitOnSigint?: boolean; longRunning?: boolean } = {}) {
+	async function start(options: { exitOnSigint?: boolean; longRunning?: boolean; graceMs?: number } = {}) {
 		const dir = mkdtempSync(join(tmpdir(), 'blocks-cli-signals-'));
 		const log = join(dir, 'signals.log');
 		const ready = join(dir, 'ready');
@@ -351,7 +354,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 writeFileSync(${JSON.stringify(ready)}, String(process.pid));
 setInterval(() => {}, 1000);
 `;
-		const spawn = createSpawnChild({ graceMs: GRACE_MS });
+		const spawn = createSpawnChild({ graceMs: options.graceMs ?? GRACE_MS });
 		const running = spawn({
 			command: process.execPath,
 			args: ['-e', script],
@@ -402,14 +405,14 @@ setInterval(() => {}, 1000);
 	});
 
 	it('sends one SIGTERM at once to a long-running child that a SIGTERM to the process group also reached', async () => {
-		const child = await start({ longRunning: true });
+		const child = await start({ longRunning: true, graceMs: LONG_GRACE_MS });
 		// A supervisor, `timeout` or CI signals the whole process group: the CLI and the child.
 		// The sandbox runner's cleanup is idempotent, so the duplicate is harmless.
 		const started = Date.now();
 		process.emit('SIGTERM');
 		process.kill(child.pid, 'SIGTERM');
 		const result = await child.running;
-		assert.ok(Date.now() - started < GRACE_MS, 'at once, before the grace period');
+		assert.ok(Date.now() - started < LONG_GRACE_MS, 'at once, before the grace period');
 		await sleep(GRACE_MS * 2);
 		assert.strictEqual(result.interrupted, false);
 		// The group signal and the forward can arrive together, and a pending signal is delivered once.
@@ -421,13 +424,13 @@ setInterval(() => {}, 1000);
 	});
 
 	it('forwards one SIGTERM at once to a long-running child that SIGTERM and SIGHUP to the CLI did not reach', async () => {
-		const child = await start({ longRunning: true });
+		const child = await start({ longRunning: true, graceMs: LONG_GRACE_MS });
 		const started = Date.now();
 		process.emit('SIGHUP');
 		process.emit('SIGTERM');
 		process.emit('SIGTERM');
 		const result = await child.running;
-		assert.ok(Date.now() - started < GRACE_MS, 'before the grace period');
+		assert.ok(Date.now() - started < LONG_GRACE_MS, 'before the grace period');
 		assert.strictEqual(result.interrupted, false);
 		assert.deepStrictEqual(child.received(), ['SIGTERM'], 'exactly one SIGTERM');
 	});
@@ -469,9 +472,27 @@ setInterval(() => {}, 1000);
 		);
 		mkdirSync(join(root, 'cdk-blocks'));
 		writeFileSync(join(root, 'cdk-blocks', 'index.ts'), 'export {};\n');
+		// Loaded into every Node process of the session: records each SIGKILL that one of them sends.
+		const killLog = join(root, 'sigkill.log');
+		const recorder = join(root, 'record-sigkill.cjs');
+		writeFileSync(
+			recorder,
+			[
+				"const { appendFileSync } = require('node:fs');",
+				"const { ChildProcess } = require('node:child_process');",
+				'for (const target of [process, ChildProcess.prototype]) {',
+				'	const kill = target.kill;',
+				'	target.kill = function (...args) {',
+				`		if (args.includes('SIGKILL')) appendFileSync(${JSON.stringify(killLog)}, process.argv.join(' ') + '\\n');`,
+				'		return kill.apply(this, args);',
+				'	};',
+				'}',
+			].join('\n'),
+		);
 		const entry = ['--input-type=module', '-e', `import ${JSON.stringify(new URL('./run.js', import.meta.url).href)}`, '--'];
 		const cli = spawn(process.execPath, [...entry, 'dev'], {
 			cwd: root,
+			env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require=${JSON.stringify(recorder)}` },
 			detached: true,
 			stdio: ['ignore', 'pipe', 'pipe'],
 		});
@@ -506,6 +527,10 @@ setInterval(() => {}, 1000);
 			assert.strictEqual(isGroupRunning(frontendGroup), false, `the frontend outlived npm run dev\n${output}`);
 			assert.strictEqual(isGroupRunning(cli.pid ?? 0), false, `a process of npm run dev outlived it\n${output}`);
 			assert.ok(took <= withinMs, `stopped after ${took} ms, not within ${withinMs} ms\n${output}`);
+			if (target === 'pid') {
+				const killed = existsSync(killLog) ? readFileSync(killLog, 'utf-8') : '';
+				assert.strictEqual(killed, '', `the stop needed a SIGKILL, sent by:\n${killed}\n${output}`);
+			}
 			return code as number | null;
 		} finally {
 			if (frontendGroup && isGroupRunning(frontendGroup)) process.kill(-frontendGroup, 'SIGKILL');
@@ -521,13 +546,14 @@ setInterval(() => {}, 1000);
 		assert.strictEqual(await stopDev('group', 'SIGTERM', 3000), 0);
 	});
 
-	it('stops `npm run dev` and its frontend within 1.5 s on a SIGTERM or SIGHUP to its pid alone', {
+	it('stops `npm run dev` and its frontend without a SIGKILL on a SIGTERM or SIGHUP to its pid alone', {
 		timeout: 60_000,
 	}, async () => {
 		// As `kill <pid>`, an IDE's stop button or a harness that kills a background job sends it.
 		// A stop the CLI requested is a success, whether `tsx watch` exits 0 or, with no runner left, 143.
-		assert.strictEqual(await stopDev('pid', 'SIGTERM', 1500), 0);
-		assert.strictEqual(await stopDev('pid', 'SIGHUP', 1500), 0);
+		// A stop that waits out the grace period takes at least STOP_GRACE_MS.
+		assert.strictEqual(await stopDev('pid', 'SIGTERM', STOP_GRACE_MS), 0);
+		assert.strictEqual(await stopDev('pid', 'SIGHUP', STOP_GRACE_MS), 0);
 	});
 
 	/**
@@ -565,7 +591,12 @@ setInterval(() => {}, 1000);
 		};
 		const dev = run(['dev'], true);
 		const pgid = dev.child.pid ?? 0;
+		const pidfile = join(root, '.cdk-blocks-sandbox', `dev-server.${port}.pid`);
 		try {
+			// Until the pidfile exists, `dev stop` has nothing to stop.
+			for (const deadline = Date.now() + 30_000; !existsSync(pidfile); await sleep(5)) {
+				assert.ok(Date.now() < deadline && dev.child.exitCode === null, `no pidfile\n--- npm run dev:\n${dev.output()}`);
+			}
 			await sleep(delayMs);
 			const stop = run(['dev', 'stop', '--port', String(port)], false);
 			const stopCode = await stop.closed;
@@ -590,7 +621,6 @@ setInterval(() => {}, 1000);
 			assert.strictEqual(await isListening(port), false, context);
 			assert.strictEqual(await isListening(frontendPort), false, context);
 			// The dev server's pidfile hand-off watcher removes its record just after `tsx watch` exits.
-			const pidfile = join(root, '.cdk-blocks-sandbox', `dev-server.${port}.pid`);
 			for (const deadline = Date.now() + 2000; existsSync(pidfile) && Date.now() < deadline; ) await sleep(25);
 			assert.strictEqual(existsSync(pidfile), false, `the pidfile outlived the session${context}`);
 		} finally {

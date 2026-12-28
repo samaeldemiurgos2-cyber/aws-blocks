@@ -140,12 +140,6 @@ describe('built-in doors — raw routes, server response mode, REST addressabili
       );
     });
 
-    it('stacked (the ALB router): the raw routes reach the backend', () => {
-      // The CDK Blocks layer builds the stacked door's router as `{ kind: 'alb' }`.
-      const { t } = synth(spaManifest(), { kind: 'alb' }, { backendApi: { url: API_URL, paths: RAW_ROUTES } });
-      assert.ok(albRulePaths(t).includes('/hooks/door-probe'));
-    });
-
     it('API Gateway HTTP: a route per raw route, proxied to the same path on the backend', () => {
       const { t } = synth(spaManifest(), { kind: 'apiGateway' }, { backendApi: { url: API_URL, paths: RAW_ROUTES } });
       const keys = httpRouteKeys(t);

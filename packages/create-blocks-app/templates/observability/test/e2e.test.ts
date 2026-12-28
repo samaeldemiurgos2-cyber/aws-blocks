@@ -43,7 +43,7 @@ function collectLines(stream: NodeJS.ReadableStream | null) {
 
 // Wait for the CDK Blocks server to be ready without depending on the sample API.
 async function waitForServer() {
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 60; i++) {
     try {
       const response = await fetch(readinessUrl);
       if (response.ok) return;

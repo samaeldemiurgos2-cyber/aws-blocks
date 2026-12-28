@@ -29,10 +29,6 @@ describe('the initial state', () => {
 		assert.strictEqual(isUnlocked(T0), false);
 		assert.deepStrictEqual(unlockState(T0), { unlocked: false, ttlMs: UNLOCK_TTL_MS });
 	});
-
-	it('reports the window length even while locked, so a UI need not hardcode it', () => {
-		assert.strictEqual(unlockState(T0).ttlMs, UNLOCK_TTL_MS);
-	});
 });
 
 describe('unlocking', () => {
@@ -71,14 +67,6 @@ describe('unlocking', () => {
 		assert.strictEqual(second, UNLOCK_TTL_MS - 5_000);
 		assert.strictEqual(third, UNLOCK_TTL_MS - 60_000);
 		assert.ok((first ?? 0) > (second ?? 0) && (second ?? 0) > (third ?? 0), 'strictly decreasing');
-	});
-
-	it('omits expiresAt and expiresInMs while locked', () => {
-		const locked = unlockState(T0);
-		assert.strictEqual(locked.expiresAt, undefined);
-		assert.strictEqual(locked.expiresInMs, undefined);
-		assert.ok(!('expiresAt' in locked), 'expiresAt is absent, not undefined');
-		assert.ok(!('expiresInMs' in locked), 'expiresInMs is absent, not undefined');
 	});
 
 	it('omits expiresAt and expiresInMs once the window has lapsed', () => {

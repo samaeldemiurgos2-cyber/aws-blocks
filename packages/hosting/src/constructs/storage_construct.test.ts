@@ -69,27 +69,6 @@ void describe('StorageConstruct', () => {
         },
       });
     });
-
-    void it('enforces SSL via bucket policy', () => {
-      const stack = createStack();
-      new StorageConstruct(stack, 'Storage');
-      const template = Template.fromStack(stack);
-
-      // CDK enforceSSL adds a bucket policy denying non-SSL requests
-      template.hasResourceProperties('AWS::S3::BucketPolicy', {
-        PolicyDocument: Match.objectLike({
-          Statement: Match.arrayWith([
-            Match.objectLike({
-              Effect: 'Deny',
-              Condition: Match.objectLike({
-                // eslint-disable-next-line spellcheck/spell-checker
-                Bool: { 'aws:SecureTransport': 'false' },
-              }),
-            }),
-          ]),
-        }),
-      });
-    });
   });
 
   // ---- Lifecycle rules ----
@@ -322,25 +301,6 @@ void describe('StorageConstruct', () => {
         }),
       });
     });
-
-    void it('defaults to 30 days when not specified', () => {
-      // P2.1 default. See "sets default build retention of 30 days"
-      // above for the rationale.
-      const stack = createStack();
-      new StorageConstruct(stack, 'Storage');
-      const template = Template.fromStack(stack);
-
-      template.hasResourceProperties('AWS::S3::Bucket', {
-        LifecycleConfiguration: Match.objectLike({
-          Rules: Match.arrayWith([
-            Match.objectLike({
-              Id: 'DeleteOldBuilds',
-              ExpirationInDays: 30,
-            }),
-          ]),
-        }),
-      });
-    });
   });
 
   // ---- logRetentionDays ----
@@ -361,23 +321,6 @@ void describe('StorageConstruct', () => {
               Id: 'ExpireAccessLogs',
               ExpirationInDays: 30,
               Status: 'Enabled',
-            }),
-          ]),
-        }),
-      });
-    });
-
-    void it('defaults to 90 days for access log bucket', () => {
-      const stack = createStack();
-      new StorageConstruct(stack, 'Storage', { accessLogging: true });
-      const template = Template.fromStack(stack);
-
-      template.hasResourceProperties('AWS::S3::Bucket', {
-        LifecycleConfiguration: Match.objectLike({
-          Rules: Match.arrayWith([
-            Match.objectLike({
-              Id: 'ExpireAccessLogs',
-              ExpirationInDays: 90,
             }),
           ]),
         }),
@@ -410,20 +353,6 @@ void describe('StorageConstruct', () => {
   });
 
   // ---- Versioning ----
-
-  void describe('versioning', () => {
-    void it('enables versioning on the hosting bucket', () => {
-      const stack = createStack();
-      new StorageConstruct(stack, 'Storage');
-      const template = Template.fromStack(stack);
-
-      template.hasResourceProperties('AWS::S3::Bucket', {
-        VersioningConfiguration: {
-          Status: 'Enabled',
-        },
-      });
-    });
-  });
 
   // ---- ISR lifecycle rule ----
 

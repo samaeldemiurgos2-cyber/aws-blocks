@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, test } from 'node:test';
 import { ApiNamespaceClient } from '@aws-cdk-blocks/core/client';
-import { createTestClient, getLastAuthCode, installCookieJar } from './utils.js';
+import { createTestClient, installCookieJar } from './utils.js';
 
 type SessionApi = {
 	signIn(name: string): Promise<{ ok: true }>;
@@ -181,9 +181,5 @@ describe('createTestClient', () => {
 		// Restored: later calls go straight to the restored fetch, and keep the session.
 		assert.strictEqual(await erin.api.whoAmI(), 'erin');
 		assert.strictEqual(seen.length, 2);
-	});
-
-	test('getLastAuthCode is exported next to it (from @aws-cdk-blocks/bb-auth/testing)', () => {
-		assert.strictEqual(typeof getLastAuthCode, 'function');
 	});
 });

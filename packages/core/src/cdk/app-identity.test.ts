@@ -305,10 +305,4 @@ describe('defaults.appIdentity — validation and violations', () => {
 		clean.synth();
 		assert.strictEqual(readReport(dir, stack).app?.reportOnly, false);
 	});
-
-	test('a well-behaved app synthesizes', async () => {
-		const app = new cdk.App({ outdir: outdir(), context: QUALIFIER });
-		await makeStack(app, 'appa', appDefaults({ appIdentity: { id: 'appa' } }));
-		assert.doesNotThrow(() => app.synth());
-	});
 });

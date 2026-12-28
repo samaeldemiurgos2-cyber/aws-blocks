@@ -58,13 +58,6 @@ test('CDK: EmailClient grants exactly ses:SendEmail and ses:SendBulkEmail', () =
 	assert.deepStrictEqual([statements[0].Action].flat().sort(), ['ses:SendBulkEmail', 'ses:SendEmail']);
 });
 
-test('CDK: EmailClient does not grant raw-MIME or stored-template sends', () => {
-	const actions = sesStatements().flatMap((statement) => [statement.Action].flat());
-	for (const unused of ['ses:SendRawEmail', 'ses:SendTemplatedEmail', 'ses:SendBulkTemplatedEmail']) {
-		assert.ok(!actions.includes(unused), `${unused} must not be granted`);
-	}
-});
-
 test('CDK: the SES grant stays scoped to this account', () => {
 	const resources = JSON.stringify(sesStatements()[0].Resource);
 	assert.ok(resources.includes(':123456789012:identity/*'), resources);

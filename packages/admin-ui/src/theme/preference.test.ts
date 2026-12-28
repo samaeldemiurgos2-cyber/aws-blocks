@@ -108,12 +108,6 @@ describe('resolveTheme -- system is resolved, never rendered', () => {
 			assert.strictEqual(resolveTheme(preference, systemPrefersDark), expected);
 		});
 	}
-
-	it('ignores the system signal once a theme is chosen explicitly', () => {
-		// The whole point of an explicit choice: the OS flipping must not move it.
-		assert.strictEqual(resolveTheme('light', true), resolveTheme('light', false));
-		assert.strictEqual(resolveTheme('dark', false), resolveTheme('dark', true));
-	});
 });
 
 describe('pendingResolvedTheme -- unread is not a palette', () => {

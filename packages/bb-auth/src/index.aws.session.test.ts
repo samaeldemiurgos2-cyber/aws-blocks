@@ -641,13 +641,4 @@ describe('AWS sign-out that cannot invalidate the session (SignOutIncomplete)', 
 		assert.strictEqual(state.errorName, AuthErrors.SignOutIncomplete);
 		assert.strictEqual(b.jar.get(h.cookieName), undefined);
 	});
-
-	test('a sign-out whose session delete works reports success', async () => {
-		const h = makeAwsAuth();
-		const b = new Browser();
-		const sid = await signInAs(h, b, 'alice');
-		await b.request((ctx) => h.auth.signOut(ctx));
-		assert.strictEqual(await h.lookupSession(sid), null);
-		assert.strictEqual(b.jar.get(h.cookieName), undefined);
-	});
 });

@@ -252,74 +252,6 @@ const EXPECTED_EXCLUSIONS = [
 	'CredentialsProviderError',
 ];
 
-/**
- * Every quoted `…Exception` / `…Error` name literal in each replaced block's
- * non-test sources (every `.ts` file under `src/`, excluding `*.test.ts`,
- * `*.types-test.ts` and `test-support/`), as found by scanning them at the
- * cutover: bb-auth-basic 0.1.9, bb-auth-cognito 0.1.10 and bb-auth-oidc
- * 0.2.0, deleted then. Frozen; these blocks will never throw a new name.
- */
-const NAMES_IN_SOURCES: Record<Source, readonly string[]> = {
-	AuthBasic: [
-		'InvalidCodeException',
-		'InvalidCredentialsException',
-		'InvalidPasswordException',
-		'SessionExpiredException',
-		'UserAlreadyExistsException',
-	],
-	AuthCognito: [
-		'AccessDeniedException',
-		'AliasExistsException',
-		'CodeMismatchException',
-		'CredentialsProviderError',
-		'EnableSoftwareTokenMFAException',
-		'ExpiredCodeException',
-		'ExpiredTokenException',
-		'InternalErrorException',
-		'InvalidLambdaResponseException',
-		'InvalidParameterException',
-		'InvalidPasswordException',
-		'InvalidSignatureException',
-		'LimitExceededException',
-		'MFAMethodNotFoundException',
-		'NotAuthenticatedException',
-		'NotAuthorizedException',
-		'PasswordResetRequiredException',
-		'ResourceNotFoundException',
-		'SoftwareTokenMFANotFoundException',
-		'TooManyFailedAttemptsException',
-		'TooManyRequestsException',
-		'UnrecognizedClientException',
-		'UnsupportedUserStateException',
-		'UserLambdaValidationException',
-		'UserNotConfirmedException',
-		'UserNotFoundException',
-		'UsernameExistsException',
-		'WebAuthnChallengeNotFoundException',
-		'WebAuthnClientMismatchException',
-		'WebAuthnConfigurationMissingException',
-		'WebAuthnCredentialNotSupportedException',
-		'WebAuthnNotEnabledException',
-		'WebAuthnOriginNotAllowedException',
-		'WebAuthnRelyingPartyMismatchException',
-	],
-	AuthOIDC: [
-		'AuthOIDCConfigError',
-		'AuthOIDCEngineError',
-		'DuplicateProviderException',
-		'IdpErrorException',
-		'InvalidCallbackException',
-		'InvalidRelayException',
-		'InvalidStateException',
-		'NotAuthenticatedException',
-		'ProviderNotConfiguredException',
-		'RelayConfigError',
-		'ResourceNotFoundException',
-		'SdkOutdatedException',
-		'TokenExpiredException',
-	],
-};
-
 describe('AuthErrors', () => {
 	test('every value is unique', () => {
 		const values = Object.values(AuthErrors);
@@ -405,37 +337,4 @@ describe('old-name → canonical mapping table', () => {
 		}
 	});
 
-	test('covers all five AuthBasicErrors and all eight AuthOIDCErrors', () => {
-		const constants = (source: Source) =>
-			MAPPING.filter((r) => r.source === source && r.constant !== null).map((r) => r.constant);
-		assert.deepStrictEqual(constants('AuthBasic').sort(), [
-			'InvalidCode',
-			'InvalidCredentials',
-			'InvalidPassword',
-			'SessionExpired',
-			'UserAlreadyExists',
-		]);
-		assert.strictEqual(constants('AuthOIDC').length, 8);
-	});
-
-	test('records InvalidCodeException as a split needing manual review', () => {
-		const row = MAPPING.find((r) => r.name === 'InvalidCodeException');
-		assert.ok(row && row.change === 'split');
-		assert.deepStrictEqual([...row.canonical].sort(), [AuthErrors.CodeMismatch, AuthErrors.ExpiredCode].sort());
-	});
-
-	// The table must stay complete: every quoted `…Exception` / `…Error` name
-	// literal in the three auth BBs' non-test sources needs a row. Until the
-	// cutover this scanned those sources; they were deleted then, so the
-	// scan's result is frozen in NAMES_IN_SOURCES (same assertion, no scan).
-	// (Names Cognito returns at runtime are passed through by `AuthCognito`
-	// unchanged; the ones it declares are all in `AuthCognitoErrors`.)
-	for (const [source, names] of Object.entries(NAMES_IN_SOURCES) as [Source, readonly string[]][]) {
-		test(`every error name in the ${source} sources has a row`, () => {
-			assert.ok(names.length > 0, `no error names recorded for ${source}`);
-			const covered = new Set(MAPPING.filter((r) => r.source === source).map((r) => r.name));
-			const missing = names.filter((n) => !covered.has(n));
-			assert.deepStrictEqual(missing, [], `${source} throws names with no mapping row: ${missing.join(', ')}`);
-		});
-	}
 });

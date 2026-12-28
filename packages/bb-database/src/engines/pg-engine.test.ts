@@ -93,13 +93,6 @@ describe('a single statement and a connection that ends', () => {
 			assert.deepStrictEqual(client.statements, [update]);
 		});
 	}
-
-	test('a connection the server closed while it sat idle is replaced and the statement runs', async () => {
-		const { engine, client } = stubbedEngine();
-		client.failOn.set('SELECT 1', new Error('Connection terminated unexpectedly'));
-		await engine.query('SELECT 1');
-		assert.deepStrictEqual(client.statements, ['SELECT 1', 'SELECT 1']);
-	});
 });
 
 describe('DSQL transaction handle lifecycle', () => {

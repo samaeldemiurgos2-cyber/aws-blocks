@@ -318,23 +318,6 @@ void describe('Deploy Manifest Schema', () => {
     assert.ok(!result.success, 'Should reject invalid placement');
   });
 
-  void it('accepts manifest with all optional fields omitted', () => {
-    const result = deployManifestSchema.safeParse({
-      version: 1,
-      compute: {},
-      staticAssets: { directory: '/tmp/assets' },
-      routes: [{ pattern: '/*', target: 'static' }],
-    });
-    assert.ok(
-      result.success,
-      'Should accept manifest with only required fields',
-    );
-    assert.strictEqual(result.data?.cache, undefined);
-    assert.strictEqual(result.data?.imageOptimization, undefined);
-    assert.strictEqual(result.data?.middleware, undefined);
-    assert.strictEqual(result.data?.buildId, undefined);
-  });
-
   void it('validates http-server compute type', () => {
     const result = deployManifestSchema.safeParse({
       version: 1,

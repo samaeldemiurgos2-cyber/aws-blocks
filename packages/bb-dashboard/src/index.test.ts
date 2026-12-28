@@ -96,11 +96,6 @@ describe('resolveConfig', () => {
 		assert.equal(config.dashboardName, 'fallback-id');
 	});
 
-	it('title always uses id, not scopeFullId', () => {
-		const config = resolveConfig('dash', undefined, 'mystack-Blocks-dash');
-		assert.equal(config.title, 'dash');
-	});
-
 	it('truncates dashboardName to 255 characters max', () => {
 		const longId = 'a'.repeat(300);
 		const config = resolveConfig(longId);
@@ -364,18 +359,6 @@ describe('buildMetricsWidgets', () => {
 		assert.ok(metricStr.includes('api-gateway'), 'Per-metric dimension should override default');
 		assert.ok(metricStr.includes('env'), 'Non-conflicting default dimensions should be included');
 		assert.ok(metricStr.includes('prod'), 'Non-conflicting default dimension values should be included');
-	});
-
-	it('works without defaultDimensions (backward compatible)', () => {
-		const rows = buildMetricsWidgets('MyApp', [
-			{ name: 'RequestCount' },
-		], 'us-east-1');
-		const json = flattenWidgetJson(rows);
-		const widget = json[0];
-
-		const metricValue = widget.properties.metrics[0].value;
-		assert.equal(metricValue[0], 'MyApp');
-		assert.equal(metricValue[1], 'RequestCount');
 	});
 
 	it('applies defaultDimensions to placeholder widget when no metrics configured', () => {

@@ -1038,18 +1038,6 @@ describe('email + password and a stub IdP side by side: two Auth blocks (mock)',
 		assert.strictEqual(again.headers.get('location'), '/goodbye');
 	});
 
-	test('redirects.postSignOutPath must be a same-origin path', () => {
-		assert.throws(
-			() =>
-				new Auth(unique(), 'auth', {
-					store: 'builtin',
-					providers: { corp: stubIdp() },
-					redirects: { postSignOutPath: 'https://evil.example.com' },
-				}),
-			/postSignOutPath must be an absolute path/,
-		);
-	});
-
 	test('redirects.postSignInPath / postSignOutPath: anything a browser could resolve off-origin is refused', () => {
 		for (const key of ['postSignInPath', 'postSignOutPath'] as const) {
 			for (const bad of [

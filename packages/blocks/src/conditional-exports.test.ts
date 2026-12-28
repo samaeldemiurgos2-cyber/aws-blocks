@@ -248,12 +248,6 @@ test('discovery sanity check', () => {
 	}
 });
 
-test('KNOWN_GAPS only names checked packages', () => {
-	const checked = new Set([...packages, 'aws-cdk-blocks']);
-	const stale = [...new Set(KNOWN_GAPS.map((g) => g.pkg))].filter((p) => !checked.has(p));
-	assert.deepStrictEqual(stale, [], `KNOWN_GAPS names packages that are no longer checked: ${stale.join(', ')}`);
-});
-
 // ── Umbrella package ────────────────────────────────────────────────────────
 
 for (const condition of CONDITIONS) {

@@ -12,11 +12,10 @@ import * as path from 'path';
 import * as os from 'os';
 import { spawn } from './spawn.js';
 import {
-  sveltekitAdapter,
-  prerenderedDestRelPath,
-  VERIFIED_SVELTEKIT_RANGE,
-  detectPackageManagerInstall,
-  detectPackageManagerRun,
+	sveltekitAdapter,
+	prerenderedDestRelPath,
+	detectPackageManagerInstall,
+	detectPackageManagerRun,
 } from './sveltekit.js';
 
 /**
@@ -586,12 +585,6 @@ void describe('prerenderedDestRelPath — flat → directory-index normalization
       prerenderedDestRelPath('docs/500.html'),
       'docs/500/index.html',
     );
-  });
-});
-
-void describe('sveltekitAdapter — version pin', () => {
-  void it('exports a bounded verified range', () => {
-    assert.match(VERIFIED_SVELTEKIT_RANGE, /</);
   });
 });
 

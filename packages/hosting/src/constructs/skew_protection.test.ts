@@ -15,7 +15,7 @@ import {
 } from 'aws-cdk-lib/aws-lambda';
 import { CdnConstruct } from './cdn_construct.js';
 import { createSecurityHeadersPolicy } from './security_headers.js';
-import { DeployManifest } from '../manifest/types.js';
+import type { DeployManifest } from '../manifest/types.js';
 import { HostingError } from '../hosting_error.js';
 import {
   generateSkewProtectionViewerRequestCode,
@@ -301,11 +301,6 @@ void describe('Skew Protection — Code Generation', () => {
       assert.ok(code.includes('Max-Age=3600'));
     });
 
-    void it('checks content-type header for text/html', () => {
-      const code = generateSkewProtectionViewerResponseCode('build-1');
-      assert.ok(code.includes("contentType.indexOf('text/html') >= 0"));
-    });
-
     void it('does not set cookie on non-HTML responses (logic check)', () => {
       const code = generateSkewProtectionViewerResponseCode('build-1');
       assert.ok(code.includes("if (contentType.indexOf('text/html') >= 0)"));
@@ -587,37 +582,6 @@ void describe('Skew Protection — CdnConstruct Integration', () => {
           .Properties.FunctionConfig;
         assert.strictEqual(config.Runtime, 'cloudfront-js-2.0');
       }
-    });
-  });
-
-  void describe('skewProtection: { enabled: false }', () => {
-    void it('does not set the skew cookie (same as omitting the prop)', () => {
-      const stack = createStack();
-      const bucket = new Bucket(stack, 'Bucket');
-      const policy = createSecurityHeadersPolicy(stack, 'SH', {});
-
-      new CdnConstruct(stack, 'Cdn', {
-        bucket,
-        manifest: spaManifest,
-        securityHeadersPolicy: policy,
-        skewProtection: { enabled: false },
-      });
-
-      const template = Template.fromStack(stack);
-      const functions = template.findResources('AWS::CloudFront::Function');
-      /* eslint-disable @typescript-eslint/naming-convention */
-      const functionCodes = Object.values(functions).map(
-        (f: Record<string, unknown>) =>
-          (f as { Properties: { FunctionCode: string } }).Properties
-            .FunctionCode,
-      );
-      /* eslint-enable @typescript-eslint/naming-convention */
-      // The router functions always exist; the discriminator for "skew off" is
-      // that the response function does not SET the __dpl cookie.
-      const setsCookie = functionCodes.some((code) =>
-        code.includes("response.cookies['__dpl']"),
-      );
-      assert.strictEqual(setsCookie, false);
     });
   });
 

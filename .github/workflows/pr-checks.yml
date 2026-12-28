@@ -325,8 +325,8 @@ jobs:
         run: npm run build
 
   # The parts of the required "Build, Unit Tests, E2E Local" check run as
-  # parallel jobs: local-build (build, checks including check:api, the
-  # dist-registry artifact), local-unit and local-e2e. Each installs and
+  # parallel jobs: local-build (build, checks including check:api), local-pack
+  # (the dist-registry artifact), local-unit and local-e2e. Each installs and
   # builds on its own.
   # build-and-test-local below passes only when all of them succeeded.
   local-build:
@@ -596,6 +596,22 @@ jobs:
       - name: Test the build output pack
         run: node --test scripts/ci/save-build.test.mjs
 
+  # The dist-registry artifact the Templates jobs install from. Its own job, so
+  # they start after a build and a pack, not after every check in local-build.
+  local-pack:
+    name: Pack for Local Registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/npm-install
+
+      - name: Build
+        run: npm run build
+
       - name: Pack for local registry
         run: npm run publish:local
 
@@ -755,7 +771,7 @@ jobs:
   # instead of skipping it. Jobs that need it wait for all the parts.
   build-and-test-local:
     name: Build, Unit Tests, E2E Local
-    needs: [local-build, local-unit, local-e2e]
+    needs: [local-build, local-pack, local-unit, local-e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -766,7 +782,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for part in local-build local-unit local-e2e; do
+          for part in local-build local-pack local-unit local-e2e; do
             result=$(jq -r --arg part "$part" '.[$part].result // "missing"' <<<"$NEEDS")
             echo "$part: $result"
             if [ "$result" != success ]; then failed=1; fi
@@ -776,54 +792,25 @@ jobs:
             exit 1
           fi
 
-  e2e-templates:
-    name: E2E Templates
-    # No build-and-test-local edge, as in the AWS E2E jobs (see pr-e2e.yml):
-    # the only local output it uses is the dist-registry artifact, which Local
-    # Build and Checks uploads, so it doesn't wait for the unit test shards
-    # and Local E2E.
-    needs: [local-build, detect-changes]
-    # Required check: see the two "Check that ... succeeded" steps below. Only
-    # that branch uses always(); the run branch keeps success(), so a cancelled
-    # run still cancels the suite.
+  # The template suite, split by scripts/ci/templates-e2e.mjs so each template
+  # runs in exactly one shard. The templates share fixed ports, so they can't
+  # run side by side on one runner. They wait only for Pack for Local Registry and are not
+  # required checks themselves: E2E Templates and E2E Templates (Windows),
+  # below, are, and pass only when every shard did.
+  templates-linux:
+    name: Templates (${{ matrix.shard }})
+    needs: [local-pack, detect-changes]
     if: >-
-      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) &&
-      ((always() && (needs.detect-changes.result != 'success' || needs.local-build.result != 'success')) ||
-       (success() && contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'templates')))
+      contains(fromJSON(needs.detect-changes.outputs.e2e), 'templates') &&
+      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      # Let every shard finish, so a run reports all failing templates.
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
     steps:
-      # Without Detect Changes' outputs the `if:` above would skip this job, and
-      # a skipped required check counts as passing. E2E Sandbox and E2E
-      # Production fail the same way, but in another workflow, with their own
-      # Detect Changes, so they do not cover a failure of this one.
-      - name: Check that Detect Changes succeeded
-        if: always() && needs.detect-changes.result != 'success'
-        env:
-          RESULT: ${{ needs.detect-changes.result }}
-        run: |
-          echo "::error::Detect Changes ended $RESULT, so this run can't tell which E2E jobs this PR needs. Re-run the failed jobs."
-          exit 1
-
-      - name: Check the E2E trailer
-        if: contains(fromJSON(needs.detect-changes.outputs.e2e-blocked), 'templates')
-        run: |
-          echo "::error::The head commit's E2E trailer leaves out this job, but this PR's changes call for it. Push a commit without the trailer before merging."
-          exit 1
-
-      # Local Build and Checks is not a required check, so without this step a
-      # failed or cancelled local-build would skip this job, and a skipped
-      # required check counts as passing. Build, Unit Tests, E2E Local would
-      # still block the merge; this keeps each required check failing on its
-      # own.
-      - name: Check that Local Build and Checks succeeded
-        if: always() && needs.local-build.result != 'success'
-        env:
-          RESULT: ${{ needs.local-build.result }}
-        run: |
-          echo "::error::Local Build and Checks ended $RESULT, so there is no dist-registry artifact to test. Re-run the failed jobs."
-          exit 1
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -847,63 +834,28 @@ jobs:
           path: dist-registry/
 
       - name: Template E2E and docs task upgrade
-        run: node scripts/ci/templates-e2e.mjs --skip-publish
+        run: node scripts/ci/templates-e2e.mjs --skip-publish --shard ${{ matrix.shard }}
 
-  # Same local template suite as e2e-templates, on Windows — the OS where
-  # client-side template tooling (paths, process spawn/kill, .cmd shims, line
-  # endings) diverges from POSIX. Runs the SAME cross-platform driver, so the
-  # two lanes cannot drift. Local only (each template's test:e2e boots a mock
-  # dev server) — no AWS, so no credentials/environment and no deploy wait. The
-  # real Windows deploy smoke stays in windows-e2e.yml (scheduled).
-  e2e-templates-windows:
-    name: E2E Templates (Windows)
-    # Needs local-build, not build-and-test-local, as e2e-templates does.
-    needs: [local-build, detect-changes]
-    # Required check: see the two "Check that ... succeeded" steps below. Only
-    # that branch uses always(); the run branch keeps success(), so a cancelled
-    # run still cancels the suite.
+  # The same suite on Windows — the OS where client-side template tooling
+  # (paths, process spawn/kill, .cmd shims, line endings) diverges from POSIX.
+  # Runs the SAME cross-platform driver, so the two lanes cannot drift. Local
+  # only (each template's test:e2e boots a mock dev server) — no AWS, so no
+  # credentials/environment and no deploy wait. The real Windows deploy smoke
+  # stays in windows-e2e.yml (scheduled).
+  templates-windows:
+    name: Templates Windows (${{ matrix.shard }})
+    needs: [local-pack, detect-changes]
     if: >-
-      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) &&
-      ((always() && (needs.detect-changes.result != 'success' || needs.local-build.result != 'success')) ||
-       (success() && contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'templates-windows')))
+      contains(fromJSON(needs.detect-changes.outputs.e2e), 'templates-windows') &&
+      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-latest
     timeout-minutes: 60
+    strategy:
+      # Let every shard finish, so a run reports all failing templates.
+      fail-fast: false
+      matrix:
+        shard: ['1/3', '2/3', '3/3']
     steps:
-      # Without Detect Changes' outputs the `if:` above would skip this job, and
-      # a skipped required check counts as passing. E2E Sandbox and E2E
-      # Production fail the same way, but in another workflow, with their own
-      # Detect Changes, so they do not cover a failure of this one.
-      - name: Check that Detect Changes succeeded
-        if: always() && needs.detect-changes.result != 'success'
-        # $RESULT is a shell variable only in bash; the runner defaults to PowerShell.
-        shell: bash
-        env:
-          RESULT: ${{ needs.detect-changes.result }}
-        run: |
-          echo "::error::Detect Changes ended $RESULT, so this run can't tell which E2E jobs this PR needs. Re-run the failed jobs."
-          exit 1
-
-      - name: Check the E2E trailer
-        if: contains(fromJSON(needs.detect-changes.outputs.e2e-blocked), 'templates-windows')
-        run: |
-          echo "::error::The head commit's E2E trailer leaves out this job, but this PR's changes call for it. Push a commit without the trailer before merging."
-          exit 1
-
-      # Local Build and Checks is not a required check, so without this step a
-      # failed or cancelled local-build would skip this job, and a skipped
-      # required check counts as passing. Build, Unit Tests, E2E Local would
-      # still block the merge; this keeps each required check failing on its
-      # own.
-      - name: Check that Local Build and Checks succeeded
-        if: always() && needs.local-build.result != 'success'
-        # $RESULT is a shell variable only in bash; the runner defaults to PowerShell.
-        shell: bash
-        env:
-          RESULT: ${{ needs.local-build.result }}
-        run: |
-          echo "::error::Local Build and Checks ended $RESULT, so there is no dist-registry artifact to test. Re-run the failed jobs."
-          exit 1
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -927,4 +879,84 @@ jobs:
           path: dist-registry/
 
       - name: Template E2E and docs task upgrade (Windows)
-        run: node scripts/ci/templates-e2e.mjs --skip-publish
+        run: node scripts/ci/templates-e2e.mjs --skip-publish --shard ${{ matrix.shard }}
+
+  # Required checks: the gates of the template shards. always(), so a failed,
+  # cancelled or skipped shard fails the check instead of skipping it.
+  e2e-templates:
+    name: E2E Templates
+    needs: [local-pack, templates-linux, detect-changes]
+    if: >-
+      always() &&
+      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (needs.detect-changes.result != 'success' || needs.local-pack.result != 'success' ||
+       contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'templates'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Without Detect Changes' outputs the `if:` above would skip this job, and
+      # a skipped required check counts as passing. E2E Sandbox and E2E
+      # Production fail the same way, but in another workflow, with their own
+      # Detect Changes, so they do not cover a failure of this one.
+      - name: Check that Detect Changes succeeded
+        if: always() && needs.detect-changes.result != 'success'
+        env:
+          RESULT: ${{ needs.detect-changes.result }}
+        run: |
+          echo "::error::Detect Changes ended $RESULT, so this run can't tell which E2E jobs this PR needs. Re-run the failed jobs."
+          exit 1
+
+      - name: Check the E2E trailer
+        if: contains(fromJSON(needs.detect-changes.outputs.e2e-blocked), 'templates')
+        run: |
+          echo "::error::The head commit's E2E trailer leaves out this job, but this PR's changes call for it. Push a commit without the trailer before merging."
+          exit 1
+
+      # Also covers a failed Pack for Local Registry, which skips the shards.
+      - name: Check that every shard succeeded
+        if: always() && needs.templates-linux.result != 'success'
+        env:
+          PACK: ${{ needs.local-pack.result }}
+          RESULT: ${{ needs.templates-linux.result }}
+        run: |
+          echo "::error::The template shards ended $RESULT, and Pack for Local Registry, which they need, ended $PACK."
+          exit 1
+
+  e2e-templates-windows:
+    name: E2E Templates (Windows)
+    needs: [local-pack, templates-windows, detect-changes]
+    if: >-
+      always() &&
+      (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (needs.detect-changes.result != 'success' || needs.local-pack.result != 'success' ||
+       contains(fromJSON(needs.detect-changes.outputs.e2e-run), 'templates-windows'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Without Detect Changes' outputs the `if:` above would skip this job, and
+      # a skipped required check counts as passing. E2E Sandbox and E2E
+      # Production fail the same way, but in another workflow, with their own
+      # Detect Changes, so they do not cover a failure of this one.
+      - name: Check that Detect Changes succeeded
+        if: always() && needs.detect-changes.result != 'success'
+        env:
+          RESULT: ${{ needs.detect-changes.result }}
+        run: |
+          echo "::error::Detect Changes ended $RESULT, so this run can't tell which E2E jobs this PR needs. Re-run the failed jobs."
+          exit 1
+
+      - name: Check the E2E trailer
+        if: contains(fromJSON(needs.detect-changes.outputs.e2e-blocked), 'templates-windows')
+        run: |
+          echo "::error::The head commit's E2E trailer leaves out this job, but this PR's changes call for it. Push a commit without the trailer before merging."
+          exit 1
+
+      # Also covers a failed Pack for Local Registry, which skips the shards.
+      - name: Check that every shard succeeded
+        if: always() && needs.templates-windows.result != 'success'
+        env:
+          PACK: ${{ needs.local-pack.result }}
+          RESULT: ${{ needs.templates-windows.result }}
+        run: |
+          echo "::error::The template shards ended $RESULT, and Pack for Local Registry, which they need, ended $PACK."
+          exit 1

@@ -9,12 +9,11 @@ import * as os from 'os';
 import { fileURLToPath } from 'url';
 import semver from 'semver';
 import {
-  VERIFIED_NITRO_RANGE,
-  extractJsonObjectAfter,
-  parseNuxtImageDomains,
-  patchNitroHandlerForApiGateway,
-  resolveNitroBundlePath,
-  warnIfNitroOutOfRange,
+	extractJsonObjectAfter,
+	parseNuxtImageDomains,
+	patchNitroHandlerForApiGateway,
+	resolveNitroBundlePath,
+	warnIfNitroOutOfRange,
 } from './nitro.js';
 import { IPX_LAMBDA_HANDLER_SOURCE, IPX_LAMBDA_PACKAGE_JSON } from './ipx_lambda_template.js';
 import { looksLikeSvg } from './ipx_allowlist.js';
@@ -433,10 +432,6 @@ void describe('warnIfNitroOutOfRange', () => {
       !stderrChunks.join('').includes('outside the version range'),
       'should be silent when nitropack is absent',
     );
-  });
-
-  void it('VERIFIED_NITRO_RANGE is a parseable range with an explicit upper bound', () => {
-    assert.ok(VERIFIED_NITRO_RANGE.includes('<'), 'must have an upper bound');
   });
 });
 

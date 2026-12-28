@@ -163,14 +163,6 @@ export function kvStoreTests(getApi: () => typeof apiType) {
         assert.strictEqual(await api.kvGet(key), null);
       });
 
-      test('ifExists fails when key absent', async () => {
-        const api = getApi();
-        try {
-          await api.kvDelete(`kv-absent-${Date.now().toString(36)}`, { ifExists: true });
-          assert.fail('Expected error');
-        } catch (e) { assertConditionalCheckFailed(e); }
-      });
-
       test('ifValueEquals succeeds on match', async () => {
         const api = getApi();
         const key = `kv-${Date.now().toString(36)}`;

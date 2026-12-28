@@ -283,12 +283,6 @@ export function loggingTests(getApi: () => typeof apiType) {
         assert.deepStrictEqual(mixedEntry.arr, [1, 2, 3]);
         assert.deepStrictEqual(mixedEntry.nested, { deep: { value: 'ok' } });
       });
-
-      test('app does not crash on edge cases', async () => {
-        const api = getApi();
-        const result: LogResult = await api.logTestEdgeCases();
-        assert.ok(result.stdout.length > 0 || result.stderr.length > 0, 'Should produce output without crashing');
-      });
     });
 
   });

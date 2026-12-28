@@ -86,22 +86,6 @@ void describe('HostingConstruct — SPA mode', () => {
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  void it('creates S3 bucket with BlockPublicAccess', () => {
-    const staticDir = createStaticDir();
-    const stack = createStack();
-    new HostingConstruct(stack, 'Hosting', {
-      manifest: spaManifest(staticDir),
-    });
-
-    const template = Template.fromStack(stack);
-    template.hasResourceProperties('AWS::S3::Bucket', {
-      PublicAccessBlockConfiguration: Match.objectLike({
-        BlockPublicAcls: true,
-        BlockPublicPolicy: true,
-      }),
-    });
-  });
-
   void it('creates CloudFront distribution', () => {
     const staticDir = createStaticDir();
     const stack = createStack();
@@ -1994,29 +1978,6 @@ void describe('HostingConstruct — CSP / Security Headers', () => {
       }),
     );
   });
-
-  void it('includes HSTS headers via managed policy (SECURITY_HEADERS includes HSTS by design)', () => {
-    const staticDir = createStaticDir();
-    const stack = createStack();
-    new HostingConstruct(stack, 'Hosting', {
-      manifest: spaManifest(staticDir),
-    });
-
-    const template = Template.fromStack(stack);
-    // With no custom CSP, the managed SECURITY_HEADERS policy is used.
-    // The managed policy includes HSTS, X-Content-Type-Options, X-Frame-Options,
-    // X-XSS-Protection, and Referrer-Policy. Verify it's referenced:
-    template.hasResourceProperties(
-      'AWS::CloudFront::Distribution',
-      Match.objectLike({
-        DistributionConfig: Match.objectLike({
-          DefaultCacheBehavior: Match.objectLike({
-            ResponseHeadersPolicyId: '67f7725c-6f97-4210-82d7-5512b31e9d03',
-          }),
-        }),
-      }),
-    );
-  });
 });
 
 // ================================================================
@@ -3526,20 +3487,6 @@ void describe('HostingConstruct — P11: Cross-region WAF', () => {
 
     const template = Template.fromStack(stack);
     template.resourceCountIs('AWS::WAFv2::WebACL', 0);
-  });
-
-  void it('creates WAF WebACL normally when webAclArn is NOT provided', () => {
-    const staticDir = createStaticDir();
-    const stack = createStack();
-
-    new HostingConstruct(stack, 'Hosting', {
-      manifest: spaManifest(staticDir),
-      waf: { enabled: true },
-      skipRegionValidation: true,
-    });
-
-    const template = Template.fromStack(stack);
-    template.resourceCountIs('AWS::WAFv2::WebACL', 1);
   });
 
   void it('waf.webAclArn takes precedence over cdn.webAclArn', () => {

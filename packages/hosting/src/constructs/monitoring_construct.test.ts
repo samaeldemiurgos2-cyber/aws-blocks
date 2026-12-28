@@ -271,15 +271,6 @@ void describe('MonitoringConstruct', () => {
       });
     });
 
-    void it('is NOT created when no distribution is supplied', () => {
-      const stack = createStack();
-      new MonitoringConstruct(stack, 'Monitoring', { enabled: true });
-      const template = Template.fromStack(stack);
-
-      // No alarm at all because no distribution / Lambda / DLQ given.
-      template.resourceCountIs('AWS::CloudWatch::Alarm', 0);
-    });
-
     // Issue #481: off-region, the CloudFront alarm is deferred to a
     // us-east-1 support stack by the parent instead of created here.
     void it('is deferred (not created locally) when createCloudFrontAlarmLocally is false', () => {

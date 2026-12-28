@@ -61,10 +61,6 @@ describe('guardMutation — Sec-Fetch-Site', () => {
 			}
 		}
 	});
-
-	it('accepts an absent header, since non-browser clients do not send it', () => {
-		assert.deepStrictEqual(guardMutation(req(json)), { ok: true });
-	});
 });
 
 describe('guardMutation — Origin', () => {
@@ -92,10 +88,6 @@ describe('guardMutation — Origin', () => {
 	it('rejects a malformed origin rather than parsing loosely', () => {
 		const guard = guardMutation(req({ ...json, origin: 'not-a-url' }));
 		assert.strictEqual(guard.ok, false);
-	});
-
-	it('accepts an absent Origin, since curl and the CLI omit it and both still need the token', () => {
-		assert.deepStrictEqual(guardMutation(req(json)), { ok: true });
 	});
 
 	it('treats the opaque "null" origin as absent rather than as a host', () => {

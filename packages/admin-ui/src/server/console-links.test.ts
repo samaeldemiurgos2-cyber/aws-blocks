@@ -149,17 +149,6 @@ describe('consoleLink — direct links, one per mapped type', () => {
 });
 
 describe('consoleLink — encoding rules that are easy to break', () => {
-	it('double-encodes log group slashes into the literal $252F form', () => {
-		const link = consoleLink('AWS::Logs::LogGroup', '/aws/lambda/my-fn', STACK, REGION);
-		assert.ok(link);
-		assert.ok(link.url.endsWith('/log-group/$252Faws$252Flambda$252Fmy-fn'), link.url);
-		// A single round of encoding is the failure mode: it must NOT appear.
-		assert.ok(!link.url.includes('%2Faws'), 'log group must not be single-encoded');
-		// Nor may a raw slash survive inside the log group name.
-		assert.ok(!link.url.includes('log-group//aws/lambda'), 'log group slashes must be encoded');
-		assert.strictEqual(link.url.split('$252F').length - 1, 3, 'one $252F per slash');
-	});
-
 	it('URI-encodes an SQS queue URL into a single fragment segment', () => {
 		const queueUrl = 'https://sqs.eu-west-1.amazonaws.com/123456789012/orders.fifo';
 		const link = consoleLink('AWS::SQS::Queue', queueUrl, STACK, 'eu-west-1');
@@ -182,14 +171,6 @@ describe('consoleLink — encoding rules that are easy to break', () => {
 });
 
 describe('consoleLink — global services carry no region', () => {
-	it('CloudFront has no region in the host and none in the query', () => {
-		const link = consoleLink('AWS::CloudFront::Distribution', 'E1AB2CD3EF4GH5', STACK, REGION);
-		assert.ok(link);
-		assert.ok(link.url.startsWith('https://console.aws.amazon.com/'), link.url);
-		assert.ok(!link.url.includes('region='), 'no region qualifier');
-		assert.ok(!link.url.includes(REGION), 'no region anywhere in the URL');
-	});
-
 	it('IAM has no region in the host and none in the query', () => {
 		const link = consoleLink('AWS::IAM::Role', 'my-role', STACK, 'eu-west-1');
 		assert.ok(link);

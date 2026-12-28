@@ -158,7 +158,7 @@ describe('pr-checks.yml', () => {
 	const aggregator = jobs['build-and-test-local'];
 
 	it('has the parts of the local check', () => {
-		assert.deepEqual(parts.sort(), ['local-build', 'local-e2e', 'local-unit']);
+		assert.deepEqual(parts.sort(), ['local-build', 'local-e2e', 'local-pack', 'local-unit']);
 	});
 
 	it('keeps the required check name on an always() job that needs every part', () => {
@@ -217,4 +217,15 @@ describe('pr-checks.yml', () => {
 		assert.equal(unit.match(/SHARDS: \$\{\{ strategy\.job-total \}\}/g).length, 2);
 		assert.ok(unit.includes('npm run test "${args[@]}"'));
 	});
+
+	for (const id of ['templates-linux', 'templates-windows']) {
+		it(`${id} runs every shard of the template suite`, () => {
+			const shards = jobs[id].match(/^ {8}shard: \[(.*)\]\n/m)[1].split(/,\s*/);
+			assert.deepEqual(
+				shards,
+				shards.map((_, i) => `'${i + 1}/${shards.length}'`),
+			);
+			assert.ok(jobs[id].includes('templates-e2e.mjs --skip-publish --shard ${{ matrix.shard }}\n'));
+		});
+	}
 });

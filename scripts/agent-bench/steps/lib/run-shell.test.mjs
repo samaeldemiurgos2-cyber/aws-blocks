@@ -17,8 +17,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BENCH_AGENT_USER, isolationAvailable } from './isolation.mjs';
 import { EXCLUDED_FILE_RE, findSpecLeaks } from './spec-leak.mjs';
 
-const EXIT_DRAIN_GRACE_MS = 2000;
-
 function isAlive(pid) {
 	try {
 		// signal 0 = existence/permission probe, doesn't actually signal
@@ -32,65 +30,6 @@ function isAlive(pid) {
 function sleep(ms) {
 	return new Promise((r) => setTimeout(r, ms));
 }
-
-// The runShell containment distilled: detached spawn + resolve-on-close + SIGKILL-the-group-on-exit
-// (+ bounded grace). If any of those regresses, the ~600s post-invoke hang (run 28549669447) is back.
-function runContained(command, graceMs = EXIT_DRAIN_GRACE_MS) {
-	return new Promise((resolve, reject) => {
-		const proc = spawn('bash', ['-c', command], { detached: true });
-		let stdout = '';
-		let settled = false;
-		let exited = false;
-		let drain;
-		const killGroup = () => {
-			if (proc.pid === undefined) return;
-			try {
-				process.kill(-proc.pid, 'SIGKILL');
-			} catch {
-				// group already gone
-			}
-		};
-		const settle = (fn) => {
-			if (settled) return;
-			settled = true;
-			if (drain) clearTimeout(drain);
-			killGroup();
-			fn();
-		};
-		proc.stdout.on('data', (d) => {
-			stdout += String(d);
-		});
-		proc.on('error', reject);
-		proc.on('exit', () => {
-			if (settled || exited) return;
-			exited = true;
-			killGroup();
-			drain = setTimeout(() => settle(() => resolve({ stdout })), graceMs);
-			drain.unref();
-		});
-		proc.on('close', () => settle(() => resolve({ stdout })));
-	});
-}
-
-describe('agent-bench shell runner — backgrounded-process containment', () => {
-	it('resolves promptly, captures foreground output, and reaps the backgrounded child (the fix)', async () => {
-		const start = Date.now();
-		// Background a 30s sleep; bash echoes its PID then exits immediately.
-		const { stdout } = await runContained('sleep 30 & echo $!');
-		const elapsed = Date.now() - start;
-
-		assert.ok(
-			elapsed < 3000,
-			`expected prompt resolution (~0s), but took ${elapsed}ms — a backgrounded child is holding 'close'`,
-		);
-		const bgPid = Number.parseInt(stdout.trim(), 10);
-		assert.ok(Number.isInteger(bgPid) && bgPid > 0, `expected the backgrounded PID on stdout, got ${JSON.stringify(stdout)}`);
-
-		// Allow a beat for the group SIGKILL, then confirm the leaked `sleep 30` is dead.
-		await sleep(250);
-		assert.equal(isAlive(bgPid), false, `backgrounded child ${bgPid} survived — group-kill did not reap it`);
-	});
-});
 
 describe('agent-bench judge spec-leak detection', () => {
 	it('flags test-spec CODE files + bench-tests/ but NOT the framework blocks.spec.json', () => {

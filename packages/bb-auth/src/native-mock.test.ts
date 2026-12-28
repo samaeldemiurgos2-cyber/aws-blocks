@@ -1224,7 +1224,6 @@ describe('mock engine — persistence, tolerant loading, AuthCognito compatibili
 		assert.strictEqual((await b.request((ctx) => auth.signIn('__proto__', PASSWORD, ctx))).status, 'signedIn');
 		const reloaded = new Auth(r, 'auth');
 		assert.strictEqual((await b.request((ctx) => reloaded.signIn('__proto__', PASSWORD, ctx))).status, 'signedIn');
-		assert.strictEqual(Object.getPrototypeOf(JSON.parse('{}')), Object.prototype);
 	});
 
 	test('AuthBasic → Auth (same id): the old session cookie signs out and is cleared; its files are left alone', async (t) => {

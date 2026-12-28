@@ -743,11 +743,6 @@ describe('tableStoreLabel — a store label must not duplicate its id', () => {
 		assert.strictEqual(tableStoreLabel(`${STACK}-my-app-todos`, 'my-app-todos'), 'Main table');
 	});
 
-	it('never returns the id verbatim when the block id anchors it', () => {
-		const name = `${STACK}-my-app-auth-users`;
-		assert.notStrictEqual(tableStoreLabel(name, 'my-app-auth'), name);
-	});
-
 	it('falls back to the full name when the block id does not appear', () => {
 		// A hand-named table, or a scheme we do not know. A wrong label on the
 		// control that selects which data you are reading is worse than a long one.

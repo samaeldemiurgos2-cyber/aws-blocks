@@ -117,13 +117,6 @@ describe('buildNativeCatalogs', () => {
 		});
 	});
 
-	it('nests platforms under "platforms", not directly on the package entry', () => {
-		const catalogs = buildNativeCatalogs([iotSource()]);
-		const entry = catalogs?.[NATIVE_PACKAGES_EXTENSION]?.packages['example-iot-native'] as Record<string, unknown>;
-		assert.ok('platforms' in entry, 'package entry must hold a "platforms" object');
-		assert.ok(!('dart' in entry), 'platforms must not be hoisted onto the package entry');
-	});
-
 	it('keeps the package object free of a version even when one is declared', () => {
 		// Second line of defense: validation already rejects a stray version.
 		const source = iotSource();

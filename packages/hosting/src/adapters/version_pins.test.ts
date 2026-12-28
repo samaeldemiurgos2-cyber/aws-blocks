@@ -78,14 +78,6 @@ void describe('adapter version pins (X.1)', () => {
     });
   }
 
-  void it('catches a hypothetical contributor mistake', () => {
-    // Sanity check: confirm the validators we rely on actually catch
-    // the failure modes above. If this test ever passes when it
-    // shouldn't, the validators above are broken.
-    assert.strictEqual(semver.validRange('not-a-range'), null);
-    assert.strictEqual(/(<=|<)/.test('>=1.0.0'), false);
-  });
-
   void it('pins the create-blocks-app nextjs template to the OpenNext fallback version', () => {
     // The adapter's fallback and the template's declared OpenNext must move
     // together: a new app should build with the same verified version the

@@ -121,10 +121,6 @@ describe('parseDashboardArgs — string flags', () => {
 		);
 	});
 
-	it('leaves allowOrigins undefined when the flag is absent', () => {
-		assert.strictEqual(parseDashboardArgs([]).allowOrigins, undefined);
-	});
-
 	it('rejects --allow-origin with no value', () => {
 		assert.throws(() => parseDashboardArgs(['--allow-origin']), /Missing value for --allow-origin/);
 		assert.throws(() => parseDashboardArgs(['--allow-origin', '--no-open']), /Missing value for --allow-origin/);

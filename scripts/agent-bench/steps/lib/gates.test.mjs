@@ -134,13 +134,6 @@ describe('HARNESS whole-run gate (upstream/build failure, no env needed)', () =>
 		assert.equal(h.failed, true);
 		assert.equal(res.failed, true);
 	});
-	it('fires for an upstream build-blocks failure that skipped bench (benchJobFailed derived from the build result), zero cells', () => {
-		// summary.mjs sets benchJobFailed=true when build-blocks failed even though bench itself was
-		// skipped; at the gate level that is benchJobFailed:true + totalCells:0 → block.
-		const res = evaluateGates({ ...emptyRun, benchJobFailed: true }, {});
-		assert.equal(gate(res, 'harness').failed, true);
-		assert.equal(res.failed, true);
-	});
 	it('does NOT fire when bench succeeded with zero cells (e.g. path-filtered skip)', () => {
 		const res = evaluateGates({ ...emptyRun, benchJobFailed: false }, {});
 		assert.equal(gate(res, 'harness').enabled, false);

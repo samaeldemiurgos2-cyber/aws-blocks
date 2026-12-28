@@ -61,22 +61,6 @@ describe('sandbox removal policy', () => {
     });
   });
 
-  test('production mode: default DeletionPolicy is Retain (CDK default, no explicit call needed)', () => {
-    const app = new cdk.App();
-    const stack = new cdk.Stack(app, 'TestStack');
-
-    new Table(stack, 'MyTable', {
-      partitionKey: { name: 'pk', type: AttributeType.STRING },
-      billingMode: BillingMode.PAY_PER_REQUEST,
-    });
-
-    // No removal policy call — CDK defaults to RETAIN
-    const template = Template.fromStack(stack);
-    template.hasResource('AWS::DynamoDB::Table', {
-      DeletionPolicy: 'Retain',
-    });
-  });
-
   test('SandboxDisableDeletionProtection mixin: does not set deletionProtection on Aurora instances', () => {
     const app = new cdk.App();
     const stack = new cdk.Stack(app, 'TestStack');

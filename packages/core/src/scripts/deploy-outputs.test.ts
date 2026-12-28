@@ -33,10 +33,6 @@ describe('OUTPUTS_FILE — one document per stage', () => {
 			assert.strictEqual(file.startsWith(`${OUTPUTS_DIR}/`), true, file);
 		}
 	});
-
-	it('has exactly the two deploying stages, so local cannot ask for a document', () => {
-		assert.deepStrictEqual(Object.keys(OUTPUTS_FILE).sort(), ['production', 'sandbox']);
-	});
 });
 
 describe('outputsFileIn — the sandbox commands own out directory', () => {

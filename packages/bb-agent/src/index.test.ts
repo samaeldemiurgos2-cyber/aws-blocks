@@ -4939,11 +4939,6 @@ describe('default model', () => {
 });
 
 describe('BedrockModels presets', () => {
-	test('BALANCED resolves to a bedrock provider', async () => {
-		assert.strictEqual(BedrockModels.BALANCED.provider, 'bedrock');
-		assert.ok(BedrockModels.BALANCED.modelId);
-	});
-
 	test('all presets have provider bedrock and a modelId', () => {
 		for (const [name, config] of Object.entries(BedrockModels)) {
 			assert.strictEqual(config.provider, 'bedrock', `${name} should have provider bedrock`);

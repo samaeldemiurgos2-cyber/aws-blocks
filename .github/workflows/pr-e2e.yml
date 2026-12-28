@@ -129,7 +129,7 @@ jobs:
     # detect-changes finishes.
     # "Build, Unit Tests, E2E Local" is a required check itself, so a red unit
     # job still blocks merge. Trade-off: AWS deploys also run when unit tests
-    # fail. The Templates jobs (pr-checks.yml) need local-build instead, for its
+    # fail. The Templates jobs (pr-checks.yml) need local-pack instead, for its
     # dist-registry artifact.
     needs: [detect-changes]
     # Required check: see "Check that Detect Changes succeeded" below. Only

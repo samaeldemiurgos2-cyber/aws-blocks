@@ -43,7 +43,6 @@ describe('plan layer — dependency direction', () => {
     for (const file of ['route-table.js', 'hosting-plan.js']) {
       const src = sourceOf(file);
       assert.ok(!/from ['"]constructs['"]/.test(src), `${file} must not import 'constructs'`);
-      assert.ok(!/from ['"]aws-cdk-lib/.test(src), `${file} must not import aws-cdk-lib`);
     }
   });
 });

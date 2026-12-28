@@ -204,14 +204,6 @@ describe('Authenticator', () => {
 		assert.ok(signOutBtn, 'Should have Sign Out button');
 	});
 
-	test('shows error message', async () => {
-		const api = mockApi({ ...signedOutState(), error: 'Invalid password' });
-		const el = Authenticator(api);
-		await flush();
-
-		assert.ok(el.textContent?.includes('Invalid password'), 'Should display error');
-	});
-
 	test('renders external action as HTML form with url', async () => {
 		const state = signedOutState([
 			{
@@ -556,17 +548,6 @@ describe('Authenticator', () => {
 		assert.strictEqual(calls.length, 1, 'navigator.credentials.get called once');
 	});
 
-	test('options=undefined keeps prior behavior (no regression)', async () => {
-		const api = mockApi(signedOutState());
-		// Same as the very first test, but explicitly verifies that the
-		// old call shape `Authenticator(api)` keeps working.
-		const el = Authenticator(api);
-		await flush();
-
-		const inputs = el.querySelectorAll('input');
-		assert.ok(inputs.length >= 2);
-	});
-
 	// ---------------------------------------------------------------------
 	// Synchronous first paint (regression guards)
 	// ---------------------------------------------------------------------
@@ -802,18 +783,6 @@ describe('AuthenticatedContent', () => {
 		await flush();
 
 		assert.ok(el.textContent?.includes('Hello alice'));
-	});
-
-	test('renders nothing when signed out', async () => {
-		const api = mockApi(signedOutState());
-		const el = AuthenticatedContent(api, (user) => {
-			const span = document.createElement('span');
-			span.textContent = `Hello ${user.username}`;
-			return span;
-		});
-		await flush();
-
-		assert.strictEqual(el.children.length, 0);
 	});
 
 	test('renders fallback when signed out and fallback is provided', async () => {

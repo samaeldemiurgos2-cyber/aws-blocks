@@ -24,7 +24,10 @@ import { devPidfilePath, parsePidRecord, type DevServerPidRecord } from './dev-s
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const execFileAsync = promisify(execFile);
 
-const BACKEND = `
+// The server checks the port once the backend has loaded, so loading waits until the peer has released it.
+const backend = (released: string) => `
+import { existsSync } from 'node:fs';
+while (!existsSync(${JSON.stringify(released)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
 export const api = () => ({ async ping() { return 'pong'; } });
 `;
 
@@ -34,7 +37,7 @@ export const api = () => ({ async ping() { return 'pong'; } });
 const PEER = `
 const net = require('node:net');
 const fs = require('node:fs');
-const [port, pidfile, serverPid] = process.argv.slice(1).map((v, i) => (i === 1 ? v : Number(v)));
+const [port, pidfile, serverPid, released] = process.argv.slice(1).map((v, i) => (i % 2 ? v : Number(v)));
 let handedOff = false;
 function handOff() {
   if (handedOff) return;
@@ -44,7 +47,7 @@ function handOff() {
   handedOff = true;
   fs.writeFileSync(pidfile, JSON.stringify({ pid: process.pid, ppid: process.ppid, port }));
   fs.unlinkSync(pidfile);
-  server.close(() => process.exit(0));
+  server.close(() => { fs.writeFileSync(released, ''); process.exit(0); });
 }
 const server = net.createServer().listen(port, '127.0.0.1', () => {
   process.stdout.write('listening\\n');
@@ -96,7 +99,8 @@ describe('dev server pidfile after a concurrent start', () => {
   it('records the server that binds the port, so dev:stop stops it', async () => {
     const port = await getAvailablePort();
     mkdirSync(join(tempDir, '.cdk-blocks-sandbox'), { recursive: true });
-    writeFileSync(join(tempDir, 'backend.ts'), BACKEND);
+    const released = join(tempDir, 'port-released');
+    writeFileSync(join(tempDir, 'backend.ts'), backend(released));
     writeFileSync(join(tempDir, 'run-dev.ts'), `
 import { startDevServer } from ${JSON.stringify(join(__dirname, 'dev-server.js').replace(/\\/g, '/'))};
 startDevServer(${JSON.stringify({ backendPath: join(tempDir, 'backend.ts'), port, typegen: false })});
@@ -116,9 +120,7 @@ startDevServer(${JSON.stringify({ backendPath: join(tempDir, 'backend.ts'), port
     dev.stdout?.on('data', chunk => { devOut += chunk.toString(); });
     dev.stderr?.on('data', chunk => { devOut += chunk.toString(); });
 
-    // The peer starts listening before the server reaches its own bind, because
-    // the server only binds after loading the backend.
-    const peer = spawn(process.execPath, ['-e', PEER, String(port), pidfile, String(dev.pid)], {
+    const peer = spawn(process.execPath, ['-e', PEER, String(port), pidfile, String(dev.pid), released], {
       cwd: tempDir, detached: true, stdio: ['ignore', 'pipe', 'ignore'],
     });
     children.push(peer);

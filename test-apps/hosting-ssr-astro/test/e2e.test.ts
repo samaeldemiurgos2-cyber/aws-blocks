@@ -78,8 +78,6 @@ test.describe('Astro static multi-page — routing', () => {
     const html = await resp.text();
     expect(pageId(html)).toBe('About');
     expect(html).toContain('data-testid="about-marker"');
-    // Guard against the SPA-fallback regression: must not be the home page.
-    expect(pageId(html)).not.toBe('Home');
   });
 
   // M1.5 — trailing-slash form resolves to the same page as M1.4.

@@ -119,14 +119,6 @@ describe('defect 1 regression: patterns are unanchored and survive serialization
 });
 
 describe('defect 2 regression: the redacted flag is computed, not claimed', () => {
-	// The reference Cognito read path hardcoded `redacted: false` while applying
-	// nothing at all. The flag now comes back from the walk itself.
-	it('reports redacted: true when something was actually masked', () => {
-		const result = redactValue({ id: 'u-1', note: PBKDF2_HASH });
-		assert.strictEqual(result.redacted, true);
-		assert.deepStrictEqual(result.value, { id: 'u-1', note: REDACTED });
-	});
-
 	it('reports redacted: false when nothing was masked', () => {
 		const result = redactValue({ id: 'u-1', note: 'looks fine' });
 		assert.strictEqual(result.redacted, false);

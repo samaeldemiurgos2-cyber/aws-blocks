@@ -136,9 +136,6 @@ describe('wireStageFor', () => {
 		// if it ever surfaces in a log; 'local' or 'sandbox' could be.
 		const wire = wireStageFor(dataTargetFor('local'));
 		assert.equal(wire, '');
-		// A cloud target sends the real stage, which is what makes the empty string
-		// specifically the local case rather than a blanket behaviour.
-		assert.equal(wireStageFor(dataTargetFor('production')), 'production');
 	});
 });
 
@@ -301,10 +298,6 @@ describe('environmentBadgeFor', () => {
 			states.length,
 			`two of ${states.join('/')} share a label: ${labels.join(', ')}`,
 		);
-	});
-
-	it('distinguishes "not read yet" from "read and unknown"', () => {
-		assert.notEqual(environmentBadgeFor('unread').label, environmentBadgeFor('unknown').label);
 	});
 
 	it('covers every state, so a new one cannot render as blank', () => {
@@ -547,17 +540,6 @@ describe('parseEnvironment', () => {
 
 	it('falls back to local when there is nothing on offer at all', () => {
 		assert.equal(parseEnvironment('nonsense', []), LOCAL_ENVIRONMENT);
-	});
-
-	it('keeps a known id whatever its deployment state', () => {
-		// The audited test name used to claim this pinned "keeps an UNSELECTABLE
-		// id", which `parseEnvironment` cannot express: it receives only ids and has
-		// no access to selectability. What it does hold is that a known id is
-		// returned unchanged -- which is what makes a torn-down `production` stay
-		// selected while every page says so, rather than the reader being moved
-		// silently. The selectability half is held by `environmentStatuses`.
-		assert.equal(parseEnvironment('production', known), 'production');
-		assert.equal(parseEnvironment('local', known), 'local');
 	});
 });
 

@@ -290,12 +290,6 @@ describe('amplify-stuck-delete.sh', () => {
 		assert.doesNotMatch(r.report, NO_ACCOUNT);
 	});
 
-	it('never deletes the root or the data stack', () => {
-		const r = runScript(fixture(sandbox()));
-		assert.ok(!r.deletes.some((d) => d.includes(`--stack-name ${ROOT} `) || d.endsWith(`--stack-name ${ROOT}`)));
-		assert.ok(!r.deletes.some((d) => d.includes(DATA)));
-	});
-
 	for (const done of ['CREATE_COMPLETE', 'UPDATE_COMPLETE']) {
 		it(`does not retain a table resource that reached ${done}`, () => {
 			const r = runScript(

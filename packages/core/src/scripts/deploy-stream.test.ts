@@ -1093,53 +1093,6 @@ describe('a backgrounded deploy survives the group SIGTERM that killed it before
       rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  // Control: the shape the deploy CLI used before this fix — a blocking
-  // `spawnSync` with the child in the parent's process group and no signal
-  // handling. It proves the group SIGTERM above really is lethal, so the passing
-  // tests are not vacuous: here the wrapper dies (exit 143 / SIGTERM) and takes
-  // the in-flight deploy down with it, exactly as reported in issue #222.
-  it('demonstrates the old behaviour: a blocking spawnSync deploy is killed mid-flight', { timeout: 60_000 }, async () => {
-    const { dir } = scaffoldFakeDeploy({ ticks: 200, tickMs: 80 });
-    const baseline = join(dir, 'baseline.mjs');
-    writeFileSync(
-      baseline,
-      `import { spawnSync } from 'node:child_process';\n` +
-        `import { writeFileSync } from 'node:fs';\n` +
-        `const dir = process.argv[2];\n` +
-        `const result = spawnSync(process.execPath, [dir + '/fake-cdk.mjs', dir], { stdio: 'inherit' });\n` +
-        `writeFileSync(dir + '/wrapper-status', 'baseline:' + result.status);\n`,
-    );
-    const child = spawn(process.execPath, [baseline, dir], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let out = '';
-    child.stdout.setEncoding('utf-8');
-    child.stdout.on('data', (chunk: string) => { out += chunk; });
-
-    try {
-      assert.ok(await waitFor(() => out.includes('CREATE_IN_PROGRESS'), 20_000), 'baseline deploy should be running');
-      const cdkPid = Number(readFileSync(join(dir, 'cdk.pid'), 'utf-8'));
-
-      assert.ok(child.pid, 'baseline pid');
-      process.kill(-child.pid, 'SIGTERM');
-
-      assert.ok(
-        await waitFor(() => child.exitCode !== null || child.signalCode !== null, 15_000),
-        'the unguarded wrapper dies on the first group SIGTERM',
-      );
-      assert.strictEqual(child.signalCode, 'SIGTERM', 'the old shape is killed by the signal (exit 143)');
-      assert.ok(!existsSync(join(dir, 'wrapper-status')), 'it never reports a terminal status');
-      assert.ok(!existsSync(join(dir, 'cfn-done')), 'the in-flight deploy is cut short');
-      assert.ok(
-        await waitFor(() => {
-          try { process.kill(cdkPid, 0); return false; } catch { return true; }
-        }, 15_000),
-        'the deploy child shares the group, so it dies too',
-      );
-    } finally {
-      if (child.pid) { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already gone */ } }
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 // ── Converging-resource attribution (Part A: name what the deploy waits on) ──

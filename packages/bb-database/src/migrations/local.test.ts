@@ -10,7 +10,7 @@ import { migrations } from '../test-support/fixtures.js';
 import { installLocalTestHooks } from '../test-support/lifecycle.js';
 import { prepareLocalSchema } from './local.js';
 
-const DATA_DIR = join(process.cwd(), '.bb-data', `local-schema-test-${process.pid}`);
+const DATA_DIR = join(process.cwd(), '.cdk-blocks/local/data', `local-schema-test-${process.pid}`);
 
 installLocalTestHooks({ mockDataPrefix: 'local-schema-test' });
 
