@@ -30,6 +30,7 @@ import { VIEWER_IP_JS } from './forwarded_headers.js';
 import { buildHostingPlan } from '../plan/hosting-plan.js';
 import { toTerseRows } from '../plan/route-table.js';
 import type { HostingPlan } from '../plan/types.js';
+import { SKEW_COOKIE, SKEW_COOKIE_HOST } from './skew_cookie.js';
 
 // The pure routing helpers moved to the service-agnostic plan layer (so every
 // front-door adapter shares one implementation). Re-export them here for
@@ -94,6 +95,12 @@ type BuildKvsInput = {
    * deploy would otherwise pin a visitor to a now-deleted build → 403).
    */
   skewEnabled?: boolean;
+  /**
+   * `skewProtection.hostPrefix`: the router reads and stamps the build pin
+   * as `__Host-dpl` instead of `__dpl` (KVS meta `skh`, read by both the
+   * request and the response function).
+   */
+  skewHostPrefix?: boolean;
   /**
    * Compute names that are Lambda@Edge route functions (OpenNext `runtime:
    * 'edge'` split bundles, e.g. `edge1`/`edge2`). Routes targeting these are
@@ -252,6 +259,8 @@ export const renderKvsEntries = (
     // cookie (a stale cookie from a previously-enabled deploy must not pin a
     // visitor to a now-deleted build).
     sk: policies.skewEnabled ? 1 : 0,
+    // skew pin named `__Host-dpl` (skewProtection.hostPrefix)? Omitted when off.
+    ...(policies.skewHostPrefix ? { skh: 1 } : {}),
     oS3: ORIGIN_ID.s3,
     oSrv: ORIGIN_ID.server,
     oImg: ORIGIN_ID.image,
@@ -368,6 +377,7 @@ export const buildKvsEntries = (input: BuildKvsInput): Record<string, string> =>
       hasImage: input.hasImage,
       wwwRedirect: input.wwwRedirect,
       skewEnabled: input.skewEnabled,
+      skewHostPrefix: input.skewHostPrefix,
       edgeTargets: input.edgeTargets,
     }),
     {
@@ -775,7 +785,7 @@ ${
   // build-id: the valid __dpl skew cookie when skew protection is on, else meta.b (see JSDoc).
   var buildId = meta.b;
   if (meta.sk) {
-    var cookie = request.cookies['__dpl'];
+    var cookie = request.cookies[meta.skh ? '${SKEW_COOKIE_HOST}' : '${SKEW_COOKIE}'];
     if (cookie) { var v = cookie.value; if (/^[a-zA-Z0-9-]{1,64}$/.test(v)) { buildId = v; } }
   }
   if (meta.spa) {
@@ -859,6 +869,13 @@ export const generateEdgeBasePathStripCode = (basePath: string): string => {
  *      matching the request URI against the header table in KVS (the
  *      single-behavior replacement for per-pattern ResponseHeadersPolicies).
  *
+ * With `skewProtection.hostPrefix` (KVS meta `skh`) the pin is `__Host-dpl`
+ * and carries `Secure`, so a sibling subdomain can't plant it. The name is
+ * read from the same KVS meta as the request function's, not baked in at
+ * synth: the two functions deploy separately, and a toggle that reached one
+ * before the other would stamp a name the other doesn't read, leaving a stale
+ * pin in force. Through `meta.skh` the switch is a single KVS write.
+ *
  * @param skewMaxAge cookie Max-Age in seconds; 0 disables the cookie set.
  */
 export const generateKvsRouterResponseCode = (skewMaxAge: number): string => `import cf from 'cloudfront';
@@ -882,7 +899,7 @@ ${headerRowsJs('hrows', '    ')}
       ? `if (response.statusCode < 400) {
     var ct = response.headers['content-type'] ? response.headers['content-type'].value : '';
     if (ct.indexOf('text/html') >= 0 || (response.statusCode === 304 && request.uri.slice(-5) === '.html')) {
-      response.cookies['__dpl'] = { value: meta.b, attributes: 'Path=/; SameSite=Lax; Max-Age=${skewMaxAge}' };
+      response.cookies[meta.skh ? '${SKEW_COOKIE_HOST}' : '${SKEW_COOKIE}'] = { value: meta.b, attributes: (meta.skh ? 'Secure; ' : '') + 'Path=/; SameSite=Lax; Max-Age=${skewMaxAge}' };
     }
   }`
       : `// skew cookie disabled`

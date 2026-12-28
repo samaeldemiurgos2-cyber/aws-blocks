@@ -26,7 +26,7 @@
 import { createHmac } from 'node:crypto';
 import type { BlocksContext } from '@aws-cdk-blocks/core';
 import { constantTimeEquals } from '@aws-cdk-blocks/core/bb-utils';
-import { clearPendingAuthCookie, readPendingAuthCookie, setPendingAuthCookie } from '../cookies.js';
+import { type CookieMode, clearPendingAuthCookie, readPendingAuthCookie, setPendingAuthCookie } from '../cookies.js';
 
 /** Pending sign-in lifetime: 10 minutes (`AuthOIDC`'s). */
 export const PENDING_AUTH_TTL_SECONDS = 600;
@@ -112,10 +112,10 @@ export function writePendingAuth(
 	fullId: string,
 	payload: Omit<PendingAuth, 'exp'>,
 	secret: string,
-	crossDomain: boolean,
+	mode: CookieMode,
 ): void {
 	const full: PendingAuth = { ...payload, exp: Math.floor(Date.now() / 1000) + PENDING_AUTH_TTL_SECONDS };
-	setPendingAuthCookie(ctx, fullId, encodePendingAuth(full, secret), PENDING_AUTH_TTL_SECONDS, crossDomain);
+	setPendingAuthCookie(ctx, fullId, encodePendingAuth(full, secret), PENDING_AUTH_TTL_SECONDS, mode);
 }
 
 /**
@@ -136,17 +136,22 @@ export function pendingStateMatches(returned: string | null | undefined, pending
 }
 
 /** The verified, unexpired pending sign-in on this request, or `null`. */
-export function readPendingAuth(ctx: BlocksContext, fullId: string, secret: string): PendingAuth | null {
-	const raw = readPendingAuthCookie(ctx, fullId);
+export function readPendingAuth(
+	ctx: BlocksContext,
+	fullId: string,
+	secret: string,
+	mode: CookieMode,
+): PendingAuth | null {
+	const raw = readPendingAuthCookie(ctx, fullId, mode);
 	return raw ? decodePendingAuth(raw, secret) : null;
 }
 
 /** Whether the request carries a pending-sign-in cookie at all (valid or not). */
-export function hasPendingAuth(ctx: BlocksContext, fullId: string): boolean {
-	return readPendingAuthCookie(ctx, fullId) !== null;
+export function hasPendingAuth(ctx: BlocksContext, fullId: string, mode: CookieMode): boolean {
+	return readPendingAuthCookie(ctx, fullId, mode) !== null;
 }
 
 /** Clear the pending cookie (single use). */
-export function clearPendingAuth(ctx: BlocksContext, fullId: string, crossDomain: boolean): void {
-	clearPendingAuthCookie(ctx, fullId, crossDomain);
+export function clearPendingAuth(ctx: BlocksContext, fullId: string, mode: CookieMode): void {
+	clearPendingAuthCookie(ctx, fullId, mode);
 }

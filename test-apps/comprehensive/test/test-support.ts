@@ -150,7 +150,7 @@ export async function callRpc(method: string, params: unknown[]): Promise<{
 }
 
 /** An email + password `Auth` instance a suite can provision a user on. */
-export type ProvisionInstance = 'auth' | 'auth-same-origin' | 'auth-cross-domain';
+export type ProvisionInstance = 'auth' | 'auth-same-origin' | 'auth-cross-domain' | 'auth-host-prefix';
 
 /** Sign up and confirm with the code the mock hands to `codeDelivery` (local only). */
 async function signUpAndConfirm(api: typeof apiType, instance: ProvisionInstance, username: string, password: string) {

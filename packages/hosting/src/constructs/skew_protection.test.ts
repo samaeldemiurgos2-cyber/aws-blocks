@@ -668,7 +668,7 @@ void describe('Skew Protection — CdnConstruct Integration', () => {
       // cookie. Assert on the generated source ordering directly.
       const code = generateKvsRouterRequestCode();
       const redirectIdx = code.indexOf("getJson('d'");
-      const cookieIdx = code.indexOf("request.cookies['__dpl']");
+      const cookieIdx = code.indexOf("request.cookies[meta.skh ? '__Host-dpl' : '__dpl']");
       assert.ok(redirectIdx >= 0, 'request function must read redirect chunks');
       assert.ok(cookieIdx >= 0, 'request function must read the __dpl cookie');
       assert.ok(

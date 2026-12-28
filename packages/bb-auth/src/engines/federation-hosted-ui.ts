@@ -73,6 +73,7 @@ import { decodeTriggerRejection } from '../trigger-rejection.js';
 import type { SignInUrlOptions } from '../types.js';
 import { appBaseUrl, computeCallbackUrl, pkceChallenge } from './federation-direct.js';
 import { maskIdpCallbackError } from './idp-callback-error.js';
+import { type CookieMode, cookieModeOf } from '../cookies.js';
 import { clearPendingAuth, pendingStateMatches, readPendingAuth, writePendingAuth } from './pending-auth.js';
 import type {
 	BearerTokens,
@@ -251,15 +252,20 @@ export class HostedUiFederationEngine implements FederationEngine {
 				...(options.state !== undefined ? { appState: options.state } : {}),
 			},
 			await this.host.sessionSecret(),
-			this.crossDomain,
+			this.cookieMode,
 		);
 		return url.toString();
 	}
 
 	async completeSignIn(context: BlocksContext): Promise<FederatedIdentity> {
-		const pending = readPendingAuth(context, this.host.scope.fullId, await this.host.sessionSecret());
+		const pending = readPendingAuth(
+			context,
+			this.host.scope.fullId,
+			await this.host.sessionSecret(),
+			this.cookieMode,
+		);
 		// Single use, whatever happens next.
-		clearPendingAuth(context, this.host.scope.fullId, this.crossDomain);
+		clearPendingAuth(context, this.host.scope.fullId, this.cookieMode);
 		if (!pending) {
 			throw invalidCallback(
 				'the pending sign-in cookie is missing or expired. Start the sign-in again; if this repeats, the ' +
@@ -419,8 +425,9 @@ export class HostedUiFederationEngine implements FederationEngine {
 		return this.host.options.redirects?.signOutPath ?? DEFAULT_SIGN_OUT_PATH;
 	}
 
-	private get crossDomain(): boolean {
-		return this.host.options.session?.crossDomain ?? false;
+	/** `session.crossDomain` and `session.hostPrefix`, for the pending sign-in cookie. */
+	private get cookieMode(): CookieMode {
+		return cookieModeOf(this.host.options.session);
 	}
 
 	/**

@@ -395,6 +395,7 @@ const USERS = {
 const SESSION = {
 	ttlSeconds: 'value',
 	crossDomain: 'boolean',
+	hostPrefix: 'boolean',
 	freshAgeSeconds: 'value',
 	accessTokenValiditySeconds: 'value',
 	idTokenValiditySeconds: 'value',

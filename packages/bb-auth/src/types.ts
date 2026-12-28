@@ -1626,6 +1626,30 @@ export interface SessionOptions {
 	 */
 	crossDomain?: boolean;
 	/**
+	 * Name this block's cookies with the `__Host-` prefix: `__Host-auth_<id>`,
+	 * `__Host-autosignin_<id>` and `__Host-authpending_<id>`, written and read
+	 * under those names.
+	 *
+	 * A browser accepts a `__Host-` cookie only from the exact host, over HTTPS,
+	 * with `Path=/` and no `Domain`. So when apps are served at sibling addresses
+	 * under one registrable domain (`a.example.com`, `b.example.com`), a page on
+	 * one of them can't plant a cookie under these names for the others, as it
+	 * can with a plain name by setting `Domain=example.com`.
+	 *
+	 * Turning it on (or off) signs everyone out once and drops federated
+	 * sign-ins in progress: the block reads only the new names, because reading
+	 * the old ones as well would accept a planted cookie again.
+	 *
+	 * The prefix needs `Secure`, so it is left off where this block's cookies
+	 * aren't `Secure`: in local dev, and (without `crossDomain`) behind a front
+	 * door served over plain HTTP, such as a sandbox door without TLS or one with
+	 * `allowPlainHttp: true`. There the cookies keep their names without the
+	 * prefix and the block logs a warning once.
+	 *
+	 * @default false
+	 */
+	hostPrefix?: boolean;
+	/**
 	 * How recently the user must have signed in for
 	 * `requireAuth(context, { fresh: true })` to succeed, in seconds. Use it to
 	 * demand a recent sign-in before destructive actions without keeping a
@@ -2333,7 +2357,8 @@ export interface OidcClientDescriptor<P extends string = string> {
 	/** `<base>/exchange/refresh`: renews bearer tokens from `{ refreshToken }`. Served only with `allowBearerAuth`. */
 	refreshPath: string;
 	/**
-	 * The name of the session cookie `/exchange` sets for this block (`auth_<fullId>`). A native client that
+	 * The name of the session cookie `/exchange` sets for this block (`auth_<fullId>`, or `__Host-auth_<fullId>`
+	 * with `session.hostPrefix`; see `sessionCookieNameFor()`). A native client that
 	 * signs out locally after a failed sign-out removes only this cookie, so another block's session survives.
 	 * Always sent by this block; optional so a client reading an older backend's descriptor still works.
 	 */

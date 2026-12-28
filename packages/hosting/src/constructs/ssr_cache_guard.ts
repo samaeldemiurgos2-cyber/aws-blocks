@@ -74,6 +74,7 @@ import { HostingError } from '../hosting_error.js';
 import type { ComputeResource } from '../manifest/types.js';
 import { resolveHandlerModule } from './handler_module.js';
 import { type ForwardedHeadersTrust, generateForwardedHeadersCode } from './forwarded_headers.js';
+import { SKEW_COOKIE_NAMES } from './skew_cookie.js';
 
 /** The guard module's file name in the server bundle. */
 export const SSR_CACHE_GUARD_FILE = 'blocks_cache_guard.mjs';
@@ -102,7 +103,7 @@ const LAMBDA_TASK_ROOT = '/var/task';
 const SSR_CACHE_GUARD_RESERVED_COOKIES: readonly string[] = [
   '__prerender_bypass',
   '__next_preview_data',
-  '__dpl',
+  ...SKEW_COOKIE_NAMES,
 ];
 
 /** The `Cache-Control` value the guard writes. */

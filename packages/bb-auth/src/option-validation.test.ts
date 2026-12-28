@@ -841,6 +841,7 @@ describe('boolean options are type-checked, not only key-checked', () => {
 			(v) => ({ users: { deviceTracking: { deviceOnlyRememberedOnUserPrompt: v } } }),
 		],
 		['session.crossDomain', (v) => ({ session: { crossDomain: v } })],
+		['session.hostPrefix', (v) => ({ session: { hostPrefix: v } })],
 		['users.caseSensitive', (v) => ({ users: { caseSensitive: v } })],
 		['deletionProtection', (v) => ({ deletionProtection: v })],
 		['activityLog', (v) => ({ activityLog: v })],

@@ -334,6 +334,16 @@ own (with `crossRegionReferences: true` on both stacks, or by passing the ARN as
 a string) and pass its ARN as `waf: { enabled: true, webAclArn }`: an ARN is
 attached as is, from any region.
 
+- `skewProtection` keeps a returning visitor on the build their page came
+  from, through a build-pin cookie (`__dpl`) that the edge router sets on HTML
+  responses and reads on asset requests. `maxAge` (default 86400 seconds) is
+  how long a pin holds. `hostPrefix: true` names the pin `__Host-dpl` and sets
+  it with `Secure`, so when apps are served at sibling addresses under one
+  registrable domain, a page on one of them can't plant a pin for another (a
+  browser accepts a `__Host-` cookie only from the exact host, over HTTPS,
+  with `Path=/` and no `Domain`). Turning it on or off drops existing pins
+  once. On a custom door, `input.features.skewProtection.hostPrefix` tells the
+  door to do the same.
 - `geoRestriction.type` is `'allowlist'` or `'denylist'`. The legacy
   `'whitelist'` / `'blacklist'` mean the same. Any other value fails synth
   with `InvalidFrontDoorSettingError`.
@@ -1573,7 +1583,7 @@ are cached as its `Cache-Control` says. The guard sends
   it on every hit; or
 - the request carries `Authorization` (unless `'authorization'` is in
   `cacheKeyHeaders`) or a cookie whose name is not in the cache key (the Next.js
-  preview cookies, the skew-protection `__dpl` cookie and `cacheKeyCookies`),
+  preview cookies, the skew-protection `__dpl` / `__Host-dpl` cookie and `cacheKeyCookies`),
   and the response is shared-cacheable: `s-maxage`, `public`, `max-age` without
   `private`, a future `Expires`, no caching headers while `ssrDefaultTtl > 0`,
   or an error status CloudFront caches without caching headers (404, 414 and

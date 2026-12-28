@@ -1852,6 +1852,7 @@ export class HostingConstruct extends Construct {
         hasServer: Boolean(cfServerName),
         hasImage: this.computeFunctions.has('image-optimization'),
         skewEnabled: (f.skewProtection ?? { enabled: true }).enabled !== false,
+        skewHostPrefix: f.skewProtection?.hostPrefix === true,
         wwwRedirect: f.domain?.wwwRedirect,
       });
       this.doorInput = this.assembleDoorInput(cfPlan, manifest, props, resolved, cfServerName);

@@ -39,6 +39,8 @@ export type BuildHostingPlanInput = {
   wwwRedirect?: 'toApex' | 'toWww' | 'none';
   /** Whether cookie-based skew protection is enabled. */
   skewEnabled?: boolean;
+  /** Whether the skew build pin is named `__Host-dpl` (`skewProtection.hostPrefix`). */
+  skewHostPrefix?: boolean;
   /**
    * Compute names that are Lambda@Edge route functions (OpenNext `runtime:
    * 'edge'`). Excluded from the route table (they get a dedicated behavior).
@@ -116,6 +118,7 @@ export const buildHostingPlan = (input: BuildHostingPlanInput): HostingPlan => {
       hasServer,
       wwwRedirect: input.wwwRedirect,
       skewEnabled: input.skewEnabled === true,
+      ...(input.skewEnabled === true && input.skewHostPrefix === true ? { skewHostPrefix: true } : {}),
     },
     release: { buildId },
     ...(backend ? { backend } : {}),

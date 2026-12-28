@@ -1103,6 +1103,7 @@ export interface SessionOptions {
     accessTokenValiditySeconds?: number;
     crossDomain?: boolean;
     freshAgeSeconds?: number;
+    hostPrefix?: boolean;
     idTokenValiditySeconds?: number;
     refreshTokenRotation?: boolean;
     refreshTokenValiditySeconds?: number;

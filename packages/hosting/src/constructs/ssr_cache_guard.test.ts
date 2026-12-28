@@ -104,7 +104,7 @@ void describe('guardCacheControl', () => {
   });
 
   void it('leaves the response alone when the request carries only cache-key, preview and build-pin cookies', () => {
-    const cookies = ['bb_session', '__prerender_bypass', '__next_preview_data', '__dpl'];
+    const cookies = ['bb_session', '__prerender_bypass', '__next_preview_data', '__dpl', '__Host-dpl'];
     assert.equal(guard.guardCacheControl({ authorization: false, cookies }, shared), null);
   });
 

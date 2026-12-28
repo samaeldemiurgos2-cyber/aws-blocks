@@ -34,13 +34,15 @@ import { bearerTokenOf, poolBearerIdentity } from './bearer.js';
 import { bearerAuthEnabled, requiresUserPool } from './cdk/contract.js';
 import {
 	assertSessionCookieTransport,
+	type CookieMode,
 	clearAutoSignInCookie,
+	cookieModeOf,
 	clearSessionCookie,
 	decryptAutoSignInPayload,
 	encryptAutoSignInPayload,
 	readAutoSignInCookie,
 	readSessionCookie,
-	sessionCookieName,
+	sessionCookieNameFor,
 	setAutoSignInCookie,
 	setSessionCookie,
 	signSessionId,
@@ -438,7 +440,8 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	private readonly config: ResolvedAuthOptions;
 	private readonly sessions: SessionStore;
 	private readonly sessionTtlSeconds: number;
-	private readonly crossDomain: boolean;
+	/** `session.crossDomain` and `session.hostPrefix`, for every cookie this block writes and reads. */
+	private readonly cookieMode: CookieMode;
 	private readonly resolveSecret: () => Promise<string>;
 	private readonly native?: NativeEngine;
 	/** Verifies pool bearer access tokens; only with `allowBearerAuth` and a user pool. */
@@ -482,7 +485,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		// quiet `logger` is.
 		this.audit = config.audit === true ? new Logger(this, 'audit', { level: 'info' }) : config.audit || null;
 		this.sessionTtlSeconds = config.session?.ttlSeconds ?? DEFAULT_SESSION_TTL_SECONDS;
-		this.crossDomain = config.session?.crossDomain ?? false;
+		this.cookieMode = cookieModeOf(config.session);
 		this.sessions = new SessionStore(this, this.sessionTtlSeconds);
 		this.resolveSecret = layer.sessionSecret(this);
 		const groups = config.users?.groups;
@@ -688,8 +691,8 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	 * and the sign-out route answers `503` with `{ error, name }`.
 	 */
 	async signOut(context: BlocksContext, options?: SignOutOptions): Promise<void> {
-		const raw = readSessionCookie(context, this.fullId);
-		clearSessionCookie(context, this.fullId, this.crossDomain);
+		const raw = readSessionCookie(context, this.fullId, this.cookieMode);
+		clearSessionCookie(context, this.fullId, this.cookieMode);
 		if (!raw) return;
 		let secret: string;
 		try {
@@ -865,7 +868,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 			authorizeParamsBasePath: paths.authorizeParamsBase,
 			sessionPath: paths.session,
 			refreshPath: paths.refreshCompat,
-			sessionCookieName: sessionCookieName(this.fullId),
+			sessionCookieName: sessionCookieNameFor(this.fullId, this.cookieMode),
 		};
 		const { __blocks: _tag, ...fields } = descriptor;
 		return { ...fields, toJSON: () => descriptor };
@@ -1077,7 +1080,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 				},
 				await this.sessionSecret(),
 			);
-			setAutoSignInCookie(context, this.fullId, encrypted, AUTO_SIGN_IN_TTL_SECONDS, this.crossDomain);
+			setAutoSignInCookie(context, this.fullId, encrypted, AUTO_SIGN_IN_TTL_SECONDS, this.cookieMode);
 		}
 		return {
 			isSignUpComplete: outcome.userConfirmed,
@@ -1121,7 +1124,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		const [context]: [BlocksContext?] = ERROR_emailPassword_is_disabled_on_this_Auth_instance;
 		const native = this.nativeFor('confirmSignUp');
 		const secret = context ? await this.sessionSecret() : undefined;
-		const cookie = context ? readAutoSignInCookie(context, this.fullId) : null;
+		const cookie = context ? readAutoSignInCookie(context, this.fullId, this.cookieMode) : null;
 		const pending = cookie && secret ? decryptAutoSignInPayload(cookie, secret) : null;
 		const mine = pending && pending.username === username ? pending : null;
 		let bridgeSession: string | undefined;
@@ -1140,7 +1143,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 				{ ...mine, ...(session ? { cognitoSession: session } : {}) },
 				secret,
 			);
-			setAutoSignInCookie(context, this.fullId, updated, AUTO_SIGN_IN_TTL_SECONDS, this.crossDomain);
+			setAutoSignInCookie(context, this.fullId, updated, AUTO_SIGN_IN_TTL_SECONDS, this.cookieMode);
 			return { isSignUpComplete: true, nextStep: { signUpStep: 'COMPLETE_AUTO_SIGN_IN' } };
 		}
 		return { isSignUpComplete: true, nextStep: { signUpStep: 'DONE' } };
@@ -1242,7 +1245,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	): Promise<SignInResult<O>> {
 		void ERROR_emailPassword_is_disabled_on_this_Auth_instance;
 		this.nativeFor('autoSignIn');
-		const cookie = readAutoSignInCookie(context, this.fullId);
+		const cookie = readAutoSignInCookie(context, this.fullId, this.cookieMode);
 		if (!cookie) {
 			throw new ApiError('No sign-up is pending on this browser. Sign in with your password.', 401, {
 				name: AuthErrors.NotAuthenticated,
@@ -1251,7 +1254,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		const payload = decryptAutoSignInPayload(cookie, await this.sessionSecret());
 		// Always clear: the cookie holds an encrypted password, and a failed
 		// redeem must fall back to a normal sign-in with no shortcut.
-		clearAutoSignInCookie(context, this.fullId, this.crossDomain);
+		clearAutoSignInCookie(context, this.fullId, this.cookieMode);
 		if (!payload) {
 			throw new ApiError('The pending sign-up expired. Sign in with your password.', 401, {
 				name: AuthErrors.NotAuthenticated,
@@ -1457,7 +1460,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		const account = this.accountOf(session, 'pool');
 		await this.onAccount(account, context, (n, t) => n.deleteUser(t));
 		await this.sessions.delete(account.sessionId);
-		clearSessionCookie(context, this.fullId, this.crossDomain);
+		clearSessionCookie(context, this.fullId, this.cookieMode);
 		this.auditEvent({
 			event: 'auth.sessions.revoked',
 			provider: session.identity.signInProvider,
@@ -1995,7 +1998,8 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		const user = await this.issueSession(context, { ...outcome.tokens });
 		// A completed sign-in consumes any pending auto-sign-in bridge (it holds
 		// an encrypted password); the clear survives the session cookie.
-		if (readAutoSignInCookie(context, this.fullId)) clearAutoSignInCookie(context, this.fullId, this.crossDomain);
+		if (readAutoSignInCookie(context, this.fullId, this.cookieMode))
+			clearAutoSignInCookie(context, this.fullId, this.cookieMode);
 		return { status: 'signedIn', user };
 	}
 
@@ -2047,7 +2051,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	): Promise<AuthenticatedUser<O>> {
 		const identity = identityOf(record);
 		try {
-			assertSessionCookieTransport(context, this.crossDomain);
+			assertSessionCookieTransport(context, this.cookieMode.crossDomain);
 		} catch (e) {
 			await this.revokeUpstream(record, context, false).catch(() => undefined);
 			this.auditEvent({
@@ -2089,7 +2093,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 			this.fullId,
 			signSessionId(sessionId, await this.sessionSecret()),
 			this.sessionTtlSeconds,
-			this.crossDomain,
+			this.cookieMode,
 		);
 		const user = this.toUser(identity);
 		if (this.config.onSignIn) {
@@ -2097,7 +2101,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 				await this.config.onSignIn(user, context);
 			} catch (e) {
 				await this.sessions.delete(sessionId);
-				clearSessionCookie(context, this.fullId, this.crossDomain);
+				clearSessionCookie(context, this.fullId, this.cookieMode);
 				const mapped = this.mapError(e);
 				this.auditEvent({
 					event: 'auth.signin.failed',
@@ -2204,22 +2208,22 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	 * refresh failure — never for anything the client sent.
 	 */
 	private async resolveSession(context: BlocksContext, forceRefresh: boolean): Promise<ResolvedSession | null> {
-		const raw = readSessionCookie(context, this.fullId);
+		const raw = readSessionCookie(context, this.fullId, this.cookieMode);
 		if (!raw) return null;
 		const sessionId = verifySessionId(raw, await this.sessionSecret());
 		if (!sessionId) {
-			clearSessionCookie(context, this.fullId, this.crossDomain);
+			clearSessionCookie(context, this.fullId, this.cookieMode);
 			return null;
 		}
 		const read = await this.sessions.read(sessionId);
 		if (!read) {
-			clearSessionCookie(context, this.fullId, this.crossDomain);
+			clearSessionCookie(context, this.fullId, this.cookieMode);
 			return null;
 		}
 		const { record, row } = read;
 		if (await this.sessions.isRevoked(record)) {
 			await this.sessions.delete(sessionId);
-			clearSessionCookie(context, this.fullId, this.crossDomain);
+			clearSessionCookie(context, this.fullId, this.cookieMode);
 			return null;
 		}
 		const identity = identityOf(record);
@@ -2232,7 +2236,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		if (verifiedRow && !this.verifiedProviders.has(record.provider)) return null;
 		if (signedInBeforeCutoff) {
 			await this.sessions.delete(sessionId);
-			clearSessionCookie(context, this.fullId, this.crossDomain);
+			clearSessionCookie(context, this.fullId, this.cookieMode);
 			return null;
 		}
 		if (identity.expiresAt > Date.now() && (!forceRefresh || verifiedRow)) return { sessionId, record, identity };
@@ -2250,7 +2254,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		if (!refreshed) {
 			// Rejected: end the session, unless a concurrent request replaced it first.
 			if (await this.sessions.deleteIfUnchanged(sessionId, row)) {
-				clearSessionCookie(context, this.fullId, this.crossDomain);
+				clearSessionCookie(context, this.fullId, this.cookieMode);
 				return null;
 			}
 			return this.sessionAfterLostWrite(context, sessionId);
@@ -2267,7 +2271,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 			this.fullId,
 			signSessionId(sessionId, await this.sessionSecret()),
 			this.sessionTtlSeconds,
-			this.crossDomain,
+			this.cookieMode,
 		);
 		return { sessionId, record: refreshed, identity: identityOf(refreshed) };
 	}
@@ -2282,7 +2286,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	private async sessionAfterLostWrite(context: BlocksContext, sessionId: string): Promise<ResolvedSession | null> {
 		const current = await this.sessions.lookup(sessionId);
 		if (!current) {
-			clearSessionCookie(context, this.fullId, this.crossDomain);
+			clearSessionCookie(context, this.fullId, this.cookieMode);
 			return null;
 		}
 		const identity = identityOf(current);
@@ -2628,7 +2632,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		} catch (e) {
 			if (isBlocksError(e, AuthErrors.UserNotFound)) {
 				await this.sessions.delete(account.sessionId);
-				clearSessionCookie(context, this.fullId, this.crossDomain);
+				clearSessionCookie(context, this.fullId, this.cookieMode);
 				throw notAuthenticated();
 			}
 			throw this.mapError(e);

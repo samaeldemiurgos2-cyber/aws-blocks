@@ -71,6 +71,7 @@ import {
 	type Scope,
 } from '@aws-cdk-blocks/core';
 import { bearerAuthEnabled } from './cdk/contract.js';
+import { cookieModeOf } from './cookies.js';
 import { clearPendingAuth, hasPendingAuth, readPendingAuth } from './engines/pending-auth.js';
 import type {
 	CodeExchangeInput,
@@ -160,7 +161,10 @@ export function federationRoutePaths(options: ResolvedAuthOptions): FederationRo
 		['callbackPath', redirects.callbackPath],
 		['signOutPath', redirects.signOutPath],
 	] as const) {
-		if (value !== undefined && (typeof value !== 'string' || !canonicalBlocksPath(value).startsWith(`${BLOCKS_AUTH_PREFIX}/`))) {
+		if (
+			value !== undefined &&
+			(typeof value !== 'string' || !canonicalBlocksPath(value).startsWith(`${BLOCKS_AUTH_PREFIX}/`))
+		) {
 			throw new Error(
 				`Auth: redirects.${key} must be a path under '${BLOCKS_AUTH_PREFIX}/' (e.g. '${BLOCKS_AUTH_PREFIX}/callback'), ` +
 					`got ${JSON.stringify(value)}. Auth routes live under the reserved namespace so a deployed CloudFront app proxies them.`,
@@ -330,7 +334,7 @@ function relayRedirect(relay: string, params: Record<string, string>): string {
  * @internal
  */
 async function dispatchCallback(host: FederationRouteHost, ctx: BlocksContext): Promise<CallbackResult> {
-	const pending = hasPendingAuth(ctx, host.scope.fullId);
+	const pending = hasPendingAuth(ctx, host.scope.fullId, cookieModeOf(host.options.session));
 	const params = ctx.request.url.searchParams;
 	const stateParam = params.get('state');
 	if (!stateParam) {
@@ -516,7 +520,7 @@ export function mountFederationRoutes(host: FederationRouteHost): void {
 function mountRoutes(host: FederationRouteHost, paths: FederationRoutePaths): void {
 	const postSignIn = paths.postSignIn;
 	const postSignOut = paths.postSignOut;
-	const crossDomain = host.options.session?.crossDomain ?? false;
+	const cookieMode = cookieModeOf(host.options.session);
 	const byId = new Map(host.providers.map((p) => [p.provider.id, p]));
 	const scope = host.scope;
 
@@ -571,9 +575,9 @@ function mountRoutes(host: FederationRouteHost, paths: FederationRoutePaths): vo
 					break;
 			}
 			try {
-				const pending = readPendingAuth(ctx, scope.fullId, await host.sessionSecret());
+				const pending = readPendingAuth(ctx, scope.fullId, await host.sessionSecret(), cookieMode);
 				if (!pending || !byId.has(pending.provider)) {
-					clearPendingAuth(ctx, scope.fullId, crossDomain);
+					clearPendingAuth(ctx, scope.fullId, cookieMode);
 					throw new ApiError(
 						'Invalid sign-in callback: the pending sign-in cookie is missing or expired. Start the sign-in again.',
 						400,
@@ -618,7 +622,7 @@ function mountRoutes(host: FederationRouteHost, paths: FederationRoutePaths): vo
 				// is told (503), so it can tell the user; see `AuthErrors.SignOutIncomplete`.
 				if (e instanceof ApiError && e.name === AuthErrors.SignOutIncomplete) incomplete = e;
 			}
-			clearPendingAuth(ctx, scope.fullId, crossDomain);
+			clearPendingAuth(ctx, scope.fullId, cookieMode);
 			if (incomplete && !isFormNavigation(ctx)) {
 				sendJson(ctx, incomplete.status, { error: incomplete.message, name: incomplete.name });
 				return;

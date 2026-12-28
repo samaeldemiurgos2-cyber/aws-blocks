@@ -5,10 +5,11 @@
 
 import assert from 'node:assert';
 import { describe, test } from 'node:test';
-import { S3Client } from '@aws-sdk/client-s3';
 import { _resetConfigCache, isBlocksError, preloadConfig } from '@aws-cdk-blocks/core';
+import { S3Client } from '@aws-sdk/client-s3';
 import {
 	assertSessionCookieTransport,
+	type CookieMode,
 	clearAutoSignInCookie,
 	clearPendingAuthCookie,
 	clearSessionCookie,
@@ -25,6 +26,9 @@ import {
 } from './cookies.js';
 import { AuthErrors } from './errors.js';
 import { makeContext } from './test-helpers.js';
+
+/** Neither `crossDomain` nor `hostPrefix`: the plain names and the same-origin recipe. */
+const PLAIN: CookieMode = { crossDomain: false, hostPrefix: false };
 
 describe('session id signing', () => {
 	test('round-trips, and rejects tampering, other secrets and foreign formats', () => {
@@ -44,31 +48,31 @@ describe('readSessionCookie (anchored, escaped)', () => {
 	const name = sessionCookieName('app-auth');
 	test('reads the exact cookie only', () => {
 		assert.strictEqual(name, 'auth_app-auth');
-		assert.strictEqual(readSessionCookie(makeContext(`${name}=v1`), 'app-auth'), 'v1');
-		assert.strictEqual(readSessionCookie(makeContext(`a=1; ${name}=v1; b=2`), 'app-auth'), 'v1');
-		assert.strictEqual(readSessionCookie(makeContext(`a=1;${name}=v1`), 'app-auth'), 'v1');
+		assert.strictEqual(readSessionCookie(makeContext(`${name}=v1`), 'app-auth', PLAIN), 'v1');
+		assert.strictEqual(readSessionCookie(makeContext(`a=1; ${name}=v1; b=2`), 'app-auth', PLAIN), 'v1');
+		assert.strictEqual(readSessionCookie(makeContext(`a=1;${name}=v1`), 'app-auth', PLAIN), 'v1');
 		// A lookalike earlier in the header must not shadow the real cookie (#1253).
-		assert.strictEqual(readSessionCookie(makeContext(`x${name}=evil; ${name}=v1`), 'app-auth'), 'v1');
+		assert.strictEqual(readSessionCookie(makeContext(`x${name}=evil; ${name}=v1`), 'app-auth', PLAIN), 'v1');
 		for (const sibling of [`my_${name}=v`, `x${name}=v`, `${name}x=v`, `${name}_old=v`]) {
-			assert.strictEqual(readSessionCookie(makeContext(sibling), 'app-auth'), null, sibling);
+			assert.strictEqual(readSessionCookie(makeContext(sibling), 'app-auth', PLAIN), null, sibling);
 		}
-		assert.strictEqual(readSessionCookie(makeContext(`${name}=`), 'app-auth'), null, 'empty value');
-		assert.strictEqual(readSessionCookie(makeContext(), 'app-auth'), null);
+		assert.strictEqual(readSessionCookie(makeContext(`${name}=`), 'app-auth', PLAIN), null, 'empty value');
+		assert.strictEqual(readSessionCookie(makeContext(), 'app-auth', PLAIN), null);
 	});
 
 	test('regex metacharacters in fullId are literal', () => {
-		assert.strictEqual(readSessionCookie(makeContext('auth_myXapp=v'), 'my.app'), null);
-		assert.strictEqual(readSessionCookie(makeContext('auth_my.app=v'), 'my.app'), 'v');
-		assert.strictEqual(readSessionCookie(makeContext('auth_a+b=v'), 'a+b'), 'v');
+		assert.strictEqual(readSessionCookie(makeContext('auth_myXapp=v'), 'my.app', PLAIN), null);
+		assert.strictEqual(readSessionCookie(makeContext('auth_my.app=v'), 'my.app', PLAIN), 'v');
+		assert.strictEqual(readSessionCookie(makeContext('auth_a+b=v'), 'a+b', PLAIN), 'v');
 	});
 });
 
 describe('Set-Cookie writing', () => {
 	test('session set/clear keep other cookies on the same response, newest line per name wins', () => {
 		const ctx = makeContext(undefined, 'app.example.com');
-		clearAutoSignInCookie(ctx, 'app-auth');
-		setSessionCookie(ctx, 'app-auth', 'sid.sig', 100);
-		setSessionCookie(ctx, 'app-auth', 'sid2.sig', 100);
+		clearAutoSignInCookie(ctx, 'app-auth', PLAIN);
+		setSessionCookie(ctx, 'app-auth', 'sid.sig', 100, PLAIN);
+		setSessionCookie(ctx, 'app-auth', 'sid2.sig', 100, PLAIN);
 		const lines = ctx.response.headers.getSetCookie();
 		assert.strictEqual(lines.length, 2);
 		assert.ok(lines.some((l) => l.startsWith('autosignin_app-auth=;') && l.includes('Max-Age=0')));
@@ -79,7 +83,7 @@ describe('Set-Cookie writing', () => {
 
 	test('clear is a Max-Age=0 clearing cookie (forwarded on error responses)', () => {
 		const ctx = makeContext();
-		clearSessionCookie(ctx, 'app-auth');
+		clearSessionCookie(ctx, 'app-auth', PLAIN);
 		assert.deepStrictEqual(ctx.response.headers.getSetCookie(), [
 			'auth_app-auth=; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=0',
 		]);
@@ -87,13 +91,13 @@ describe('Set-Cookie writing', () => {
 
 	test('loopback drops Secure; crossDomain uses SameSite=None; Secure; Partitioned', () => {
 		const local = makeContext(undefined, 'localhost:3000');
-		setSessionCookie(local, 'a', 'v.s', 1);
+		setSessionCookie(local, 'a', 'v.s', 1, PLAIN);
 		assert.strictEqual(
 			local.response.headers.getSetCookie()[0],
 			'auth_a=v.s; HttpOnly; SameSite=Lax; Path=/; Max-Age=1',
 		);
 		const cross = makeContext(undefined, 'api.example.com');
-		setSessionCookie(cross, 'a', 'v.s', 1, true);
+		setSessionCookie(cross, 'a', 'v.s', 1, { crossDomain: true, hostPrefix: false });
 		assert.match(cross.response.headers.getSetCookie()[0] ?? '', /SameSite=None; Secure; Partitioned/);
 	});
 });
@@ -119,12 +123,12 @@ describe('on deployed compute a loopback Origin / Host cannot drop Secure (deplo
 		const set = makeContext(undefined, 'localhost:3000');
 		const clear = makeContext(undefined, 'localhost:3000');
 		if (origin) for (const ctx of [set, clear]) ctx.request.headers.set('origin', origin);
-		setSessionCookie(set, 'app-auth', 'sid.sig', 100, crossDomain);
-		setAutoSignInCookie(set, 'app-auth', 'bridge', 60, crossDomain);
-		setPendingAuthCookie(set, 'app-auth', 'pending', 60, crossDomain);
-		clearSessionCookie(clear, 'app-auth', crossDomain);
-		clearAutoSignInCookie(clear, 'app-auth', crossDomain);
-		clearPendingAuthCookie(clear, 'app-auth', crossDomain);
+		setSessionCookie(set, 'app-auth', 'sid.sig', 100, { crossDomain, hostPrefix: false });
+		setAutoSignInCookie(set, 'app-auth', 'bridge', 60, { crossDomain, hostPrefix: false });
+		setPendingAuthCookie(set, 'app-auth', 'pending', 60, { crossDomain, hostPrefix: false });
+		clearSessionCookie(clear, 'app-auth', { crossDomain, hostPrefix: false });
+		clearAutoSignInCookie(clear, 'app-auth', { crossDomain, hostPrefix: false });
+		clearPendingAuthCookie(clear, 'app-auth', { crossDomain, hostPrefix: false });
 		return [...set.response.headers.getSetCookie(), ...clear.response.headers.getSetCookie()];
 	}
 	const loopbackOrigins = [undefined, 'http://localhost:3000', 'http://127.0.0.1:8080', 'http://[::1]:3000'];
@@ -189,9 +193,9 @@ describe('a front door served over plain HTTP (BLOCKS_PUBLIC_ORIGIN=http://…)'
 	/** Every cookie this block sets, on one non-loopback request. */
 	function everyCookie(): string[] {
 		const ctx = makeContext(undefined, 'app.example.com');
-		setSessionCookie(ctx, 'app-auth', 'sid.sig', 100);
-		setAutoSignInCookie(ctx, 'app-auth', 'bridge', 60);
-		setPendingAuthCookie(ctx, 'app-auth', 'pending', 60);
+		setSessionCookie(ctx, 'app-auth', 'sid.sig', 100, PLAIN);
+		setAutoSignInCookie(ctx, 'app-auth', 'bridge', 60, PLAIN);
+		setPendingAuthCookie(ctx, 'app-auth', 'pending', 60, PLAIN);
 		return ctx.response.headers.getSetCookie();
 	}
 
@@ -212,15 +216,15 @@ describe('a front door served over plain HTTP (BLOCKS_PUBLIC_ORIGIN=http://…)'
 			withPublicOrigin('http://my-alb-123.us-east-1.elb.amazonaws.com', () => {
 				const ctx = makeContext(undefined, 'app.example.com');
 				const refused = (e: unknown) => isBlocksError(e, AuthErrors.InsecureTransport);
-				assert.throws(() => setSessionCookie(ctx, 'app-auth', 'sid.sig', 100), refused);
-				assert.throws(() => setAutoSignInCookie(ctx, 'app-auth', 'bridge', 60), refused);
-				assert.throws(() => setPendingAuthCookie(ctx, 'app-auth', 'pending', 60), refused);
+				assert.throws(() => setSessionCookie(ctx, 'app-auth', 'sid.sig', 100, PLAIN), refused);
+				assert.throws(() => setAutoSignInCookie(ctx, 'app-auth', 'bridge', 60, PLAIN), refused);
+				assert.throws(() => setPendingAuthCookie(ctx, 'app-auth', 'pending', 60, PLAIN), refused);
 				assert.deepStrictEqual(ctx.response.headers.getSetCookie(), [], 'no Set-Cookie line was written');
 				assert.throws(() => assertSessionCookieTransport(ctx, false), refused, 'the pre-check refuses too');
 				// A clearing cookie (Max-Age=0) carries no value, so it is still written, without Secure.
-				clearSessionCookie(ctx, 'app-auth');
-				clearAutoSignInCookie(ctx, 'app-auth');
-				clearPendingAuthCookie(ctx, 'app-auth');
+				clearSessionCookie(ctx, 'app-auth', PLAIN);
+				clearAutoSignInCookie(ctx, 'app-auth', PLAIN);
+				clearPendingAuthCookie(ctx, 'app-auth', PLAIN);
 				const cleared = ctx.response.headers.getSetCookie();
 				assert.strictEqual(cleared.length, 3);
 				for (const line of cleared) {
@@ -228,7 +232,7 @@ describe('a front door served over plain HTTP (BLOCKS_PUBLIC_ORIGIN=http://…)'
 				}
 				// A cross-domain cookie is set by the API's own (HTTPS) response: still issued, Secure.
 				const cross = makeContext(undefined, 'api.example.com');
-				setSessionCookie(cross, 'a', 'v.s', 1, true);
+				setSessionCookie(cross, 'a', 'v.s', 1, { crossDomain: true, hostPrefix: false });
 				assert.match(cross.response.headers.getSetCookie()[0] ?? '', /SameSite=None; Secure; Partitioned/);
 			}),
 		);
@@ -244,13 +248,22 @@ describe('a front door served over plain HTTP (BLOCKS_PUBLIC_ORIGIN=http://…)'
 						assert.ok(!/;\s*Secure/.test(line), line);
 						assert.match(line, /SameSite=Lax/);
 					}
-					assert.doesNotThrow(() => assertSessionCookieTransport(makeContext(undefined, 'app.example.com'), false));
+					assert.doesNotThrow(() =>
+						assertSessionCookieTransport(makeContext(undefined, 'app.example.com'), false),
+					);
 				});
 				// Any other value fails closed.
 				for (const value of ['false', 'TRUE', '1', '']) {
 					withAllowPlainHttp(value, () =>
 						assert.throws(
-							() => setSessionCookie(makeContext(undefined, 'app.example.com'), 'app-auth', 'sid.sig', 100),
+							() =>
+								setSessionCookie(
+									makeContext(undefined, 'app.example.com'),
+									'app-auth',
+									'sid.sig',
+									100,
+									PLAIN,
+								),
 							(e: unknown) => isBlocksError(e, AuthErrors.InsecureTransport),
 							value,
 						),
@@ -261,7 +274,12 @@ describe('a front door served over plain HTTP (BLOCKS_PUBLIC_ORIGIN=http://…)'
 	});
 
 	test('on deployed compute, only the loaded config entry BLOCKS_ALLOW_PLAIN_HTTP=true opts out (an env var does not)', async (t) => {
-		const keys = ['BLOCKS_CONFIG_BUCKET', 'BLOCKS_CONFIG_KEY', 'BLOCKS_DEPLOYMENT_TYPE', 'BLOCKS_ALLOW_PLAIN_HTTP'] as const;
+		const keys = [
+			'BLOCKS_CONFIG_BUCKET',
+			'BLOCKS_CONFIG_KEY',
+			'BLOCKS_DEPLOYMENT_TYPE',
+			'BLOCKS_ALLOW_PLAIN_HTTP',
+		] as const;
 		const previous = keys.map((k) => process.env[k]);
 		const load = async (config: Record<string, string>) => {
 			_resetConfigCache();
@@ -271,7 +289,8 @@ describe('a front door served over plain HTTP (BLOCKS_PUBLIC_ORIGIN=http://…)'
 			await preloadConfig();
 			t.mock.restoreAll();
 		};
-		const issue = () => setSessionCookie(makeContext(undefined, 'app.example.com'), 'app-auth', 'sid.sig', 100);
+		const issue = () =>
+			setSessionCookie(makeContext(undefined, 'app.example.com'), 'app-auth', 'sid.sig', 100, PLAIN);
 		const refused = (e: unknown) => isBlocksError(e, AuthErrors.InsecureTransport);
 		process.env.BLOCKS_CONFIG_BUCKET = 'config-bucket';
 		process.env.BLOCKS_CONFIG_KEY = 'config.json';
@@ -297,18 +316,20 @@ describe('a front door served over plain HTTP (BLOCKS_PUBLIC_ORIGIN=http://…)'
 	});
 
 	test('in a sandbox, every cookie drops Secure: a browser discards a Secure cookie set over HTTP (an ALB without TLS)', () => {
-		withDeploymentType('sandbox', () => withPublicOrigin('http://my-alb-123.us-east-1.elb.amazonaws.com', () => {
-			const lines = everyCookie();
-			assert.strictEqual(lines.length, 3);
-			for (const line of lines) {
-				assert.ok(!/;\s*Secure/.test(line), line);
-				assert.match(line, /SameSite=Lax/);
-			}
-			// A cross-domain cookie is set by the API's own (HTTPS) response: it keeps Secure.
-			const cross = makeContext(undefined, 'api.example.com');
-			setSessionCookie(cross, 'a', 'v.s', 1, true);
-			assert.match(cross.response.headers.getSetCookie()[0] ?? '', /SameSite=None; Secure; Partitioned/);
-		}));
+		withDeploymentType('sandbox', () =>
+			withPublicOrigin('http://my-alb-123.us-east-1.elb.amazonaws.com', () => {
+				const lines = everyCookie();
+				assert.strictEqual(lines.length, 3);
+				for (const line of lines) {
+					assert.ok(!/;\s*Secure/.test(line), line);
+					assert.match(line, /SameSite=Lax/);
+				}
+				// A cross-domain cookie is set by the API's own (HTTPS) response: it keeps Secure.
+				const cross = makeContext(undefined, 'api.example.com');
+				setSessionCookie(cross, 'a', 'v.s', 1, { crossDomain: true, hostPrefix: false });
+				assert.match(cross.response.headers.getSetCookie()[0] ?? '', /SameSite=None; Secure; Partitioned/);
+			}),
+		);
 	});
 
 	test('an https:// front door, or none set, keeps Secure on every cookie', () => {
@@ -333,9 +354,9 @@ describe('auto-sign-in bridge', () => {
 
 	test('set / read / clear', () => {
 		const ctx = makeContext('autosignin_app-auth=enc');
-		assert.strictEqual(readAutoSignInCookie(ctx, 'app-auth'), 'enc');
-		setAutoSignInCookie(ctx, 'app-auth', 'enc2', 900);
-		clearAutoSignInCookie(ctx, 'app-auth');
+		assert.strictEqual(readAutoSignInCookie(ctx, 'app-auth', PLAIN), 'enc');
+		setAutoSignInCookie(ctx, 'app-auth', 'enc2', 900, PLAIN);
+		clearAutoSignInCookie(ctx, 'app-auth', PLAIN);
 		assert.deepStrictEqual(ctx.response.headers.getSetCookie(), [
 			'autosignin_app-auth=; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=0',
 		]);

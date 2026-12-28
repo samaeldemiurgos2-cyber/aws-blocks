@@ -234,8 +234,11 @@ export type DoorFeatures = {
    * the door always receives these two.
    */
   readonly geoRestriction?: { readonly type: 'allowlist' | 'denylist'; readonly countries: readonly string[] };
-  /** Skew protection: keep a visitor on one build for `maxAge` seconds. */
-  readonly skewProtection?: { readonly enabled: true; readonly maxAge: number };
+  /**
+   * Skew protection: keep a visitor on one build for `maxAge` seconds. With
+   * `hostPrefix`, name the build-pin cookie `__Host-dpl` and set it `Secure`.
+   */
+  readonly skewProtection?: { readonly enabled: true; readonly maxAge: number; readonly hostPrefix?: true };
 };
 
 /**

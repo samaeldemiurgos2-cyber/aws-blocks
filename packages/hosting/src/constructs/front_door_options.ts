@@ -598,7 +598,7 @@ const SETTING_KEYS: Readonly<Partial<Record<FrontDoorSettingName, readonly strin
   waf: ['enabled', 'rateLimit', 'webAclArn'],
   logging: ['enabled', 'retentionDays', 'version', 'partitioning', 'format'],
   monitoring: ['enabled', 'subscriptions'],
-  skewProtection: ['enabled', 'maxAge'],
+  skewProtection: ['enabled', 'maxAge', 'hostPrefix'],
   geoRestriction: ['type', 'countries'],
   serverOrigin: ['accessLogging', 'logRetention', 'verifySecretRotation', 'acceptLegacyVerifyHeader'],
 };

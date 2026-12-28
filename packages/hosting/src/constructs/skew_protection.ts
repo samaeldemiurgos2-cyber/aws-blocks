@@ -8,6 +8,7 @@ import {
   validateRedirects,
 } from '../defaults.js';
 import { HostingError } from '../hosting_error.js';
+import { SKEW_COOKIE } from './skew_cookie.js';
 
 /**
  * Configuration for cookie-based skew protection.
@@ -24,13 +25,29 @@ export type SkewProtectionConfig = {
    * @default 86400 (24 hours)
    */
   maxAge?: number;
+  /**
+   * Name the build-pin cookie `__Host-dpl` (instead of `__dpl`) and set it
+   * with `Secure`; the router reads it under that name only.
+   *
+   * A browser accepts a `__Host-` cookie only from the exact host, over HTTPS,
+   * with `Path=/` and no `Domain`. So when apps are served at sibling
+   * addresses under one registrable domain, a page on one of them can't plant
+   * a pin that keeps visitors of another on an older build. Every CloudFront
+   * door redirects to HTTPS, so the cookie is always `Secure` there.
+   *
+   * Turning it on (or off) drops existing pins once: a visitor's next HTML
+   * page pins them again under the new name.
+   *
+   * @default false
+   */
+  hostPrefix?: boolean;
 };
 
 /** Default cookie max-age in seconds (24 hours). */
 const DEFAULT_MAX_AGE = 86400;
 
 /** Cookie name used to pin a user session to a specific build. */
-const COOKIE_NAME = '__dpl';
+const COOKIE_NAME = SKEW_COOKIE;
 
 /**
  * Generates CloudFront Function code for the viewer-request event.

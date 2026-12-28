@@ -335,6 +335,7 @@ const auth = new Auth(scope, 'auth', {
     accessTokenValiditySeconds: 3_600,
     idTokenValiditySeconds: 3_600,
     refreshTokenRotation: true,
+    hostPrefix: true, // `__Host-` cookie names; see "Cookie names on sibling subdomains" below
   },
 });
 export const authApi = auth.createApi();
@@ -349,8 +350,17 @@ export const authApi = auth.createApi();
 | `refreshTokenRotation` | `true` | Cognito issues a new refresh token on each refresh and revokes the old one, after a 10-second grace period that lets a concurrent request retry. |
 | `freshAgeSeconds` | 15 minutes (`900`) | How recently the user must have signed in for `requireAuth(context, { fresh: true })`, and to replace or turn off an MFA factor. An older sign-in answers 401 `ReauthenticationRequiredException`. |
 | `crossDomain` | `false` | Set `true` only when the frontend and the API are on different registrable domains. The cookie becomes `SameSite=None; Secure; Partitioned`. |
+| `hostPrefix` | `false` | Name the block's cookies `__Host-auth_<id>`, `__Host-autosignin_<id>` and `__Host-authpending_<id>`, so a page on a sibling subdomain can't plant a cookie under those names. See [Cookie names on sibling subdomains](#cookie-names-on-sibling-subdomains). |
 
 The two limits work together: the session ends at the earlier of `ttlSeconds` without use and `refreshTokenValiditySeconds` since sign-in. Both app clients (`client` and the hosted-UI client) get the same settings. Changing them updates the clients in place; it does not replace a client or sign anyone out. Tokens already issued keep the lifetime they were issued with.
+
+#### Cookie names on sibling subdomains
+
+When apps are served at sibling addresses under one registrable domain (`a.example.com` and `b.example.com`), a page on one of them can set a cookie with `Domain=example.com`, and the browser sends it to every sibling under whatever name the page chose. `session: { hostPrefix: true }` gives the block's three cookies the `__Host-` prefix. A browser accepts a `__Host-` cookie only from the exact host, over HTTPS, with `Path=/` and no `Domain`, so no sibling can set one under these names. The block reads only the prefixed names, so a cookie planted under the plain name is never read. The example [above](#session-lifetime-and-refresh-tokens) turns it on.
+
+- Turning it on (or off) signs everyone out once, and drops federated sign-ins in progress.
+- The prefix needs `Secure`. In local dev, and (without `crossDomain`) behind a front door served over plain HTTP, such as a sandbox ALB without a certificate or a door with `allowPlainHttp: true`, the cookies aren't `Secure`. There they keep their plain names and the block logs a warning once.
+- `getClient()` reports the prefixed name as `sessionCookieName`, so the native SDKs clear the right cookie.
 
 **Rotation and other clients.** Cognito does not allow the `REFRESH_TOKEN_AUTH` flow on a client with rotation on, so the block removes `ALLOW_REFRESH_TOKEN_AUTH` from its clients and refreshes with `GetTokensFromRefreshToken`. If another app refreshes against the same client with `REFRESH_TOKEN_AUTH`, move it to `GetTokensFromRefreshToken` or set `refreshTokenRotation: false`. With `userPool`, configure token lifetimes and rotation on your existing app client; the block refuses those four options. `ttlSeconds`, `freshAgeSeconds` and `crossDomain` still apply to the block's own sessions.
 

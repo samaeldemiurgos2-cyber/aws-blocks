@@ -17,6 +17,9 @@
  * - the auto-sign-in bridge cookie is `autosignin_<fullId>`, AES-256-GCM +
  *   HMAC under HKDF-derived keys with the same `info` strings.
  *
+ * With `session.hostPrefix` (off by default) every name gains the `__Host-`
+ * prefix on an HTTPS deploy; see {@link cookieNamePrefix}.
+ *
  * Reading is anchored and regex-escaped (never `bb-auth-basic`'s unanchored
  * reader, under which `my_auth_foo=` satisfies a lookup for `auth_foo`), and
  * signatures are compared in constant time.
@@ -27,8 +30,12 @@
  */
 
 import crypto from 'node:crypto';
-import { buildCookieSecurityAttrs, isInsecurePublicOrigin, isLocalDevRequest } from '@aws-cdk-blocks/auth-common/cookies';
-import type { BlocksContext } from '@aws-cdk-blocks/core';
+import {
+	buildCookieSecurityAttrs,
+	isInsecurePublicOrigin,
+	isLocalDevRequest,
+} from '@aws-cdk-blocks/auth-common/cookies';
+import { type BlocksContext, getDeploymentType } from '@aws-cdk-blocks/core';
 import { constantTimeEquals } from '@aws-cdk-blocks/core/bb-utils';
 import { sessionCookieName } from './cdk/contract.js';
 
@@ -78,6 +85,88 @@ export function assertSessionCookieTransport(ctx: BlocksContext, crossDomain: bo
 }
 
 /**
+ * How this block names and scopes its cookies, from `session.crossDomain` and
+ * `session.hostPrefix`. Every cookie helper here takes it, so a writer and the
+ * reader of the same cookie always agree on its name.
+ *
+ * @internal
+ */
+export interface CookieMode {
+	/** `session.crossDomain`: the `SameSite=None; Secure; Partitioned` recipe. */
+	crossDomain: boolean;
+	/** `session.hostPrefix`: the `__Host-` name prefix where the cookie is `Secure`. */
+	hostPrefix: boolean;
+}
+
+/**
+ * The {@link CookieMode} for a block's `session` options.
+ *
+ * @internal
+ */
+export function cookieModeOf(session: { crossDomain?: boolean; hostPrefix?: boolean } | undefined): CookieMode {
+	return { crossDomain: session?.crossDomain ?? false, hostPrefix: session?.hostPrefix ?? false };
+}
+
+/** The name prefix a browser accepts only on a `Secure`, `Path=/` cookie with no `Domain`. */
+const HOST_PREFIX = '__Host-';
+
+/** Blocks already warned that `session.hostPrefix` is off in this process (one line per block). */
+const hostPrefixWarned = new Set<string>();
+
+/**
+ * Forget which blocks were warned, so a test can see the warning again.
+ *
+ * @internal
+ */
+export function _resetHostPrefixWarnings(): void {
+	hostPrefixWarned.clear();
+}
+
+/**
+ * The prefix this block's cookie names carry: `__Host-` when
+ * `session.hostPrefix` is on and every cookie it writes is `Secure`, else none.
+ *
+ * Decided per process from deploy configuration, never from a request header,
+ * so the name a cookie is written under, the name it is read under and the
+ * name `getClient()` reports always match. A cookie is not `Secure` (see
+ * {@link cookieAttrsForRequest}) in a local process (the plain-HTTP dev
+ * server), and, for the same-origin recipe, behind a front door served over
+ * plain HTTP (a sandbox door without TLS, or `allowPlainHttp: true`). A
+ * `__Host-` cookie without `Secure` is refused by the browser, so there the
+ * names stay unprefixed and the block warns once. A `crossDomain` cookie is set
+ * on the API's own HTTPS origin and is always `Secure`, so it keeps the prefix
+ * behind a plain-HTTP page door.
+ */
+function cookieNamePrefix(fullId: string, mode: CookieMode): string {
+	if (!mode.hostPrefix) return '';
+	const local = getDeploymentType() === 'local';
+	if (!local && (mode.crossDomain || !isInsecurePublicOrigin())) return HOST_PREFIX;
+	if (!hostPrefixWarned.has(fullId)) {
+		hostPrefixWarned.add(fullId);
+		const where = local
+			? 'in local dev (plain HTTP)'
+			: 'behind a front door served over plain HTTP (a sandbox door without TLS, or `allowPlainHttp: true`)';
+		console.warn(
+			`[bb-auth] ${fullId}: \`session.hostPrefix\` is on, but the cookies are not \`Secure\` ${where}, ` +
+				'so a browser would refuse a `__Host-` name. They keep their names without the prefix here; ' +
+				'serve the app over HTTPS to get it.',
+		);
+	}
+	return '';
+}
+
+/**
+ * The session cookie's name for this block and {@link CookieMode}:
+ * `auth_<fullId>`, or `__Host-auth_<fullId>` with `session.hostPrefix` on an
+ * HTTPS deploy. What `getClient()` reports as `sessionCookieName`.
+ *
+ * @internal
+ */
+export function sessionCookieNameFor(fullId: string, mode: CookieMode): string {
+	return `${cookieNamePrefix(fullId, mode)}${sessionCookieName(fullId)}`;
+}
+
+/**
  * The session-cookie name, `auth_<fullId>`, from the CDK↔runtime contract
  * (`cdk/contract.ts`, pinned by the resource-identity test). One prefix in every
  * runtime (mock and AWS), so a session survives a mock↔AWS switch — and the
@@ -86,8 +175,8 @@ export function assertSessionCookieTransport(ctx: BlocksContext, crossDomain: bo
 export { sessionCookieName };
 
 /** Cookie name for the auto-sign-in bridge (distinct lifecycle from the session). */
-function autoSignInCookieName(fullId: string): string {
-	return `autosignin_${fullId}`;
+function autoSignInCookieName(fullId: string, mode: CookieMode): string {
+	return `${cookieNamePrefix(fullId, mode)}autosignin_${fullId}`;
 }
 
 /**
@@ -165,6 +254,8 @@ export function verifySessionId(signed: string, secret: string): string | null {
  * Set the opaque session cookie on the outgoing response.
  * `HttpOnly; SameSite=Lax; Secure; Path=/` by default — see D-007. Pass
  * `crossDomain: true` for the `SameSite=None; Secure; Partitioned` recipe.
+ * With `hostPrefix: true` the cookie is named `__Host-auth_<fullId>` where it is
+ * `Secure` (see {@link sessionCookieNameFor}).
  * Other cookies already set on the response are preserved.
  *
  * @internal
@@ -174,13 +265,13 @@ export function setSessionCookie(
 	fullId: string,
 	signedSessionId: string,
 	maxAgeSeconds: number,
-	crossDomain = false,
+	mode: CookieMode,
 ): void {
-	const name = sessionCookieName(fullId);
+	const name = sessionCookieNameFor(fullId, mode);
 	putSetCookie(
 		ctx,
 		name,
-		`${name}=${signedSessionId}; ${cookieAttrsForRequest(ctx, crossDomain)}; Max-Age=${maxAgeSeconds}`,
+		`${name}=${signedSessionId}; ${cookieAttrsForRequest(ctx, mode.crossDomain)}; Max-Age=${maxAgeSeconds}`,
 	);
 }
 
@@ -191,9 +282,9 @@ export function setSessionCookie(
  *
  * @internal
  */
-export function clearSessionCookie(ctx: BlocksContext, fullId: string, crossDomain = false): void {
-	const name = sessionCookieName(fullId);
-	putSetCookie(ctx, name, `${name}=; ${cookieAttrsForRequest(ctx, crossDomain, true)}; Max-Age=0`);
+export function clearSessionCookie(ctx: BlocksContext, fullId: string, mode: CookieMode): void {
+	const name = sessionCookieNameFor(fullId, mode);
+	putSetCookie(ctx, name, `${name}=; ${cookieAttrsForRequest(ctx, mode.crossDomain, true)}; Max-Age=0`);
 }
 
 /**
@@ -202,8 +293,8 @@ export function clearSessionCookie(ctx: BlocksContext, fullId: string, crossDoma
  *
  * @internal
  */
-export function readSessionCookie(ctx: BlocksContext, fullId: string): string | null {
-	return readCookie(ctx, sessionCookieName(fullId));
+export function readSessionCookie(ctx: BlocksContext, fullId: string, mode: CookieMode): string | null {
+	return readCookie(ctx, sessionCookieNameFor(fullId, mode));
 }
 
 /**
@@ -313,13 +404,13 @@ export function setAutoSignInCookie(
 	fullId: string,
 	encrypted: string,
 	maxAgeSeconds: number,
-	crossDomain = false,
+	mode: CookieMode,
 ): void {
-	const name = autoSignInCookieName(fullId);
+	const name = autoSignInCookieName(fullId, mode);
 	putSetCookie(
 		ctx,
 		name,
-		`${name}=${encrypted}; ${cookieAttrsForRequest(ctx, crossDomain)}; Max-Age=${maxAgeSeconds}`,
+		`${name}=${encrypted}; ${cookieAttrsForRequest(ctx, mode.crossDomain)}; Max-Age=${maxAgeSeconds}`,
 	);
 }
 
@@ -329,8 +420,8 @@ export function setAutoSignInCookie(
  *
  * @internal
  */
-export function readAutoSignInCookie(ctx: BlocksContext, fullId: string): string | null {
-	return readCookie(ctx, autoSignInCookieName(fullId));
+export function readAutoSignInCookie(ctx: BlocksContext, fullId: string, mode: CookieMode): string | null {
+	return readCookie(ctx, autoSignInCookieName(fullId, mode));
 }
 
 /**
@@ -340,9 +431,9 @@ export function readAutoSignInCookie(ctx: BlocksContext, fullId: string): string
  *
  * @internal
  */
-export function clearAutoSignInCookie(ctx: BlocksContext, fullId: string, crossDomain = false): void {
-	const name = autoSignInCookieName(fullId);
-	putSetCookie(ctx, name, `${name}=; ${cookieAttrsForRequest(ctx, crossDomain, true)}; Max-Age=0`);
+export function clearAutoSignInCookie(ctx: BlocksContext, fullId: string, mode: CookieMode): void {
+	const name = autoSignInCookieName(fullId, mode);
+	putSetCookie(ctx, name, `${name}=; ${cookieAttrsForRequest(ctx, mode.crossDomain, true)}; Max-Age=0`);
 }
 
 /**
@@ -350,8 +441,8 @@ export function clearAutoSignInCookie(ctx: BlocksContext, fullId: string, crossD
  * PKCE verifier, nonce and `state` the callback needs. Distinct from the
  * session cookie, and short-lived.
  */
-function pendingAuthCookieName(fullId: string): string {
-	return `authpending_${fullId}`;
+function pendingAuthCookieName(fullId: string, mode: CookieMode): string {
+	return `${cookieNamePrefix(fullId, mode)}authpending_${fullId}`;
 }
 
 /**
@@ -367,10 +458,14 @@ export function setPendingAuthCookie(
 	fullId: string,
 	value: string,
 	maxAgeSeconds: number,
-	crossDomain = false,
+	mode: CookieMode,
 ): void {
-	const name = pendingAuthCookieName(fullId);
-	putSetCookie(ctx, name, `${name}=${value}; ${cookieAttrsForRequest(ctx, crossDomain)}; Max-Age=${maxAgeSeconds}`);
+	const name = pendingAuthCookieName(fullId, mode);
+	putSetCookie(
+		ctx,
+		name,
+		`${name}=${value}; ${cookieAttrsForRequest(ctx, mode.crossDomain)}; Max-Age=${maxAgeSeconds}`,
+	);
 }
 
 /**
@@ -378,8 +473,8 @@ export function setPendingAuthCookie(
  *
  * @internal
  */
-export function readPendingAuthCookie(ctx: BlocksContext, fullId: string): string | null {
-	return readCookie(ctx, pendingAuthCookieName(fullId));
+export function readPendingAuthCookie(ctx: BlocksContext, fullId: string, mode: CookieMode): string | null {
+	return readCookie(ctx, pendingAuthCookieName(fullId, mode));
 }
 
 /**
@@ -388,7 +483,7 @@ export function readPendingAuthCookie(ctx: BlocksContext, fullId: string): strin
  *
  * @internal
  */
-export function clearPendingAuthCookie(ctx: BlocksContext, fullId: string, crossDomain = false): void {
-	const name = pendingAuthCookieName(fullId);
-	putSetCookie(ctx, name, `${name}=; ${cookieAttrsForRequest(ctx, crossDomain, true)}; Max-Age=0`);
+export function clearPendingAuthCookie(ctx: BlocksContext, fullId: string, mode: CookieMode): void {
+	const name = pendingAuthCookieName(fullId, mode);
+	putSetCookie(ctx, name, `${name}=; ${cookieAttrsForRequest(ctx, mode.crossDomain, true)}; Max-Age=0`);
 }

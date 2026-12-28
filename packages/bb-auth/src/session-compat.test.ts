@@ -101,7 +101,10 @@ describe('AuthCognito → Auth: the cookie and the user stay, the stored session
 			status: 401,
 		});
 		// The old session file is as AuthCognito left it: not read, not converted, not removed.
-		assert.strictEqual(readFileSync('.cdk-blocks/local/data/upgrade-app-auth-sessions/store.json', 'utf8'), oldSessionFile);
+		assert.strictEqual(
+			readFileSync('.cdk-blocks/local/data/upgrade-app-auth-sessions/store.json', 'utf8'),
+			oldSessionFile,
+		);
 
 		// A new sign-in works. The local user is kept, so the same password signs in as the same user.
 		const signIn = await browser.request((ctx) => auth.signIn('alice', 'Passw0rd!', ctx));
@@ -153,7 +156,10 @@ describe('AuthCognito → Auth: the cookie and the user stay, the stored session
 			cookieFixture.signedCookieValue,
 		);
 		const ctx = makeContext(undefined, 'app.example.com');
-		setSessionCookie(ctx, cookieFixture.fullId, cookieFixture.signedCookieValue, 34_560_000);
+		setSessionCookie(ctx, cookieFixture.fullId, cookieFixture.signedCookieValue, 34_560_000, {
+			crossDomain: false,
+			hostPrefix: false,
+		});
 		assert.deepStrictEqual(ctx.response.headers.getSetCookie(), [cookieFixture.setCookieLine]);
 	});
 

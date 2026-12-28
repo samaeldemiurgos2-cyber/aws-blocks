@@ -106,6 +106,48 @@ export function authCookieAttrsTests(getApi: () => typeof apiType) {
       }
     });
 
+    // `session.hostPrefix`: over HTTPS the session cookie is `__Host-auth_<fullId>`
+    // (Secure, Path=/, no Domain), and only that name signs the caller in. In
+    // local dev the cookie can't be Secure, so the block keeps the plain name.
+    test('session.hostPrefix → __Host-auth_<fullId> over HTTPS, the plain name on localhost', async () => {
+      const baseUrl = getBaseUrl();
+      const localhost = isHttpLocalhost(baseUrl);
+      const username = uniqueUser();
+      await provisionConfirmedUser(getApi(), username, 'password123', 'auth-host-prefix');
+      const setCookies = await rpcSetCookies(baseUrl, 'authHostPrefixSignInSetsCookie', [username, 'password123']);
+      const cookie = setCookies.find((c) => /^(__Host-)?auth_[^=]*auth-host-prefix=/.test(c));
+      assert.ok(cookie, `Expected the auth-host-prefix session cookie, got: ${setCookies.join(' | ')}`);
+      const [pair] = cookie.split(';');
+      const name = pair.slice(0, pair.indexOf('='));
+      const attrs = cookie.split(';').map((a) => a.trim().toLowerCase());
+
+      if (localhost) {
+        assert.match(name, /^auth_/, 'local dev keeps the plain name (the cookie is not Secure)');
+      } else {
+        assert.match(name, /^__Host-auth_/, 'over HTTPS the cookie carries the __Host- prefix');
+        assert.ok(attrs.includes('secure'), 'a __Host- cookie must be Secure');
+        assert.ok(attrs.includes('path=/'), 'a __Host- cookie must be Path=/');
+        assert.ok(!attrs.some((a) => a.startsWith('domain=')), 'a __Host- cookie must have no Domain');
+      }
+
+      // The cookie the block set signs the caller in...
+      const whoAmI = (cookieHeader: string) =>
+        fetch(`${baseUrl}/cdk-blocks/api`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'api.authHostPrefixWhoAmI', params: [], id: 1 }),
+        }).then((r) => r.json());
+      const signedIn = await whoAmI(pair);
+      assert.strictEqual(signedIn.result?.username, username, JSON.stringify(signedIn));
+
+      // ...and over HTTPS the same value under the plain name (what a sibling
+      // subdomain can plant) does not.
+      if (!localhost) {
+        const planted = await whoAmI(`${name.replace(/^__Host-/, '')}=${pair.slice(name.length + 1)}`);
+        assert.ok(planted.error, `a cookie under the plain name must not sign in: ${JSON.stringify(planted)}`);
+      }
+    });
+
     // On deployed compute, whether to relax the cookie comes from deploy config,
     // so a request claiming a localhost Origin must not strip Secure/Partitioned.
     test('deployed: a forged localhost Origin keeps Secure and Partitioned', async (t) => {

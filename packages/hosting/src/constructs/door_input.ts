@@ -225,7 +225,11 @@ function toDoorFeatures(settings: DoorFeatureSettings): DoorFeatures {
     features.geoRestriction = { type: type === 'whitelist' || type === 'allowlist' ? 'allowlist' : 'denylist', countries };
   }
   if (settings.skewProtection?.enabled ?? true) {
-    features.skewProtection = { enabled: true, maxAge: settings.skewProtection?.maxAge ?? DEFAULT_SKEW_MAX_AGE };
+    features.skewProtection = {
+      enabled: true,
+      maxAge: settings.skewProtection?.maxAge ?? DEFAULT_SKEW_MAX_AGE,
+      ...(settings.skewProtection?.hostPrefix === true ? { hostPrefix: true as const } : {}),
+    };
   }
   return features;
 }

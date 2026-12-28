@@ -76,6 +76,8 @@ export type PlanPolicies = {
   wwwRedirect?: 'toApex' | 'toWww' | 'none';
   /** Whether cookie-based skew protection is enabled. */
   skewEnabled: boolean;
+  /** Whether the skew build pin is named `__Host-dpl` (`skewProtection.hostPrefix`). */
+  skewHostPrefix?: boolean;
 };
 
 /** Release/atomicity info for the deploy. */
