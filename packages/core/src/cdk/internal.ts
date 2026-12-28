@@ -128,3 +128,8 @@ export {
 export { assertEveryRoleBoundedAndReported, GUARD_BOUNDARY } from './permissions-boundary-guard.js';
 // The locked-down S3 server-access-log bucket shared by bb-file-bucket and the core config bucket.
 export { createServerAccessLogBucket, type ServerAccessLogBucketDefaults } from './server-access-log-bucket.js';
+// Denies `logs:CreateLogGroup` to a custom-resource Provider's framework and
+// handler roles, so a late log flush during `destroy()` can't recreate a
+// stack-owned log group outside the stack (bb-auth, bb-app-setting,
+// bb-database, bb-kv-store).
+export { keepProviderLogGroupsOwned } from './owned-log-group.js';

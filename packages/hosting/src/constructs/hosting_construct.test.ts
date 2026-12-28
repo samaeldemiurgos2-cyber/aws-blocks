@@ -10,6 +10,7 @@ import { App, CfnResource, Duration, Stack } from 'aws-cdk-lib';
 import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { Certificate } from 'aws-cdk-lib/aws-certificatemanager';
 import type { CfnFunction } from 'aws-cdk-lib/aws-lambda';
+import { RetentionDays } from 'aws-cdk-lib/aws-logs';
 import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
 import { HostingConstruct, type HostingConstructProps } from './hosting_construct.js';
 import type { DeployManifest } from '../manifest/types.js';
@@ -1091,6 +1092,79 @@ void describe('HostingConstruct — Cache/ISR', () => {
       1,
       'ISR tag-table seed custom resource must carry DeletionPolicy: Retain',
     );
+  });
+
+  void it('gives every provider framework Lambda and its handler a log group with a retention', () => {
+    const staticDir = createStaticDir();
+    const bundleDir = createBundleDir();
+    const initDir = path.join(tmpDir, 'dynamodb-provider');
+    fs.mkdirSync(initDir, { recursive: true });
+    fs.writeFileSync(path.join(initDir, 'index.mjs'), 'export const handler = async () => {};');
+    fs.writeFileSync(path.join(initDir, 'dynamodb-cache.json'), '[]');
+    const manifest: DeployManifest = {
+      ...ssrManifest(staticDir, bundleDir),
+      cache: {
+        computeResource: 'default',
+        tagRevalidation: true,
+        revalidationQueue: true,
+        initFunction: { bundle: initDir, handler: 'index.handler' },
+      },
+    };
+    const synth = (props: Partial<HostingConstructProps> = {}) => {
+      const stack = createStack();
+      new HostingConstruct(stack, 'Hosting', { manifest, skipRegionValidation: true, ...props });
+      const template = Template.fromStack(stack);
+      const logGroups = template.findResources('AWS::Logs::LogGroup');
+      for (const [id, group] of Object.entries(logGroups)) {
+        assert.ok(group.Properties?.RetentionInDays, `log group ${id} has no RetentionInDays`);
+      }
+      const functions = Object.entries(template.findResources('AWS::Lambda::Function'));
+      const policies = template.findResources('AWS::IAM::Policy');
+      // Without an explicit log group, Lambda creates `/aws/lambda/<fn>` on
+      // first invoke with no retention, so these logs would never expire.
+      const retentionOf = (id: string, fn: { Properties?: { LoggingConfig?: { LogGroup?: { Ref?: string } } } }) => {
+        const ref = fn.Properties?.LoggingConfig?.LogGroup?.Ref;
+        assert.ok(ref, `function ${id} has no LoggingConfig.LogGroup`);
+        assert.strictEqual(logGroups[ref]?.DeletionPolicy, 'Delete', `${ref} is not deleted with the stack`);
+        // The group is deleted with the stack; a late flush during `destroy()`
+        // must not recreate it outside the stack with no retention.
+        const roleId = (fn.Properties as { Role?: { 'Fn::GetAtt'?: string[] } }).Role?.['Fn::GetAtt']?.[0];
+        assert.ok(roleId, `function ${id} has a role in this template`);
+        const denies = Object.values(policies).some(
+          (p) =>
+            p.Properties.Roles.some((r: { Ref?: string }) => r.Ref === roleId) &&
+            p.Properties.PolicyDocument.Statement.some(
+              (s: { Effect: string; Action: string | string[] }) =>
+                s.Effect === 'Deny' && [s.Action].flat().includes('logs:CreateLogGroup'),
+            ),
+        );
+        assert.ok(denies, `function ${id}'s role must deny logs:CreateLogGroup`);
+        return logGroups[ref]?.Properties?.RetentionInDays as number;
+      };
+      const framework = functions.filter(([, fn]) =>
+        String(fn.Properties?.Description ?? '').startsWith('AWS CDK resource provider framework'),
+      );
+      const byPath = (fragment: string) =>
+        framework.filter(([, fn]) => String(fn.Properties.Description).includes(fragment));
+      // The ISR tag-table seed and the route-store KVS writer.
+      assert.strictEqual(byPath('/IsrTagTableSeedProvider').length, 1);
+      assert.strictEqual(byPath('/RouteStoreKeys/Provider').length, 1);
+      for (const [id, fn] of framework) retentionOf(id, fn);
+      const handler = (prefix: string) => {
+        const found = functions.find(([id]) => id.startsWith(prefix));
+        assert.ok(found, `function ${prefix} not found`);
+        return retentionOf(...found);
+      };
+      return {
+        seed: [retentionOf(...byPath('/IsrTagTableSeedProvider')[0]), handler('HostingIsrTagTableSeedFn')],
+        kvKeys: [retentionOf(...byPath('/RouteStoreKeys/Provider')[0]), handler('HostingCdnRouteStoreKeysFn')],
+      };
+    };
+    // Defaults: the ISR seed follows the revalidation worker (two weeks), the
+    // route-store writer the other front-door helpers (one month).
+    assert.deepStrictEqual(synth(), { seed: [14, 14], kvKeys: [30, 30] });
+    // `compute.logRetention` reaches the ISR seed like the other ISR Lambdas.
+    assert.deepStrictEqual(synth({ compute: { logRetention: RetentionDays.ONE_WEEK } }).seed, [7, 7]);
   });
 
   void it('does not seed cache when seedDirectory / initFunction are absent', () => {

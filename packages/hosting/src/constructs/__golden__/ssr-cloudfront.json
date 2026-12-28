@@ -25,6 +25,7 @@
   "HostingCdnRouteStoreKeysFnF087098D": "AWS::Lambda::Function",
   "HostingCdnRouteStoreKeysFnServiceRoleC62C774E": "AWS::IAM::Role",
   "HostingCdnRouteStoreKeysFnServiceRoleDefaultPolicyFAF065B8": "AWS::IAM::Policy",
+  "HostingCdnRouteStoreKeysLogGroup5717D693": "AWS::Logs::LogGroup",
   "HostingCdnRouteStoreKeysProviderframeworkonEvent19308C36": "AWS::Lambda::Function",
   "HostingCdnRouteStoreKeysProviderframeworkonEventServiceRoleC34BFE6B": "AWS::IAM::Role",
   "HostingCdnRouteStoreKeysProviderframeworkonEventServiceRoleDefaultPolicy0A9AD11E": "AWS::IAM::Policy",

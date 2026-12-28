@@ -4,13 +4,15 @@
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { Construct } from 'constructs';
-import { CustomResource, Duration } from 'aws-cdk-lib';
+import { CustomResource, Duration, RemovalPolicy } from 'aws-cdk-lib';
 import { Code, Function as LambdaFunction } from 'aws-cdk-lib/aws-lambda';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { Provider } from 'aws-cdk-lib/custom-resources';
 import type { IKeyValueStore } from 'aws-cdk-lib/aws-cloudfront';
 import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import { DEFAULT_NODE_RUNTIME } from './node_runtime.js';
+import { keepProviderLogGroupsOwned } from './owned_log_group.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // The handler is PRE-BUNDLED at build time (scripts/bundle-handlers.mjs →
@@ -66,6 +68,13 @@ export class KvKeys extends Construct {
     // Pre-bundled, self-contained ESM handler (kvs SDK + signature-v4a inlined
     // at build time). `Code.fromAsset` on the single file → CDK zips it; no
     // synth-time bundling, no projectRoot/lockfile dependency.
+    // One explicit log group for the handler and the provider framework, with
+    // the retention of hosting's other deploy-time helpers: the Lambda default
+    // (`/aws/lambda/<fn>`, created on first invoke) never expires.
+    const logGroup = new LogGroup(this, 'LogGroup', {
+      retention: RetentionDays.ONE_MONTH,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
     const handler = new LambdaFunction(this, 'Fn', {
       code: Code.fromAsset(dirname(HANDLER_BUNDLE), {
         // Ship only the bundled handler, not the sibling source/maps in dist/.
@@ -74,6 +83,7 @@ export class KvKeys extends Construct {
       handler: 'kv_keys_handler_bundle.handler',
       runtime: DEFAULT_NODE_RUNTIME,
       timeout: Duration.minutes(5),
+      logGroup,
     });
 
     // Data-plane KVS access. The handler reads the store's current ETag
@@ -114,7 +124,10 @@ export class KvKeys extends Construct {
 
     const provider = new Provider(this, 'Provider', {
       onEventHandler: handler,
+      logGroup,
     });
+    // Its roles may not recreate the owned log group after `destroy()`.
+    keepProviderLogGroupsOwned(provider, handler);
 
     this.resource = new CustomResource(this, 'Resource', {
       serviceToken: provider.serviceToken,

@@ -1067,6 +1067,14 @@
         "HostingCdnKvsRouterRequest39C4CF8E"
       ]
     },
+    "HostingCdnRouteStoreKeysLogGroup5717D693": {
+      "Type": "AWS::Logs::LogGroup",
+      "Properties": {
+        "RetentionInDays": 30
+      },
+      "UpdateReplacePolicy": "Delete",
+      "DeletionPolicy": "Delete"
+    },
     "HostingCdnRouteStoreKeysFnServiceRoleC62C774E": {
       "Type": "AWS::IAM::Role",
       "Properties": {
@@ -1153,6 +1161,11 @@
                   ]
                 ]
               }
+            },
+            {
+              "Action": "logs:CreateLogGroup",
+              "Effect": "Deny",
+              "Resource": "*"
             }
           ],
           "Version": "2012-10-17"
@@ -1175,6 +1188,11 @@
           "S3Key": "<hash>.zip"
         },
         "Handler": "kv_keys_handler_bundle.handler",
+        "LoggingConfig": {
+          "LogGroup": {
+            "Ref": "HostingCdnRouteStoreKeysLogGroup5717D693"
+          }
+        },
         "Role": {
           "Fn::GetAtt": [
             "HostingCdnRouteStoreKeysFnServiceRoleC62C774E",
@@ -1260,6 +1278,11 @@
                   "Arn"
                 ]
               }
+            },
+            {
+              "Action": "logs:CreateLogGroup",
+              "Effect": "Deny",
+              "Resource": "*"
             }
           ],
           "Version": "2012-10-17"
@@ -1295,7 +1318,10 @@
         "Handler": "framework.onEvent",
         "LoggingConfig": {
           "ApplicationLogLevel": "FATAL",
-          "LogFormat": "JSON"
+          "LogFormat": "JSON",
+          "LogGroup": {
+            "Ref": "HostingCdnRouteStoreKeysLogGroup5717D693"
+          }
         },
         "Role": {
           "Fn::GetAtt": [

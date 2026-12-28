@@ -5,6 +5,7 @@ import type { ScopeParent } from '@aws-cdk-blocks/core';
 import { BuildingBlockScope, DEFAULT_NODE_RUNTIME, isSandboxContext, synthGuard } from '@aws-cdk-blocks/core/cdk';
 import {
 	deployTimeLambdaCode,
+	keepProviderLogGroupsOwned,
 	markAddedChildrenBlocksOwned,
 	resolveDynamoDbProtection,
 	scopeProviderWaiterTrust,
@@ -408,8 +409,16 @@ function getOrCreateGsiProvider(stack: cdk.Stack, logRetention: RetentionDays): 
 		isCompleteHandler: gsiIsCompleteLambda,
 		queryInterval: Duration.seconds(10),
 		totalTimeout: Duration.hours(2),
+		// The provider's own framework Lambdas (onEvent, isComplete, onTimeout):
+		// without a log group Lambda creates `/aws/lambda/<fn>` with no retention.
+		logGroup: new LogGroup(stack, 'BlocksGsiProviderLogs', {
+			retention: logRetention,
+			removalPolicy: cdk.RemovalPolicy.DESTROY,
+		}),
 	});
 	scopeProviderWaiterTrust(provider);
+	// Its roles may not recreate the owned log groups after `destroy()`.
+	keepProviderLogGroupsOwned(provider, gsiManagerLambda, gsiIsCompleteLambda);
 
 	const shared: SharedGsiProvider = {
 		serviceToken: provider.serviceToken,

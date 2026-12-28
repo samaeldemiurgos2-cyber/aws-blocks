@@ -36,7 +36,12 @@
 import { dirname, isAbsolute, resolve } from 'node:path';
 import type { BuildingBlockScope } from '@aws-cdk-blocks/core/cdk';
 import { DEFAULT_NODE_RUNTIME } from '@aws-cdk-blocks/core/cdk';
-import { claimBaseline, deployTimeLambdaCode, hasOrphanedBaselines } from '@aws-cdk-blocks/core/cdk/internal';
+import {
+	claimBaseline,
+	deployTimeLambdaCode,
+	hasOrphanedBaselines,
+	keepProviderLogGroupsOwned,
+} from '@aws-cdk-blocks/core/cdk/internal';
 import * as cdk from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -45,7 +50,6 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { type PoolImmutables, snapshotFromTemplate } from './immutability.js';
 import { baselinePath, checkBaseline, REBASELINE_ENV, rebaselineRequested } from './immutability-baseline.js';
-import { keepProviderLogGroupsOwned } from './owned-log-group.js';
 
 /** Stack-root construct ids of the shared layer-2 resources. */
 const GUARD_IDS = {
@@ -255,7 +259,7 @@ function createGuardResource(
 		}),
 	});
 	// Its roles may not recreate the owned log groups after `destroy()`.
-	keepProviderLogGroupsOwned(fn, provider);
+	keepProviderLogGroupsOwned(provider, fn);
 	return new cdk.CustomResource(stack, GUARD_IDS.resource, {
 		serviceToken: provider.serviceToken,
 		resourceType: 'Custom::BlocksAuthPoolGuard',

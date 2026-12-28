@@ -108,6 +108,7 @@ import { UsEast1MonitoringStack } from './us_east_1_monitoring_stack.js';
 import { DEFAULT_NODE_RUNTIME } from './node_runtime.js';
 import type { QuotaOverrides } from './quota_budget.js';
 import { defaultSecurityHeadersPolicy } from './security_headers.js';
+import { keepProviderLogGroupsOwned } from './owned_log_group.js';
 import { StorageConstruct, DEFAULT_BUILD_RETENTION_DAYS } from './storage_construct.js';
 import { DEFAULT_WAF_RATE_LIMIT, WafConstruct } from './waf_construct.js';
 import { WEB_FUNCTION_INTERNAL_HEADERS, WebFunctionConstruct, type WebFunctionOptions } from './web_function_construct.js';
@@ -1355,12 +1356,20 @@ export class HostingConstruct extends Construct {
         // OpenNext's dynamodb-provider is a CloudFormation custom-resource
         // handler: it reads its bundled `dynamodb-cache.json` and writes the
         // build's tag→path rows into CACHE_DYNAMO_TABLE on create/update.
+        // One explicit log group for the handler and the provider framework,
+        // with the revalidation worker's retention: the Lambda default
+        // (`/aws/lambda/<fn>`, created on first invoke) never expires.
+        const initLogGroup = new LogGroup(this, 'IsrTagTableSeedLogGroup', {
+          retention: props.compute?.logRetention ?? RetentionDays.TWO_WEEKS,
+          removalPolicy: RemovalPolicy.DESTROY,
+        });
         const initFn = new LambdaFunction(this, 'IsrTagTableSeedFn', {
           runtime: DEFAULT_NODE_RUNTIME,
           handler: manifest.cache.initFunction.handler,
           code: Code.fromAsset(manifest.cache.initFunction.bundle),
           timeout: Duration.minutes(5),
           memorySize: 512,
+          logGroup: initLogGroup,
           environment: {
             CACHE_DYNAMO_TABLE: this.cacheTable.tableName,
             CACHE_BUCKET_REGION: Stack.of(this).region,
@@ -1370,7 +1379,10 @@ export class HostingConstruct extends Construct {
 
         const initProvider = new Provider(this, 'IsrTagTableSeedProvider', {
           onEventHandler: initFn,
+          logGroup: initLogGroup,
         });
+        // Its roles may not recreate the owned log group after `destroy()`.
+        keepProviderLogGroupsOwned(initProvider, initFn);
         // `buildId` in the properties makes the custom resource re-run on
         // every new build (new prerendered tag set), not just on create.
         const initSeed = new CustomResource(this, 'IsrTagTableSeed', {

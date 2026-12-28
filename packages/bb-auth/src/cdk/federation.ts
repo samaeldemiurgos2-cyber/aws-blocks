@@ -26,7 +26,7 @@
 import { createHash } from 'node:crypto';
 import { SECRETS_BULK_CONSTRUCT_ID } from '@aws-cdk-blocks/bb-app-setting';
 import { type BuildingBlockScope, DEFAULT_NODE_RUNTIME, getBlocksRoot, registerConfig } from '@aws-cdk-blocks/core/cdk';
-import { deployTimeLambdaCode } from '@aws-cdk-blocks/core/cdk/internal';
+import { deployTimeLambdaCode, keepProviderLogGroupsOwned } from '@aws-cdk-blocks/core/cdk/internal';
 import * as cdk from 'aws-cdk-lib';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -47,7 +47,6 @@ import {
 	validateFederationOptions,
 } from './federation-providers.js';
 import { endUserWriteAttributes } from './mappers.js';
-import { keepProviderLogGroupsOwned } from './owned-log-group.js';
 
 /**
  * Config key core's `Hosting` registers with the public origin the app is
@@ -442,6 +441,6 @@ function registrationServiceToken(
 		}),
 	});
 	// Its roles may not recreate the owned log groups after `destroy()`.
-	keepProviderLogGroupsOwned(fn, provider);
+	keepProviderLogGroupsOwned(provider, fn);
 	return provider.serviceToken;
 }

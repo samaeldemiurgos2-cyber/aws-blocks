@@ -248,7 +248,13 @@ export type HostingProps = {
     };
     /** Provisioned concurrency for cold-start elimination. Default: undefined (no provisioning). */
     provisionedConcurrency?: number;
-    /** CloudWatch log retention for the SSR Lambda. Default: ONE_MONTH. */
+    /**
+     * CloudWatch log retention for the SSR Lambda. Default: ONE_MONTH.
+     *
+     * Also the retention of the ISR revalidation worker's and the ISR
+     * tag-table seed's log groups (the seed's custom-resource provider
+     * included), which default to TWO_WEEKS instead.
+     */
     logRetention?: RetentionDays;
     /**
      * 2.1 — synthetic warmup. When set, an EventBridge schedule
