@@ -145,7 +145,8 @@ jobs:
       - name: Create isolation user (agent-shell isolation)
         continue-on-error: true
         run: |
-          sudo useradd -m benchagent 2>/dev/null || true
+          # An empty skeleton: the runner image keeps whole toolchains in /etc/skel.
+          sudo useradd -m --skel "$(mktemp -d)" benchagent 2>/dev/null || true
           if sudo -n runuser -u benchagent -- true 2>/dev/null; then
             echo "benchagent + passwordless sudo+runuser: AVAILABLE (agent-shell isolation will be ACTIVE)"
           else
@@ -716,7 +717,7 @@ jobs:
       - name: Create isolation user (agent-shell isolation)
         continue-on-error: true
         run: |
-          sudo useradd -m benchagent 2>/dev/null || true
+          sudo useradd -m --skel "$(mktemp -d)" benchagent 2>/dev/null || true
           if sudo -n runuser -u benchagent -- true 2>/dev/null; then
             echo "benchagent + passwordless sudo+runuser: AVAILABLE (isolation tests will run)"
           else
