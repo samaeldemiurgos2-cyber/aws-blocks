@@ -11,6 +11,7 @@
 import { Annotations, Fn } from 'aws-cdk-lib';
 import type { IConstruct } from 'constructs';
 import { HostingError } from '../hosting_error.js';
+import type { RouteEntry } from '../plan/types.js';
 
 /**
  * Convert a route-table glob pattern to an API Gateway proxy path, or `null` for
@@ -69,6 +70,21 @@ export const DEFAULT_API_PATHS: readonly string[] = BLOCKS_PATH_PREFIXES.map((pr
 export const hasInnerWildcard = (pattern: string): boolean => {
 	const body = pattern.endsWith('/*') ? pattern.slice(0, -2) : pattern;
 	return body.includes('*');
+};
+
+/**
+ * An image function's `/_next/image*` entry (OpenNext's pattern for the Next.js
+ * image endpoint) as `/_next/image` and `/_next/image/*`: with
+ * `trailingSlash: true` Next.js requests `/_next/image/`, which an HTTP API
+ * doesn't match to the exact path. Any other entry is unchanged.
+ */
+export const expandImageEntry = (entry: RouteEntry): RouteEntry[] => {
+	if (entry.kind !== 'image' || !entry.pattern.endsWith('/_next/image*')) return [entry];
+	const path = entry.pattern.slice(0, -1);
+	return [
+		{ ...entry, pattern: path },
+		{ ...entry, pattern: `${path}/*` },
+	];
 };
 
 /**

@@ -637,10 +637,14 @@ still reaches the backend at its public endpoint.
 route with a wildcard inside a segment (`/files*`) has no API Gateway form and
 fails synth (`UnsupportedRoutePatternError`); a route-table pattern of that
 shape is served by the default integration, with a synth warning
-(`@aws-cdk-blocks/hosting:RouteNotExpressible`). A REST API allows 300 resources
-by default (every path segment is one); synth warns above that.
-Each function gets one API-scoped invoke permission, not one per route, so
-adding routes doesn't fill Lambda's 20 KB resource policy.
+(`@aws-cdk-blocks/hosting:RouteNotExpressible`). The Next.js image endpoint
+(`/_next/image*` in the build output) is routed to the image function as
+`/_next/image` and `/_next/image/{proxy+}`; the second one takes the
+`/_next/image/` that Next.js requests with `trailingSlash: true`. With no edge
+cache, every image request that reaches these doors runs the image function.
+A REST API allows 300 resources by default (every path segment is one); synth
+warns above that. Each function gets one API-scoped invoke permission, not one
+per route, so adding routes doesn't fill Lambda's 20 KB resource policy.
 
 **The server behind the HTTP API.** An HTTP API Lambda integration sends the
 payload format 2.0 event and can't stream. `Hosting` from `@aws-cdk-blocks/core`

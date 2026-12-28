@@ -71,6 +71,9 @@ import {
   FORWARDED_HOST_SHIM_HANDLER,
   generateAlbEventShimCode,
   generateForwardedHostShimCode,
+  generatePayloadV2ShimCode,
+  PAYLOAD_V2_SHIM_FILE,
+  PAYLOAD_V2_SHIM_HANDLER,
 } from './alb_lambda_event.js';
 import {
   assertCacheGuardIgnoredCookies,
@@ -1413,7 +1416,7 @@ export class HostingConstruct extends Construct {
         computeResource: {
           type: 'handler',
           bundle: manifest.imageOptimization.bundle,
-          handler: manifest.imageOptimization.handler,
+          handler: imageHandlerFor(manifest.imageOptimization, props.frontDoor),
           placement: 'regional',
           streaming: false,
           memorySize: 1024,
@@ -3264,6 +3267,12 @@ const frameworkErrorPagesOf = (
   return { ...(notFound ? { notFound } : {}), ...(serverError ? { serverError } : {}) };
 };
 
+/** Write a generated shim into a function's bundle, unless it is already there with the same content. */
+const writeShim = (bundle: string, file: string, code: string): void => {
+  const shimPath = path.join(bundle, file);
+  if (!fs.existsSync(shimPath) || fs.readFileSync(shimPath, 'utf-8') !== code) fs.writeFileSync(shimPath, code);
+};
+
 /**
  * Fit the server to the door it is behind (see `alb_lambda_event.ts`):
  *
@@ -3308,9 +3317,29 @@ const withDoorEventShim = (
   const [shimFile, shimHandler, code] = isAlb
     ? [ALB_EVENT_SHIM_FILE, ALB_EVENT_SHIM_HANDLER, generateAlbEventShimCode(`./${moduleFile}`, exportName, { forwardedHostFromHost })]
     : [FORWARDED_HOST_SHIM_FILE, FORWARDED_HOST_SHIM_HANDLER, generateForwardedHostShimCode(`./${moduleFile}`, exportName)];
-  const shimPath = path.join(resource.bundle, shimFile);
-  if (!fs.existsSync(shimPath) || fs.readFileSync(shimPath, 'utf-8') !== code) fs.writeFileSync(shimPath, code);
+  writeShim(resource.bundle, shimFile, code);
   return { ...resource, handler: shimHandler };
+};
+
+/**
+ * The image function's `handler` setting. Behind the API Gateway REST door the
+ * OpenNext image function gets the payload 2.0 shim (see `alb_lambda_event.ts`).
+ * The IPX function (`baseURL`) reads payload 1.0 and 2.0 itself.
+ *
+ * @param image the manifest's image function.
+ * @param frontDoor the door.
+ * @returns the handler setting to deploy.
+ */
+const imageHandlerFor = (
+  image: NonNullable<DeployManifest['imageOptimization']>,
+  frontDoor: HostingConstructProps['frontDoor'],
+): string => {
+  const isRest = typeof frontDoor === 'object' && frontDoor?.kind === 'apiGateway' && frontDoor.api === 'rest';
+  if (!isRest || image.baseURL) return image.handler;
+  const { exportName, moduleFile } = resolveHandlerModule(image.bundle, image.handler) ?? {};
+  if (!moduleFile) return image.handler;
+  writeShim(image.bundle, PAYLOAD_V2_SHIM_FILE, generatePayloadV2ShimCode(`./${moduleFile}`, exportName));
+  return PAYLOAD_V2_SHIM_HANDLER;
 };
 
 /**

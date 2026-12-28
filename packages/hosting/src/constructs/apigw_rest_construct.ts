@@ -73,6 +73,7 @@ import {
 	backendBaseUrl,
 	BLOCKS_PATH_PREFIXES,
 	DEFAULT_API_PATHS,
+	expandImageEntry,
 	globToProxyPath,
 	hasInnerWildcard,
 } from './apigw_routes.js';
@@ -283,7 +284,7 @@ export class ApiGatewayRestConstruct extends Construct {
 			this.api.root.resourceForPath(path).addMethod('ANY', assetIntegration);
 		}
 		const inexpressible: string[] = [];
-		for (const entry of plan.routes.entries) {
+		for (const entry of plan.routes.entries.flatMap(expandImageEntry)) {
 			// A wildcard inside a segment (`/*.js`) has no resource form: the default serves it.
 			if (hasInnerWildcard(entry.pattern)) {
 				inexpressible.push(entry.pattern);
