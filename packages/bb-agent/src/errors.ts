@@ -232,6 +232,19 @@ export function classifyModelAccessError(err: unknown, modelId?: string): string
 }
 
 /**
+ * Whether Bedrock refused an invocation because the model no longer exists.
+ *
+ * The error name is not enough: Bedrock also answers `ResourceNotFoundException` when the Anthropic
+ * use case form is missing and when an account lost access to a legacy model. A `ValidationException`
+ * ("The provided model identifier is invalid") is not matched, because an account that may not use
+ * the model gets it too.
+ */
+export function isModelGoneError(err: unknown): boolean {
+	const { names, messages } = collectErrorText(err);
+	return names.includes('ResourceNotFoundException') && /reached the end of its life|could not resolve the foundation model/i.test(messages.join('\n'));
+}
+
+/**
  * The client-facing message of a `ModelUnavailable` error the Agent BB raised itself (for example,
  * when no configured model passes the health check), without its leading `ModelUnavailableException: `
  * prefix — {@link agentErrorFromChunk} adds that prefix back when the client rebuilds the error, so the

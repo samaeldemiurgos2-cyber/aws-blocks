@@ -19,6 +19,9 @@ import { CannedProvider } from './providers/canned.js';
 import { AgentBase, type AgentTurnPayload } from './agent.js';
 import { checkModelHealth } from './model-factory.js';
 import { _setMantleResolverForTest } from './mantle.js';
+import type { Message as StrandsMessage, StreamOptions as StrandsStreamOptions } from '@strands-agents/sdk';
+import type { AgentConfig } from './types.js';
+import { BedrockClient, GetInferenceProfileCommand } from '@aws-sdk/client-bedrock';
 import { z } from 'zod';
 import { createStrandsModel } from './model-factory.js';
 
@@ -4925,6 +4928,204 @@ describe('checkModelHealth', () => {
 			process.env.OPENAI_API_KEY = original;
 			server.close();
 		}
+	});
+});
+
+describe('remembering a passed Bedrock model check', () => {
+	const A: ModelConfig = { provider: 'bedrock', modelId: 'us.model-a' };
+	const B: ModelConfig = { provider: 'bedrock', modelId: 'us.model-b' };
+	const originalRegion = process.env.AWS_REGION;
+	afterEach(() => {
+		if (originalRegion === undefined) delete process.env.AWS_REGION;
+		else process.env.AWS_REGION = originalRegion;
+	});
+
+	function fakeBedrock(t: TestContext) {
+		process.env.AWS_REGION = 'us-east-1';
+		/** `region/modelId` of every check. */
+		const checks: string[] = [];
+		/** Model ids whose check fails, as it does when Bedrock throttles it or the model is gone. */
+		const failingChecks = new Set<string | undefined>();
+		/** What invoking a model id fails with. */
+		const failingStreams = new Map<string | undefined, Error>();
+		/** Model id of every invocation. */
+		const invoked: (string | undefined)[] = [];
+		t.mock.method(BedrockClient.prototype, 'send', async function (this: BedrockClient, command: unknown) {
+			if (!(command instanceof GetInferenceProfileCommand)) throw new Error('not a foundation model');
+			const modelId = command.input.inferenceProfileIdentifier;
+			checks.push(`${await this.config.region()}/${modelId}`);
+			if (failingChecks.has(modelId)) throw new Error('Too many requests');
+			return { inferenceProfileName: modelId };
+		});
+		t.mock.method(BedrockModel.prototype, 'stream', async function* (this: BedrockModel, messages: StrandsMessage[], options?: StrandsStreamOptions) {
+			const { modelId } = this.getConfig();
+			invoked.push(modelId);
+			const failure = failingStreams.get(modelId);
+			if (failure) throw failure;
+			// An agent with a tool calls it once per turn, then answers.
+			const toolName = options?.toolSpecs?.[0]?.name;
+			if (toolName && !messages.at(-1)?.content.some((block) => block.type === 'toolResultBlock')) {
+				yield { type: 'modelMessageStartEvent', role: 'assistant' };
+				yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name: toolName, toolUseId: `t${invoked.length}` } };
+				yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: '{}' } };
+				yield { type: 'modelContentBlockStopEvent' };
+				yield { type: 'modelMessageStopEvent', stopReason: 'toolUse' };
+				return;
+			}
+			yield { type: 'modelMessageStartEvent', role: 'assistant' };
+			yield { type: 'modelContentBlockStartEvent' };
+			yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'textDelta', text: 'ok' } };
+			yield { type: 'modelContentBlockStopEvent' };
+			yield { type: 'modelMessageStopEvent', stopReason: 'endTurn' };
+		});
+		return { checks, failingChecks, failingStreams, invoked };
+	}
+
+	// AgentBase directly: the mock Agent appends a canned fallback, so it never has a single model.
+	function agentWith(id: string, model: ModelConfig | ModelConfig[], config: Partial<AgentConfig> = {}) {
+		return new AgentBase(new Scope('test-model-check'), id, { systemPrompt: 'test', inferenceOnly: true, ...config }, model, (bucket) => new FileBucketSnapshotStorage(bucket));
+	}
+	/** An error as the AWS SDK throws it. */
+	function awsError(name: string, httpStatusCode: number, message: string) {
+		return Object.assign(new Error(message), { name, $metadata: { httpStatusCode } });
+	}
+	const endOfLife = awsError('ResourceNotFoundException', 404, 'This model version has reached the end of its life.');
+	const unresolved = awsError('ResourceNotFoundException', 404, 'Could not resolve the foundation model from the provided model identifier.');
+	async function turn(agent: AgentBase) {
+		const result = await agent.stream('hello', { userId: 'test-user' });
+		return (await result.complete()).text;
+	}
+
+	test('a single model is checked once, so a throttled check no longer fails a later turn', async (t) => {
+		const { checks, failingChecks } = fakeBedrock(t);
+		const agent = agentWith('single', A);
+		assert.strictEqual(await turn(agent), 'ok');
+		failingChecks.add(A.modelId);
+		assert.strictEqual(await turn(agent), 'ok');
+		assert.strictEqual(await turn(agent), 'ok');
+		assert.deepStrictEqual(checks, ['us-east-1/us.model-a']);
+	});
+
+	test('a failed check is not remembered', async (t) => {
+		const { checks, failingChecks } = fakeBedrock(t);
+		const agent = agentWith('failed', A);
+		failingChecks.add(A.modelId);
+		await assert.rejects(() => turn(agent), (err: unknown) => isBlocksError(err, AgentErrors.ModelUnavailable));
+		failingChecks.clear();
+		assert.strictEqual(await turn(agent), 'ok');
+		assert.strictEqual(checks.length, 2);
+	});
+
+	for (const [i, gone] of [endOfLife, unresolved].entries()) {
+		test(`a model withdrawn after its check fails that same turn as a failed check does: ${gone.message}`, async (t) => {
+			const { checks, failingChecks, failingStreams } = fakeBedrock(t);
+			const loggedCauses: unknown[] = [];
+			const logger = { info: () => {}, warn: () => {}, debug: () => {}, error: (_message: string, data?: Record<string, unknown>) => loggedCauses.push(data?.cause) } as unknown as ChildLogger;
+			const agent = agentWith(`withdrawn-${i}`, A, { logger });
+			await turn(agent);
+			failingChecks.add(A.modelId);
+			failingStreams.set(A.modelId, gone);
+			const withdrawn = await turn(agent).catch((err: Error) => err);
+			const failedCheck = await turn(agent).catch((err: Error) => err);
+			assert.ok(isBlocksError(withdrawn, AgentErrors.ModelUnavailable));
+			assert.ok(isBlocksError(failedCheck, AgentErrors.ModelUnavailable));
+			assert.strictEqual(withdrawn.message, failedCheck.message);
+			assert.deepStrictEqual(loggedCauses, [gone.message, undefined]);
+			assert.strictEqual(checks.length, 3);
+		});
+	}
+
+	test('a model reported gone while its check still passes fails with the same error whether the check ran or was skipped', async (t) => {
+		const { checks, failingStreams } = fakeBedrock(t);
+		const agent = agentWith('gone-but-listed', A);
+		await turn(agent);
+		failingStreams.set(A.modelId, endOfLife);
+		const skipped = await turn(agent).catch((err: Error) => err);
+		const checked = await turn(agent).catch((err: Error) => err);
+		assert.ok(isBlocksError(skipped, AgentErrors.StreamFailed));
+		assert.ok(isBlocksError(checked, AgentErrors.StreamFailed));
+		assert.strictEqual(skipped.message, checked.message);
+		assert.strictEqual(checks.length, 3, 'the skipped check ran after the failure');
+	});
+
+	test('a turn that skipped the check does not undo the reset of a turn that failed meanwhile', async (t) => {
+		const { checks, failingStreams } = fakeBedrock(t);
+		const agent = agentWith('interleaved', A);
+		await turn(agent);
+
+		// Hold the next turn after it decided to skip the check and before it builds its Strands agent.
+		const internals = agent as unknown as { createStrandsAgent: (...args: unknown[]) => Promise<unknown> };
+		const createStrandsAgent = internals.createStrandsAgent.bind(agent);
+		let release!: () => void;
+		const released = new Promise<void>((resolve) => { release = resolve; });
+		let skipping!: ReturnType<typeof turn>;
+		await new Promise<void>((held) => {
+			internals.createStrandsAgent = async (...args) => {
+				internals.createStrandsAgent = createStrandsAgent;
+				held();
+				await released;
+				return createStrandsAgent(...args);
+			};
+			skipping = turn(agent);
+		});
+
+		failingStreams.set(A.modelId, new Error('model call failed'));
+		await assert.rejects(() => turn(agent), (err: unknown) => isBlocksError(err, AgentErrors.StreamFailed));
+		failingStreams.clear();
+		release();
+		assert.strictEqual(await skipping, 'ok');
+		assert.strictEqual(checks.length, 1, 'no turn ran the check again so far');
+
+		assert.strictEqual(await turn(agent), 'ok');
+		assert.strictEqual(checks.length, 2, 'the turn after the failure checks again');
+	});
+
+	const tools: AgentConfig['tools'] = (tool) => ({
+		lookup: tool({ description: 'fails', parameters: z.object({}), handler: async () => { throw endOfLife; } }),
+	});
+	const unrelated: { name: string; failure?: Error; config?: Partial<AgentConfig> }[] = [
+		{ name: 'a throttled model call', failure: awsError('ThrottlingException', 429, 'Too many requests, please wait before trying again.') },
+		{ name: 'an access denial', failure: awsError('AccessDeniedException', 403, "You don't have access to the model with the specified model ID.") },
+		{ name: 'lost access to a legacy model', failure: awsError('ResourceNotFoundException', 404, 'Access denied. This Model is marked by provider as Legacy.') },
+		{ name: 'a model identifier the account may not use', failure: awsError('ValidationException', 400, 'The provided model identifier is invalid.') },
+		{ name: 'a timeout', failure: awsError('ModelTimeoutException', 408, 'The request took too long to process.') },
+		{ name: 'a tool error', config: { tools } },
+		{ name: 'a turn cancelled by its cap', config: { tools, maxLlmCalls: 1 } },
+	];
+	for (const [i, { name, failure, config }] of unrelated.entries()) {
+		test(`${name} gives the same result whether the check ran or was skipped`, async (t) => {
+			const { checks, failingChecks, failingStreams } = fakeBedrock(t);
+			const outcome = (agent: AgentBase) => turn(agent).catch((err: Error) => ({ name: err.name, message: err.message }));
+			const checked = agentWith(`checked-${i}`, A, config);
+			const skipped = agentWith(`skipped-${i}`, A, config);
+			await outcome(skipped);
+			if (failure) failingStreams.set(A.modelId, failure);
+			const expected = await outcome(checked);
+			failingChecks.add(A.modelId);
+			assert.deepStrictEqual(await outcome(skipped), expected);
+			assert.strictEqual(checks.length, 2, 'the skipped check did not run again');
+		});
+	}
+
+	test('a fallback list is checked every turn and falls back at once', async (t) => {
+		const { checks, failingChecks, failingStreams, invoked } = fakeBedrock(t);
+		const agent = agentWith('list', [A, B]);
+		await turn(agent);
+		await turn(agent);
+		failingChecks.add(A.modelId);
+		failingStreams.set(A.modelId, endOfLife);
+		assert.strictEqual(await turn(agent), 'ok');
+		assert.deepStrictEqual(checks, ['us-east-1/us.model-a', 'us-east-1/us.model-a', 'us-east-1/us.model-a', 'us-east-1/us.model-b']);
+		assert.deepStrictEqual(invoked, ['us.model-a', 'us.model-a', 'us.model-b']);
+	});
+
+	test('agents with a different model or region do not share a result', async (t) => {
+		const { checks } = fakeBedrock(t);
+		await turn(agentWith('agent-a', A));
+		await turn(agentWith('agent-b', B));
+		process.env.AWS_REGION = 'eu-west-1';
+		await turn(agentWith('agent-a-eu', A));
+		assert.deepStrictEqual(checks, ['us-east-1/us.model-a', 'us-east-1/us.model-b', 'eu-west-1/us.model-a']);
 	});
 });
 
