@@ -111,6 +111,8 @@ function chunkByFixedSize(text: string, maxTokens: number, overlapPct: number): 
 
 /**
  * Parse a Bedrock `.metadata.json` sidecar file into a flat key-value map.
+ * Bedrock accepts an attribute as `{ value: { type, stringValue } }` or, in its
+ * simplified format, as a plain value. Only string attributes are kept.
  * Returns `undefined` if the file doesn't exist or cannot be parsed.
  */
 function parseSidecarMetadata(sidecarPath: string): Record<string, string> | undefined {
@@ -121,6 +123,10 @@ function parseSidecarMetadata(sidecarPath: string): Record<string, string> | und
 		if (!attrs || typeof attrs !== 'object') return undefined;
 		const metadata: Record<string, string> = {};
 		for (const [key, def] of Object.entries(attrs)) {
+			if (typeof def === 'string') {
+				metadata[key] = def;
+				continue;
+			}
 			const val = (def as any)?.value;
 			if (val?.type === 'STRING' && typeof val.stringValue === 'string') {
 				metadata[key] = val.stringValue;
@@ -439,11 +445,11 @@ export class KnowledgeBase extends Scope {
 		// 'semantic' strategy splits purely on blank-line paragraphs and never reads
 		// it, so it cannot change the produced chunks.
 		//
-		// Hash only the files that are actually indexed (supported extensions,
-		// excluding `.metadata.json` sidecars) so adding an unsupported file
-		// (e.g. a .png) doesn't force a needless rebuild.
+		// Hash only the files the index is built from (supported extensions, which
+		// include `.metadata.json` sidecars: their values are cached with the chunks)
+		// so adding an unsupported file (e.g. a .png) doesn't force a needless rebuild.
 		const files = walkDir(sourceDir)
-			.filter((f) => SUPPORTED_EXTENSIONS.has(extname(f).toLowerCase()) && !f.endsWith('.metadata.json'))
+			.filter((f) => SUPPORTED_EXTENSIONS.has(extname(f).toLowerCase()))
 			.sort();
 		for (const f of files) {
 			hash.update(f);

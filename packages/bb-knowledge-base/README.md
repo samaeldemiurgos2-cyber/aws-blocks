@@ -207,6 +207,14 @@ const results = await kb.retrieve('pricing', {
 
 Subfolder paths automatically populate the `folder` metadata key. For example, a file at `./knowledge/faq/billing.md` gets `metadata.folder = 'faq'`.
 
+To set your own keys, put a [Bedrock metadata file](https://docs.aws.amazon.com/bedrock/latest/userguide/s3-data-source-connector.html) named `<file>.metadata.json` next to the document. It replaces the automatic `folder` key:
+
+```json
+{ "metadataAttributes": { "category": "enterprise" } }
+```
+
+Locally, only string attributes are read: a number, boolean, or list attribute is missing from `metadata`, and a filter on it matches nothing.
+
 A document that has no value for a filtered key never matches. To search everything, omit `filter`. Any other value must narrow the search, so `retrieve()` throws `ValidationError` before searching, locally and on AWS, when `filter` is `null` or `{}`, when a key has no condition object, when a condition uses an operator other than `equals`, or when `equals` is missing, not a string, or empty.
 
 ## Use as an Agent tool
@@ -285,7 +293,7 @@ A knowledge base is one index, not one per user or tenant, and `retrieve()` retu
 
 ## Local development
 
-In local dev mode, KnowledgeBase reads documents from the source folder, splits them into chunks according to the configured `chunking` strategy, and uses TF-IDF for relevance scoring. Results are cached to `.cdk-blocks/local/data/{fullId}/chunks.json` for fast restarts; the cache is keyed on the source folder's contents and the chunking configuration, and is rebuilt automatically when documents are added, edited, or removed, or the chunking settings change.
+In local dev mode, KnowledgeBase reads documents from the source folder, splits them into chunks according to the configured `chunking` strategy, and uses TF-IDF for relevance scoring. Results are cached to `.cdk-blocks/local/data/{fullId}/chunks.json` for fast restarts; the cache is keyed on the source folder's contents and the chunking configuration, and is rebuilt automatically when documents or their `.metadata.json` files are added, edited, or removed, or the chunking settings change.
 
 **Parity notes:**
 - Scoring uses TF-IDF (keyword-based) rather than real embeddings. Scores are relative within the mock and won't match production Bedrock scores exactly.

@@ -537,6 +537,27 @@ test('filter by customer-provided metadata with non-matching value returns empty
 	assert.strictEqual(results.length, 0, 'non-matching customer metadata filter should return empty');
 });
 
+test('a sidecar in the simplified format sets metadata that a filter matches', async () => {
+	const src = freshDir('_sidecar-simple');
+	mkdirSync(join(src, 'guides'));
+	writeFileSync(join(src, 'guides', 'deploy.md'), 'Run the deploy command to publish the application to production.');
+	writeFileSync(
+		join(src, 'guides', 'deploy.md.metadata.json'),
+		JSON.stringify({ metadataAttributes: { category: 'deployment' } }),
+	);
+
+	try {
+		const kb = new KnowledgeBase({ id: 'test' }, 'simplemeta', { source: '_sidecar-simple' });
+		const results = await kb.retrieve('deploy command', { filter: { category: { equals: 'deployment' } } });
+		assert.deepStrictEqual(
+			results.map((r) => r.metadata),
+			[{ category: 'deployment' }],
+		);
+	} finally {
+		cleanupDirs('_sidecar-simple');
+	}
+});
+
 test('auto-generated folder metadata still works for docs without sidecar', async () => {
 	const kb = new KnowledgeBase({ id: 'test' }, 'autocoexist', { source: 'test-knowledge-tmp' });
 	const results = await kb.retrieve('password reset billing', { maxResults: 20 });
@@ -814,6 +835,30 @@ describe('cache invalidation', () => {
 			assert.strictEqual(r3.length, 0, 'old content should not be returned after the document edit');
 		} finally {
 			cleanupDirs('_cache-edit');
+		}
+	});
+
+	test('editing only a metadata sidecar is reflected on next load', async () => {
+		const src = freshDir('_cache-sidecar');
+		const writeSidecar = (category: string) =>
+			writeFileSync(
+				join(src, 'doc.md.metadata.json'),
+				JSON.stringify({ metadataAttributes: { category: { value: { type: 'STRING', stringValue: category } } } }),
+			);
+		writeFileSync(join(src, 'doc.md'), 'Original content about dinosaurs and prehistoric creatures.');
+		writeSidecar('draft');
+
+		try {
+			const kb1 = new KnowledgeBase({ id: 'app' }, 'sidecar-edit', { source: '_cache-sidecar' });
+			assert.ok((await kb1.retrieve('dinosaurs')).length > 0, 'the first load should index the document');
+
+			writeSidecar('published');
+
+			const kb2 = new KnowledgeBase({ id: 'app' }, 'sidecar-edit', { source: '_cache-sidecar' });
+			const results = await kb2.retrieve('dinosaurs', { filter: { category: { equals: 'published' } } });
+			assert.strictEqual(results.length, 1, 'the filter should match the edited sidecar, not cached metadata');
+		} finally {
+			cleanupDirs('_cache-sidecar');
 		}
 	});
 
