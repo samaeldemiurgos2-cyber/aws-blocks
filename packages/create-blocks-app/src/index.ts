@@ -463,8 +463,8 @@ function tailorAgentsGuide(guide: string, dev: { port?: unknown; frontend?: unkn
   let out = guide.replaceAll('http://localhost:3000/', `http://localhost:${port}/`);
   if (dev?.frontend === false) {
     out = out.replace(
-      '1. Make changes to backend (`cdk-blocks/index.ts`) or frontend (`src/`)',
-      '1. Make changes to the backend (`cdk-blocks/index.ts`). This app has no frontend (`"blocks.dev.frontend": false`): its clients call the API',
+      '1. Make changes to backend (`cdk-blocks/`) or frontend (`src/`)',
+      '1. Make changes to the backend (`cdk-blocks/`). This app has no frontend (`"blocks.dev.frontend": false`): its clients call the API',
     );
   }
   return out;

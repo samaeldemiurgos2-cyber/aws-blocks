@@ -2,7 +2,7 @@
 
 ## Quick Reference
 
-- **Backend:** `cdk-blocks/index.ts` — APIs, auth, data models
+- **Backend:** `cdk-blocks/`, entry `index.ts` — APIs, auth, data models
 - **Frontend:** `src/` — imports backend APIs via `import { api } from 'cdk-blocks'`
 - **Imports:** backend code imports `Scope`, `ApiNamespace`, `ApiError`, `isBlocksError` and every Building Block class from `aws-cdk-blocks`, along with the block's errors constant where it has one there (e.g. `KVStore`, `KVStoreErrors`; `Realtime`, `Compute` and `Tracer` come without one); browser code and tests import client helpers from `aws-cdk-blocks/client`.
 - **Tests:** Run `test/e2e.test.ts` with `npm run test:e2e`. When the API changes, update the tests to exercise the new behavior; keep the `test/` directory and the `test:e2e` script.
@@ -68,6 +68,18 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
 A call is always `namespace.method(...)` — e.g. `api.createTodo(title)`, `api.listTodos()`. The namespace is the **exported variable name** in `cdk-blocks/index.ts` (`export const api = …` → `api`; `export const authApi = auth.createApi()` → `authApi`), not the 2nd `ApiNamespace` argument. A bare method name with no namespace will not resolve. (Auth is the same shape but pre-built: `authApi` exposes `getAuthState`/`setAuthState` — sign-up is `authApi.setAuthState({ action: 'signUp', … })`, not a bare `signUp`. In browser code, send it as `submitAuthAction(authApi, { action: 'signUp', … })` instead, so the rest of the page sees the result; see **Auth on the frontend**.)
 
 When a request names a call such as `orders.create(...)`, export `const orders = new ApiNamespace(scope, 'orders', …)` and define `create` there. Adding `create` to `api`, or exporting `ordersApi`, does not provide `orders.create`. Update frontend callers and tests to the requested name; keep existing methods unless the request replaces them.
+
+### The backend is a set of modules; `index.ts` is its entry
+
+`cdk-blocks/index.ts` is the file the dev server, the deployed backend and `cdk synth` load. Other files under `cdk-blocks/` are ordinary TypeScript it imports, in any layout, with no config change.
+
+- **Its exports are the API.** A namespace defined in another file is served once the entry exports it (`export { orders } from './orders.js'`). An exported plain object or function is served too, so keep helpers out of the entry's exports and avoid `export *` there.
+- **Other modules cannot take the `Scope` or a shared block (`auth`) from `index.ts`**: that is an import cycle. Pass them in (`export const orders = createOrdersApi(scope)`), or define them in a module that both import.
+- **Its imports decide which blocks exist.** A block is created when its `new KVStore(scope, …)` line runs; a file nothing imports creates no blocks, locally or on AWS.
+- **Its exported types are what the frontend sees.** `import type { Order } from 'cdk-blocks'` resolves against `index.ts`, so re-export shared types there (`export type { Order } from './orders.js'`). Only the API namespaces exist at runtime in the browser.
+- **Moving a block to another file changes nothing deployed.** Its resources are named from the scope ids and its own id, not the file. Changing its id, or putting it under a new nested `Scope`, creates new, empty resources.
+
+One file suits a small backend. When it holds unrelated things, the seams are: a namespace with the stores only it uses; shared blocks; code that touches no block (third-party clients, prompts, parsing); CDK-only code imported by `index.cdk.ts`.
 
 ### Errors that reach the client
 
@@ -239,7 +251,7 @@ Call `const stop = pollDashboard(render)` when the view mounts, and `stop()` whe
 
 ## Workflow
 
-1. Make changes to backend (`cdk-blocks/index.ts`) or frontend (`src/`)
+1. Make changes to backend (`cdk-blocks/`) or frontend (`src/`)
 2. Test with `npm run test:e2e`. Add tests to `test/e2e.test.ts` that call the API the way its existing tests do, and keep its `test.before`/`test.after`: they start a dev server only when nothing answers on the dev port (`package.json` `"blocks.dev.port"`, see step 3), wait until it is ready, and stop only a server they started. For API-only work this replaces a manual dev server plus curl probes. When a test run started its own server, it has stopped it by the time it exits, so there is nothing to stop or check afterwards. Run the local tests before `npm run deploy`; the scaffolded suite uses mocks without AWS credentials when `TEST_URL` is unset. If you added tests that require external access and cannot run them, tell the user what was not verified before deploying. After a frontend change, also check the page in a browser.
 3. For faster iteration, keep one dev server running and rerun tests against it:
    - Start `npm run dev` as a background process — use your harness's background-process feature if it has one, otherwise `npm run dev > dev.log 2>&1 &`. Keep the redirect: without it the background dev server still writes to your shell's output, and it stops at its next log line once that shell or pipe closes. Read `dev.log` for its output.
