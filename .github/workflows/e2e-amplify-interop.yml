@@ -1,19 +1,27 @@
 name: E2E Amplify Interop
 
-# Runs Amplify interop tests on PRs as a required, blocking check.
-# A failure here fails the PR — CDK Blocks must stay compatible with the
+# Runs the Amplify interop tests. CDK Blocks must stay compatible with the
 # Amplify Gen2 integration path.
 #
-# Jobs check out the PR's merge commit (actions/checkout's default), the
-# commit GitHub reads this file from, so a step added on main finds its script
-# even when the PR branch predates it.
+# The suites run on the PR, or in the merge queue on the merge result once the
+# AMPLIFY_INTEROP_IN_MERGE_QUEUE repository variable is true. Set it only while
+# E2E Amplify Interop (Required) is a required check of the main ruleset: the
+# queue doesn't wait for a check that isn't, so a failure there would not keep
+# a PR out of main. The variable is separate from AWS_E2E_IN_MERGE_QUEUE, whose
+# checks are already required (see pr-e2e.yml).
+#
+# Jobs check out the merge commit of the PR or the merge group
+# (actions/checkout's default), the commit GitHub reads this file from, so a
+# step added on main finds its script even when the PR branch predates it.
 
 on:
   pull_request:
     branches: ['*']
+  merge_group:
+    types: [checks_requested]
 
 concurrency:
-  group: e2e-amplify-interop-${{ github.event.pull_request.number }}
+  group: e2e-amplify-interop-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 # id-token: write is granted per job, only to the jobs that assume an AWS role,
@@ -29,7 +37,7 @@ jobs:
     name: Detect Changes
     runs-on: ubuntu-latest
     outputs:
-      # E2E account for this PR (see .github/actions/e2e-slot).
+      # E2E account for this run (see .github/actions/e2e-slot).
       e2e-index: ${{ steps.e2e-slot.outputs.index }}
       source-changed: ${{ steps.check.outputs.source-changed }}
     steps:
@@ -39,8 +47,21 @@ jobs:
       - id: e2e-slot
         uses: ./.github/actions/e2e-slot
       - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_QUEUE: ${{ vars.AMPLIFY_INTEROP_IN_MERGE_QUEUE }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
-          if git diff --name-only origin/main...HEAD | grep -qE '^(packages|test-apps|scripts)/|^\.github/workflows/e2e-amplify-interop\.yml$'; then
+          if [ "$IN_QUEUE" = true ]; then runs_on=merge_group; else runs_on=pull_request; fi
+          if [ "$EVENT" != "$runs_on" ]; then
+            echo "::notice::The Amplify interop tests run on $runs_on events, not on this one."
+            echo "source-changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # On its own line, so that a diff that fails (an unknown base) fails the
+          # job. In a pipe to grep it would read as "no source change".
+          changed="$(git diff --name-only "${MERGE_GROUP_BASE:-origin/main}...HEAD")"
+          if grep -qE '^(packages|test-apps|scripts)/|^\.github/workflows/e2e-amplify-interop\.yml$' <<<"$changed"; then
             echo "source-changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "source-changed=false" >> "$GITHUB_OUTPUT"
@@ -54,7 +75,7 @@ jobs:
     # 30 minutes to deploy and test, plus up to 10 for the sandbox teardown's retries.
     timeout-minutes: 40
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.source-changed == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.detect-changes.outputs.source-changed == 'true' && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     environment: e2e
     steps:
@@ -166,7 +187,7 @@ jobs:
     # 30 minutes to deploy and test, plus up to 10 for the sandbox teardown's retries.
     timeout-minutes: 40
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.source-changed == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    if: needs.detect-changes.outputs.source-changed == 'true' && (github.event_name == 'merge_group' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     environment: e2e
     env:

@@ -73,17 +73,18 @@ describe('Cancel Superseded Merge Groups', () => {
 		assert.ok(!job.steps.some((s) => s.uses));
 	});
 
-	it("cancels the older runs of this PR's earlier merge groups in the four PR workflows", () => {
+	it("cancels the older runs of this PR's earlier merge groups in every workflow the queue runs", () => {
 		const r = run({
 			in_progress: [
 				[1, 'gh-readonly-queue/main/pr-12-aaaa', EARLIER, E2E],
 				[2, 'gh-readonly-queue/main/pr-12-aaaa', EARLIER, '.github/workflows/pr-e2e-hosting.yml'],
+				[5, 'gh-readonly-queue/main/pr-12-aaaa', EARLIER, '.github/workflows/e2e-amplify-interop.yml'],
 			],
 			queued: [[3, 'gh-readonly-queue/main/pr-12-cccc', EARLIER, '.github/workflows/pr-checks.yml']],
 			waiting: [[4, 'gh-readonly-queue/main/pr-12-aaaa', EARLIER, '.github/workflows/pr-e2e-compute.yml']],
 		});
 		assert.equal(r.status, 0, r.stdout);
-		assert.deepEqual(r.cancelled.sort(), ['1', '2', '3', '4']);
+		assert.deepEqual(r.cancelled.sort(), ['1', '2', '3', '4', '5']);
 	});
 
 	it("leaves this group's runs, other PRs, newer runs and other workflows alone", () => {

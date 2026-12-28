@@ -18,8 +18,10 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { describe, it } from 'node:test';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
@@ -445,3 +447,77 @@ for (const [file, spec] of Object.entries(REQUIRED)) {
 		}
 	});
 }
+
+// The simulation above is given Detect Changes' outputs. This runs the interop
+// workflow's own script on a real repository: the suites must run on exactly
+// one of the two events, and a diff that fails must fail the job, not read as
+// "no source change", which the required check passes.
+describe('e2e-amplify-interop.yml Detect Changes', () => {
+	const { jobs } = parse(readFileSync(`${WORKFLOWS}e2e-amplify-interop.yml`, 'utf8'));
+	const step = jobs['detect-changes'].steps.find((s) => s.id === 'check');
+	const dir = mkdtempSync(join(tmpdir(), 'interop-detect-'));
+	after(() => rmSync(dir, { recursive: true, force: true }));
+
+	const git = (...args) => {
+		const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+			cwd: dir,
+			encoding: 'utf8',
+		});
+		assert.equal(r.status, 0, r.stderr);
+		return r.stdout.trim();
+	};
+	git('init', '-q');
+	git('commit', '-q', '--allow-empty', '-m', 'base');
+	const base = git('rev-parse', 'HEAD');
+	const commits = {};
+	for (const [change, path] of [
+		['source', 'packages'],
+		['docs', 'docs'],
+	]) {
+		git('checkout', '-q', '--detach', base);
+		mkdirSync(join(dir, path));
+		writeFileSync(join(dir, path, 'file'), '');
+		git('add', '-A');
+		git('commit', '-q', '-m', change);
+		commits[change] = git('rev-parse', 'HEAD');
+	}
+
+	/** Runs the step on `change`; `mergeBase` is the commit the event (or origin/main) names, if it exists. */
+	function detect(event, inQueue, change, mergeBase = base) {
+		git('checkout', '-q', '--detach', commits[change]);
+		if (event === 'pull_request' && mergeBase !== base) git('update-ref', '-d', 'refs/remotes/origin/main');
+		else git('update-ref', 'refs/remotes/origin/main', base);
+		const ctx = {
+			github: { event_name: event, event: event === 'merge_group' ? { merge_group: { base_sha: mergeBase } } : {} },
+			vars: { AMPLIFY_INTEROP_IN_MERGE_QUEUE: inQueue },
+		};
+		const output = join(dir, '.git', 'step-output');
+		writeFileSync(output, '');
+		const env = Object.fromEntries(Object.entries(step.env).map(([k, v]) => [k, interpolate(v, ctx)]));
+		const r = spawnSync('bash', ['-e', '-c', step.run], {
+			cwd: dir,
+			env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, ...env },
+			encoding: 'utf8',
+		});
+		return { failed: r.status !== 0, output: readFileSync(output, 'utf8').trim() };
+	}
+
+	for (const inQueue of [undefined, 'false', 'true']) {
+		for (const event of ['pull_request', 'merge_group']) {
+			const runs = event === (inQueue === 'true' ? 'merge_group' : 'pull_request');
+			it(`${runs ? 'selects' : 'skips'} the suites on ${event} with the variable ${inQueue ?? 'unset'}`, () => {
+				assert.deepEqual(detect(event, inQueue, 'source'), { failed: false, output: `source-changed=${runs}` });
+				assert.deepEqual(detect(event, inQueue, 'docs'), { failed: false, output: 'source-changed=false' });
+			});
+		}
+	}
+
+	for (const [event, inQueue] of [
+		['pull_request', undefined],
+		['merge_group', 'true'],
+	]) {
+		it(`fails on ${event} when the base commit is unknown`, () => {
+			assert.deepEqual(detect(event, inQueue, 'source', 'd'.repeat(40)), { failed: true, output: '' });
+		});
+	}
+});

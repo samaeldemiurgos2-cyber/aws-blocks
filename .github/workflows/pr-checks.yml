@@ -162,7 +162,7 @@ jobs:
   # and the runs of its old group would go on deploying, holding the account
   # locks for up to 90 minutes. Concurrency groups can't key on the PR number
   # here (an expression can't cut it out of the ref), so this job cancels the
-  # runs of this PR's older merge groups in all four PR workflows: runs on a
+  # runs of this PR's older merge groups in every workflow the queue runs: runs on a
   # gh-readonly-queue/main/pr-<n>- branch other than this run's, created
   # before it. It checks out nothing, so no merge group code runs with its
   # actions: write token. Tested in scripts/ci/merge-group-cancel.test.mjs.
@@ -196,7 +196,8 @@ jobs:
             while IFS=$'\t' read -r id run_branch run_created path; do
               case $path in
                 .github/workflows/pr-checks.yml | .github/workflows/pr-e2e.yml | \
-                  .github/workflows/pr-e2e-hosting.yml | .github/workflows/pr-e2e-compute.yml) ;;
+                  .github/workflows/pr-e2e-hosting.yml | .github/workflows/pr-e2e-compute.yml | \
+                  .github/workflows/e2e-amplify-interop.yml) ;;
                 *) continue ;;
               esac
               if [[ $run_branch == "$prefix"* && $run_branch != "$branch" && $run_created < "$created" ]]; then
