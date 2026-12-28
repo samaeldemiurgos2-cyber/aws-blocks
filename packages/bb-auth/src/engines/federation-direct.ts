@@ -726,6 +726,13 @@ export class DirectFederationEngine implements FederationEngine {
 		if (!tokens) throw idpError('The identity provider rejected the authorization code.');
 		const expiresAt = (seconds: number | undefined) =>
 			Date.now() + (seconds ?? DEFAULT_TOKEN_LIFETIME_SECONDS) * 1000;
+		// The token lifetimes the provider stated, for `onSignIn`'s `providerTokens` (`exposeProviderTokens`).
+		const lifetimes = {
+			...(tokens.expiresIn !== undefined ? { accessTokenExpiresAt: Date.now() + tokens.expiresIn * 1000 } : {}),
+			...(tokens.refreshExpiresIn !== undefined
+				? { refreshTokenExpiresAt: Date.now() + tokens.refreshExpiresIn * 1000 }
+				: {}),
+		};
 
 		if (this.oauth2) {
 			const raw = await this.fetchUserInfo(this.oauth2.endpoints.userInfo, tokens.accessToken);
@@ -758,6 +765,7 @@ export class DirectFederationEngine implements FederationEngine {
 				expiresAt: expiresAt(tokens.expiresIn),
 				accessToken: tokens.accessToken,
 				...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
+				...lifetimes,
 			};
 		}
 
@@ -785,6 +793,7 @@ export class DirectFederationEngine implements FederationEngine {
 			idToken: tokens.idToken,
 			...(tokens.accessToken ? { accessToken: tokens.accessToken } : {}),
 			...(tokens.refreshToken ? { refreshToken: tokens.refreshToken } : {}),
+			...lifetimes,
 		};
 	}
 
@@ -803,7 +812,13 @@ export class DirectFederationEngine implements FederationEngine {
 		meta: ProviderMetadata,
 		params: Record<string, string>,
 		purpose: 'code' | 'refresh',
-	): Promise<{ accessToken: string; idToken?: string; refreshToken?: string; expiresIn?: number } | null> {
+	): Promise<{
+		accessToken: string;
+		idToken?: string;
+		refreshToken?: string;
+		expiresIn?: number;
+		refreshExpiresIn?: number;
+	} | null> {
 		const secret = await this.clientSecret();
 		const body = new URLSearchParams({ ...params, client_id: this.config.clientId });
 		const headers: Record<string, string> = {
@@ -872,11 +887,13 @@ export class DirectFederationEngine implements FederationEngine {
 		const idToken = stringField(obj, 'id_token');
 		const refreshToken = stringField(obj, 'refresh_token');
 		const expiresIn = numberField(obj, 'expires_in');
+		const refreshExpiresIn = refreshToken ? numberField(obj, 'refresh_token_expires_in') : undefined;
 		return {
 			accessToken,
 			...(idToken ? { idToken } : {}),
 			...(refreshToken ? { refreshToken } : {}),
 			...(expiresIn !== undefined ? { expiresIn } : {}),
+			...(refreshExpiresIn !== undefined ? { refreshExpiresIn } : {}),
 		};
 	}
 

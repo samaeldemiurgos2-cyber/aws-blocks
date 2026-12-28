@@ -23,6 +23,8 @@ export interface SignInRecord {
 	userId: string;
 	email: string | null;
 	provider: string;
+	/** Which provider tokens `onSignIn` received (`exposeProviderTokens`); `null` when none. */
+	providerTokens?: { refreshToken: boolean; accessToken: boolean } | null;
 }
 
 /** A backend `*GetLastSignInUser` method, scoped to one OIDC `Auth` instance. */

@@ -336,7 +336,7 @@ export interface AuthCommonOptions {
     logger?: ChildLogger;
     // @deprecated (undocumented)
     oidcProviders?: ERROR_replaced_by_providers;
-    onSignIn?: (user: AuthenticatedUser, context: BlocksContext) => Promise<void>;
+    onSignIn?: (user: AuthenticatedUser, context: BlocksContext, details: SignInDetails) => Promise<void>;
     onSignOut?: (user: AuthenticatedUser, context: BlocksContext) => Promise<void>;
     redirects?: RedirectOptions;
     removalPolicy?: 'destroy' | 'retain';
@@ -642,6 +642,7 @@ export interface DeviceRecord {
 // @public
 export interface DirectOidcProvider extends OidcProviderBase {
     clientSecret?: ProviderSecretRef;
+    exposeProviderTokens?: boolean;
     groupsClaim?: string;
     type: 'oidc';
 }
@@ -1045,6 +1046,14 @@ export type ProviderIdOf<O extends AuthOptions> = O extends {
 export type ProviderSecretRef = AppSettingRef | SecretRef;
 
 // @public
+export interface ProviderTokens {
+    readonly accessToken?: string;
+    readonly accessTokenExpiresAt?: number;
+    readonly refreshToken?: string;
+    readonly refreshTokenExpiresAt?: number;
+}
+
+// @public
 export type ReadAttrOf<O extends AuthOptions> = O extends {
     users: {
         attributes: readonly [unknown, ...unknown[]];
@@ -1113,6 +1122,11 @@ export interface SessionOptions {
 // @public
 export interface SetPasswordOptions {
     permanent?: boolean;
+}
+
+// @public
+export interface SignInDetails {
+    readonly providerTokens?: ProviderTokens;
 }
 
 // @public

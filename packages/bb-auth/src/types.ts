@@ -205,8 +205,22 @@ export interface AuthCommonOptions {
 	 * Runs only for sign-ins that go through this block (its sign-in API or its
 	 * federation routes) — not for a frontend that signs in directly against
 	 * Cognito, such as an Amplify client library with its own app client.
+	 *
+	 * `details` says more about the sign-in. Its `providerTokens` is set only
+	 * for a provider whose entry sets
+	 * {@link DirectOidcProvider.exposeProviderTokens}; a callback that takes
+	 * only `(user, context)` keeps working unchanged.
+	 *
+	 * @example
+	 * ```ts
+	 * onSignIn: async (user, _context, { providerTokens }) => {
+	 *   if (user.signInProvider === 'apple' && providerTokens?.refreshToken) {
+	 *     await appleTokens.put(user.userId, await encrypt(providerTokens.refreshToken));
+	 *   }
+	 * }
+	 * ```
 	 */
-	onSignIn?: (user: AuthenticatedUser, context: BlocksContext) => Promise<void>;
+	onSignIn?: (user: AuthenticatedUser, context: BlocksContext, details: SignInDetails) => Promise<void>;
 
 	/**
 	 * Called before the session is destroyed. Errors are logged and never block sign-out.
@@ -1104,6 +1118,44 @@ export interface UserCandidate {
 	readonly claims: Readonly<Record<string, unknown>>;
 }
 
+/** What {@link AuthCommonOptions.onSignIn} receives as its third argument, besides the user and the request. */
+export interface SignInDetails {
+	/**
+	 * The provider's own tokens from this sign-in's token response. Set only
+	 * when the sign-in went through a directly federated provider (a
+	 * `store: 'builtin'` block's `type: 'oidc'`, `github()`, `customOauth2()` or
+	 * `stubIdp()` entry) whose entry sets
+	 * {@link DirectOidcProvider.exposeProviderTokens}; `undefined` for every
+	 * other sign-in (email + password, a Cognito-federated provider,
+	 * `signInVerified()`).
+	 *
+	 * Not enumerable: `JSON.stringify(details)` and a logged `details` leave it
+	 * out.
+	 *
+	 * ⚠️ **Sensitive.** Credentials for the user's account at the provider.
+	 * Never return them from an API method or log them.
+	 */
+	readonly providerTokens?: ProviderTokens;
+}
+
+/**
+ * A directly federated provider's tokens from one sign-in, as its token
+ * endpoint returned them. See {@link SignInDetails.providerTokens}.
+ *
+ * ⚠️ **Sensitive.** Credentials for the user's account at the provider: keep
+ * them server-side and encrypted, and never send them to a client or log them.
+ */
+export interface ProviderTokens {
+	/** The refresh token (`refresh_token`), when the provider issued one. Apple's revoke endpoint takes it. */
+	readonly refreshToken?: string;
+	/** When the refresh token expires, ms since the epoch: from `refresh_token_expires_in`, when the provider sent it. */
+	readonly refreshTokenExpiresAt?: number;
+	/** The access token (`access_token`), when the provider issued one. */
+	readonly accessToken?: string;
+	/** When the access token expires, ms since the epoch: from `expires_in`, when the provider sent it. */
+	readonly accessTokenExpiresAt?: number;
+}
+
 /** Settings shared by both OIDC engines: {@link DirectOidcProvider} and {@link CognitoOidcProvider}. */
 export interface OidcProviderBase extends ProviderCommon {
 	/** Issuer URL. Endpoints are discovered from `{issuer}/.well-known/openid-configuration`. */
@@ -1148,6 +1200,44 @@ export interface DirectOidcProvider extends OidcProviderBase {
 	 * @example groupsClaim: 'groups'   // Okta, Entra ID
 	 */
 	groupsClaim?: string;
+	/**
+	 * Hand this provider's own tokens from the sign-in's token response (its
+	 * refresh token and access token) to `onSignIn`, as
+	 * {@link SignInDetails.providerTokens}. Off by default: `onSignIn` gets no
+	 * provider token.
+	 *
+	 * Turn it on when your app must call the provider later on the user's
+	 * behalf, outside a session. The case it exists for is Sign in with Apple:
+	 * an app that offers account deletion must revoke the user's Apple tokens
+	 * when the account is deleted (App Store Review Guideline 5.1.1(v)), and
+	 * Apple's revoke endpoint takes the refresh token. Keep the token encrypted,
+	 * server-side, and use it at erase (README: "Revoke a provider's tokens at
+	 * account deletion").
+	 *
+	 * This option hands the tokens to `onSignIn` only. It sends none of them
+	 * to the client (not in an RPC response, the auth state, a callback
+	 * redirect or a cookie), logs none of them, and puts none in an audit
+	 * record. `providerTokens` is not enumerable, so `JSON.stringify` or
+	 * logging the `details` argument leaves them out.
+	 *
+	 * One exception, independent of this option: with `allowBearerAuth: true`,
+	 * `/cdk-blocks/auth/exchange` returns the provider's access token and
+	 * refresh token to the native client that signed in, as its bearer tokens,
+	 * unless that client sends `tokens: false` (and
+	 * `/cdk-blocks/auth/exchange/refresh` returns the renewed ones).
+	 *
+	 * The block also keeps these tokens in its session row, as before, to
+	 * refresh the session and to revoke the token at sign-out. So a provider
+	 * that rotates refresh tokens can make the copy you kept stale, and a
+	 * provider that advertises a `revocation_endpoint` has already revoked it
+	 * once the user signs out of that session.
+	 *
+	 * ⚠️ **Sensitive.** The tokens are credentials for the user's account at
+	 * the provider.
+	 *
+	 * @default false
+	 */
+	exposeProviderTokens?: boolean;
 }
 
 /**

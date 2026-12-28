@@ -280,6 +280,7 @@ const DIRECT_OIDC = {
 	type: 'value',
 	clientSecret: 'value',
 	groupsClaim: 'value',
+	exposeProviderTokens: 'boolean',
 } as const satisfies ShapeOf<DirectOidcProvider>;
 
 const OAUTH2_PROVIDER = {
@@ -287,6 +288,7 @@ const OAUTH2_PROVIDER = {
 	type: 'value',
 	clientSecret: 'value',
 	groupsClaim: 'value',
+	exposeProviderTokens: 'boolean',
 	oauth2: { object: OAUTH2 },
 } as const satisfies ShapeOf<OAuth2Provider>;
 
@@ -295,6 +297,7 @@ const STUB_PROVIDER = {
 	type: 'value',
 	clientSecret: 'value',
 	groupsClaim: 'value',
+	exposeProviderTokens: 'boolean',
 	stubIdp: { object: STUB_IDP },
 } as const satisfies ShapeOf<StubProvider>;
 

@@ -356,7 +356,14 @@ const authCMfa = new Auth(scope, 'authCMfa', {
 
 const oidcProfiles = new KVStore(scope, 'oidc-profiles');
 
-type SignInRecord = { userId: string; email: string | null; provider: string };
+// `providerTokens` records only which provider tokens `onSignIn` received
+// (`exposeProviderTokens`), never the tokens themselves.
+type SignInRecord = {
+  userId: string;
+  email: string | null;
+  provider: string;
+  providerTokens?: { refreshToken: boolean; accessToken: boolean } | null;
+};
 
 const signInKey = (instance: string, userId: string) => `signin:${instance}:${userId}`;
 
@@ -379,16 +386,17 @@ async function readSignIn(instance: string, userId: string): Promise<SignInRecor
 const stubsAllowed = getDeploymentType() !== 'production';
 
 /** The OIDC provider of every e2e instance: the stub IdP, or a placeholder real provider in production. */
-function e2eOidcProvider(): BuiltinProvider {
+function e2eOidcProvider(options: { exposeProviderTokens?: boolean } = {}): BuiltinProvider {
   return stubsAllowed
-    ? stubIdp({ onAuthorize: (req) => req.users[0] })
-    : { type: 'oidc', issuer: 'https://accounts.google.com', clientId: 'e2e-placeholder' };
+    ? { ...stubIdp({ onAuthorize: (req) => req.users[0] }), ...options }
+    : { type: 'oidc', issuer: 'https://accounts.google.com', clientId: 'e2e-placeholder', ...options };
 }
 
 // The record key is the provider id on both the server and the client.
+// `corporate` hands its tokens to `onSignIn` (`exposeProviderTokens`); `google` does not.
 const oidcAuthProviders = {
   google: e2eOidcProvider(),
-  corporate: e2eOidcProvider(),
+  corporate: e2eOidcProvider({ exposeProviderTokens: true }),
 };
 
 function isOidcProvider(id: string): id is keyof typeof oidcAuthProviders {
@@ -398,8 +406,15 @@ function isOidcProvider(id: string): id is keyof typeof oidcAuthProviders {
 const oidcAuth = new Auth(scope, 'oidc-auth', {
   store: 'builtin',
   providers: oidcAuthProviders,
-  onSignIn: async (user) => {
-    await recordSignIn('oidc-auth', { userId: user.userId, email: user.attributes.email ?? null, provider: user.signInProvider });
+  onSignIn: async (user, _context, { providerTokens }) => {
+    await recordSignIn('oidc-auth', {
+      userId: user.userId,
+      email: user.attributes.email ?? null,
+      provider: user.signInProvider,
+      providerTokens: providerTokens
+        ? { refreshToken: Boolean(providerTokens.refreshToken), accessToken: Boolean(providerTokens.accessToken) }
+        : null,
+    });
   },
 });
 

@@ -37,6 +37,8 @@ export interface TokenOverrides {
 	omitIdToken?: boolean;
 	/** Override the `iss` claim. */
 	issuer?: string;
+	/** Send `refresh_token_expires_in` with this many seconds. */
+	refreshTokenExpiresIn?: number;
 }
 
 /** A recorded request to the fake IdP. */
@@ -206,6 +208,9 @@ export class FakeIdp {
 			token_type: 'Bearer',
 			expires_in: 3600,
 			refresh_token: refresh,
+			...(this.overrides.refreshTokenExpiresIn !== undefined
+				? { refresh_token_expires_in: this.overrides.refreshTokenExpiresIn }
+				: {}),
 			...(this.overrides.omitIdToken ? {} : { id_token: await this.idToken(clientId, sub, nonce, claims) }),
 		};
 	}

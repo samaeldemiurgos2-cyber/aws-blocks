@@ -146,6 +146,24 @@ describe('DirectFederationEngine', () => {
 		assert.ok(token.form.get('code_verifier'), 'the verifier is sent');
 	});
 
+	test("the identity carries the token lifetimes the provider stated, and none it didn't", async () => {
+		const { engine } = makeEngine(okta());
+		const before = Date.now();
+		idp.overrides = { refreshTokenExpiresIn: 86_400 };
+		const stated = await signIn(idp, engine);
+		assert.ok(stated.kind === 'direct');
+		const { accessTokenExpiresAt, refreshTokenExpiresAt } = stated;
+		assert.ok(accessTokenExpiresAt !== undefined && accessTokenExpiresAt >= before + 3_600_000);
+		assert.ok(accessTokenExpiresAt <= Date.now() + 3_600_000);
+		assert.ok(refreshTokenExpiresAt !== undefined && refreshTokenExpiresAt >= before + 86_400_000);
+		assert.ok(refreshTokenExpiresAt <= Date.now() + 86_400_000);
+
+		idp.overrides = {};
+		const unstated = await signIn(idp, engine);
+		assert.ok(unstated.kind === 'direct');
+		assert.strictEqual(unstated.refreshTokenExpiresAt, undefined, 'no refresh_token_expires_in, no lifetime');
+	});
+
 	test('a confidential client sends its secret (client_secret_post)', async () => {
 		idp.clientSecret = 's3cret';
 		const { engine } = makeEngine(okta({ clientSecret: { fullId: 'okta-secret', get: async () => 's3cret' } }));

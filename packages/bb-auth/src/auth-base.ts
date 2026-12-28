@@ -155,9 +155,11 @@ import type {
 	ProtectHandlers,
 	ProtectOptions,
 	ProviderIdOf,
+	ProviderTokens,
 	ReadAttrOf,
 	RequireAuthOptions,
 	ResetPasswordResult,
+	SignInDetails,
 	SignInNextStep,
 	SignInOptions,
 	SignInResult,
@@ -1852,8 +1854,36 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 			context,
 			this.recordFromFederated(providerId, identity),
 			identity.kind === 'direct' ? identity.claims : undefined,
+			this.signInDetails(providerId, identity),
 		);
 		return { user, identity };
+	}
+
+	/**
+	 * What `onSignIn` gets as `details` for a federated sign-in: the provider's
+	 * tokens only for a direct provider that sets `exposeProviderTokens: true`.
+	 * `providerTokens` is not enumerable, so serializing or logging `details`
+	 * leaves the tokens out.
+	 */
+	private signInDetails(providerId: string, identity: FederatedIdentity): SignInDetails {
+		const details: SignInDetails = {};
+		if (identity.kind !== 'direct') return details;
+		const provider = this.providers.get(providerId)?.provider;
+		if (provider?.family !== 'oidc' || provider.transport !== 'direct') return details;
+		const config = provider.config;
+		if (config.federateVia === 'cognito' || config.exposeProviderTokens !== true) return details;
+		const tokens: ProviderTokens = Object.freeze({
+			...(identity.refreshToken ? { refreshToken: identity.refreshToken } : {}),
+			...(identity.refreshToken && identity.refreshTokenExpiresAt !== undefined
+				? { refreshTokenExpiresAt: identity.refreshTokenExpiresAt }
+				: {}),
+			...(identity.accessToken ? { accessToken: identity.accessToken } : {}),
+			...(identity.accessToken && identity.accessTokenExpiresAt !== undefined
+				? { accessTokenExpiresAt: identity.accessTokenExpiresAt }
+				: {}),
+		});
+		Object.defineProperty(details, 'providerTokens', { value: tokens, enumerable: false });
+		return details;
 	}
 
 	// ── Internals ───────────────────────────────────────────────────────────
@@ -2048,6 +2078,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		context: BlocksContext,
 		record: SessionRecord,
 		idpClaims?: Record<string, unknown>,
+		details: SignInDetails = {},
 	): Promise<AuthenticatedUser<O>> {
 		const identity = identityOf(record);
 		try {
@@ -2098,7 +2129,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		const user = this.toUser(identity);
 		if (this.config.onSignIn) {
 			try {
-				await this.config.onSignIn(user, context);
+				await this.config.onSignIn(user, context, details);
 			} catch (e) {
 				await this.sessions.delete(sessionId);
 				clearSessionCookie(context, this.fullId, this.cookieMode);

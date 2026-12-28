@@ -585,6 +585,10 @@ export type FederatedIdentity =
 			idToken?: string;
 			accessToken?: string;
 			refreshToken?: string;
+			/** From the token response's `expires_in`, when sent: ms since the epoch. */
+			accessTokenExpiresAt?: number;
+			/** From the token response's `refresh_token_expires_in`, when sent: ms since the epoch. */
+			refreshTokenExpiresAt?: number;
 	  };
 
 /**

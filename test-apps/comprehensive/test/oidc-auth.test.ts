@@ -344,6 +344,23 @@ export function oidcAuthTests(getApi: () => typeof apiType) {
         });
       });
 
+      test("onSignIn gets the provider's tokens only from a provider with exposeProviderTokens", async () => {
+        const baseUrl = getBaseUrl();
+        const api = getApi();
+
+        const exposed = await signInVia(baseUrl, 'signin', 'corporate', 'oidcRequireAuth');
+        const exposedRecord = await pollOidcSignIn(api, exposed.userId);
+        assert.deepStrictEqual(exposedRecord.providerTokens, { refreshToken: true, accessToken: true });
+
+        const plain = await signInVia(baseUrl, 'signin', 'google', 'oidcRequireAuth');
+        const plainRecord = await pollOidcSignIn(api, plain.userId);
+        assert.strictEqual(plainRecord.providerTokens, null, 'google does not set exposeProviderTokens');
+
+        for (const cookies of [exposed.sessionCookies, plain.sessionCookies]) {
+          await fetch(`${baseUrl}/cdk-blocks/auth/signout`, { method: 'POST', headers: { cookie: cookies.join('; ') } });
+        }
+      });
+
       // ── Sign-in read-back durability (regression, #284) ──────────────────
       //
       // The record used to live in a module-level variable, so only the Lambda
