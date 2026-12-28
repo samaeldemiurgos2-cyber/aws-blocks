@@ -585,12 +585,17 @@ export class KVStore<
 	 * Write multiple values. Each entry is `{ key, value }` plus an optional
 	 * expiry (`ttlSeconds` or `expiresAt`). Every value is validated first, so
 	 * nothing is written when one entry fails. Batch writes take no conditions.
+	 * On AWS the writes run in no fixed order, except that the later write of a
+	 * repeated key wins. When a DynamoDB request fails there, any of the other
+	 * entries can be written.
 	 *
 	 * @throws {KVStoreErrors.ValidationFailed} As for `put`.
 	 * @throws {KVStoreErrors.ItemTooLarge} If an item exceeds 400 KB.
 	 * @throws {KVStoreErrors.BatchIncomplete} (AWS runtime only) If DynamoDB
 	 *   leaves writes unprocessed after the retry budget is exhausted, typically under
-	 *   sustained throttling. The local mock never throttles, so it does not throw this.
+	 *   sustained throttling. The message counts the entries that DynamoDB has not
+	 *   confirmed. Some of them can be written already, so send the whole batch again.
+	 *   The local mock never throttles, so it does not throw this.
 	 *
 	 * @example
 	 * ```typescript
@@ -615,12 +620,15 @@ export class KVStore<
 	}
 
 	/**
-	 * Delete multiple values by key.
+	 * Delete multiple values by key. On AWS the deletes run in no fixed order, and
+	 * when a DynamoDB request fails, any of the other keys can be deleted.
 	 *
 	 * @throws {KVStoreErrors.InvalidQuery} If a key has the wrong shape for this store.
 	 * @throws {KVStoreErrors.BatchIncomplete} (AWS runtime only) If DynamoDB
 	 *   leaves deletes unprocessed after the retry budget is exhausted, typically under
-	 *   sustained throttling. The local mock never throttles, so it does not throw this.
+	 *   sustained throttling. The message counts the entries that DynamoDB has not
+	 *   confirmed. Some of them can be deleted already, so send the whole batch again.
+	 *   The local mock never throttles, so it does not throw this.
 	 *
 	 * @example
 	 * ```typescript

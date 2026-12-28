@@ -108,7 +108,7 @@ Match an error by name with `isBlocksError`. See the catch in [Rewrite a store o
 | `KVStoreErrors.ValidationFailed` | `ValidationFailedException` | A value or an expiry is not valid. The causes are listed below. |
 | `KVStoreErrors.InvalidQuery` | `InvalidQueryException` | The call has the wrong shape. The causes are listed below. |
 | `KVStoreErrors.ItemTooLarge` | `ItemTooLargeException` | An item is larger than 400 KB. |
-| `KVStoreErrors.BatchIncomplete` | `BatchIncompleteException` | A batch call left entries unprocessed. AWS runtime only. |
+| `KVStoreErrors.BatchIncomplete` | `BatchIncompleteException` | A batch call did not complete. The message counts the entries that DynamoDB has not confirmed. Some of them can be written already, so send the whole batch again. AWS runtime only. |
 
 `ValidationFailedException` is thrown for a value that:
 
@@ -280,7 +280,7 @@ The error has a `retriable` flag. It is true when a value check took part in a f
 
 A conditional write is atomic for its item, on AWS and in the local mock. No other write to that item lands between the call's check and its write.
 
-There is no transaction across items. A batch call is not atomic on AWS. After a `BatchIncompleteException`, the entries that DynamoDB processed stay written. For a transaction, use `transaction()` on [`Database`](../bb-database/README.md#transactions).
+There is no transaction across items. A batch call is not atomic on AWS. After a `BatchIncompleteException`, the entries that DynamoDB processed stay written. These can include entries that the message counts as not confirmed. For a transaction, use `transaction()` on [`Database`](../bb-database/README.md#transactions).
 
 ## Counters
 
@@ -444,6 +444,10 @@ await todos.deleteBatch([{ userId: 'alice', todoId: '003' }]);
 ```
 
 `getBatch` returns the values in the order of the keys, with `null` for a key that is absent or expired. `putBatch` validates every value, takes an expiry for each entry, and takes no conditions. On AWS, a batch call throws `BatchIncompleteException` if DynamoDB leaves entries unprocessed after the retries.
+
+On AWS, a batch call sends one DynamoDB request for each 25 writes or 100 reads, with at most 16 requests in flight. Parallel batch calls on one store share this limit: each call has one request of its own, and all calls together have 15 more. A batch call slows down when DynamoDB throttles, or when a response reaches the 16 MB limit of DynamoDB, and speeds up again when its requests complete. The requests run in no fixed order, except that the later write wins when a `putBatch` repeats a key. A request that is throttled, loses its connection, or gets a temporary server error while others are in flight is sent again on its own, and the call throws if it fails again. Another error, such as a missing permission, ends the call without a retry. Any of the entries can be written when a call throws, and after a lost connection DynamoDB can still write some of them later.
+
+The message of a `BatchIncompleteException` has the number of entries that DynamoDB has not confirmed. That is not the number of missing entries: a write can be complete although its connection was lost before the answer. To recover, send the whole batch again.
 
 ## Reads and schema changes
 

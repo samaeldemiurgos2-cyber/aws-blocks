@@ -110,6 +110,11 @@ export const KVStoreErrors = {
 	 * error, so callers can back off and resubmit. Without it, a caller would lose
 	 * writes with no error, or mistake a throttled read for a missing item.
 	 *
+	 * The message counts the entries that DynamoDB has not confirmed. Some of those
+	 * writes can be complete already, because a connection can be lost after
+	 * DynamoDB wrote the entries. Send the whole batch again, and do not take the
+	 * number as what is missing.
+	 *
 	 * The in-memory mock never throttles, so it never produces this error. The
 	 * constant is shared only so that the code that catches the error is the same
 	 * for both.
@@ -244,9 +249,10 @@ export const KVStoreMessages = {
 	cursorKeyMismatch: (expected: string[]) => `cursor must hold exactly the key attributes ${expected.join(', ')}`,
 	cursorPartitionMismatch: (field: string) => `cursor belongs to another '${field}' partition than the where clause`,
 	itemTooLarge: (bytes: number) => `Item size has exceeded the maximum allowed size of 400 KB (got ${bytes} bytes)`,
-	batchIncomplete: (operation: string, remaining: number, attempts: number) =>
-		`${operation} did not complete: ${remaining} entr${remaining === 1 ? 'y' : 'ies'} still unprocessed ` +
-		`after ${attempts} attempts (DynamoDB throttling or response-size limits). Retry with backoff.`,
+	batchIncomplete: (operation: string, unconfirmed: number, attempts: number) =>
+		`${operation} did not complete: DynamoDB has not confirmed ${unconfirmed} entr${unconfirmed === 1 ? 'y' : 'ies'}. ` +
+		`It left entries unprocessed after ${attempts} attempts (throttling or response-size limits). ` +
+		'Send the whole batch again, with backoff: a write that is not confirmed can be complete already.',
 } as const;
 
 /**
