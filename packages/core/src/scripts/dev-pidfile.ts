@@ -13,9 +13,10 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { BLOCKS_SANDBOX_DIR } from '../common/constants.js';
+import { type WindowsProcess, windowsProcesses } from './process-tree.js';
 
 /** Persisted identity of the dev server that owns a given front-door port. */
 export interface DevServerPidRecord {
@@ -29,7 +30,9 @@ export interface DevServerPidRecord {
    * `pid`'s command line when the record was written (`''` where it can't be
    * read). A live `pid` counts as this dev server only while its command line
    * still matches, so a pid the OS has since reused never blocks a start.
-   * Absent in a record written by an older version.
+   * Absent in a record written by an older version. On Windows it is always
+   * `''`, and a reused pid is told apart by when its process started instead
+   * (see {@link recordLiveness}).
    */
   command?: string;
   /** `ppid`'s command line when the record was written; see {@link command}. */
@@ -131,7 +134,11 @@ export function isPidAlive(pid: number, kill: (pid: number, signal: number) => v
   }
 }
 
-/** Read `pid`'s full command line (`ps -ww -o command=`), '' on any failure or Windows. */
+/**
+ * Read `pid`'s full command line (`ps -ww -o command=`), '' on any failure or Windows.
+ * Windows has no `ps`, and a CIM query takes about a second; there a reused pid is told
+ * apart by when its process started instead (see {@link recordLiveness}).
+ */
 export function pidCommand(pid: number): string {
   if (process.platform === 'win32') return '';
   try {
@@ -144,6 +151,64 @@ export function pidCommand(pid: number): string {
   } catch {
     return '';
   }
+}
+
+/** Milliseconds between the FILETIME epoch (1601-01-01 UTC) and the Unix epoch. */
+const FILETIME_UNIX_EPOCH_MS = 11_644_473_600_000n;
+
+/**
+ * When the Windows process `pid` started, in ms since the epoch, from one CIM
+ * query (`Win32_Process.CreationDate`, see {@link windowsProcesses}). `null`
+ * when `pid` is not running. `undefined` when the query failed (no
+ * `powershell.exe`, a policy that blocks it, a timeout): the query also asks
+ * for this process, which always runs, so its absence tells a failed query
+ * from a pid that is gone.
+ */
+export function windowsStartTime(
+  pid: number,
+  query: (pids: readonly number[]) => ReadonlyMap<number, WindowsProcess> = windowsProcesses,
+): number | null | undefined {
+  const processes = query(pid === process.pid ? [pid] : [pid, process.pid]);
+  if (!processes.has(process.pid)) return undefined;
+  const created = processes.get(pid)?.created;
+  return created === undefined ? null : Number(BigInt(created) / 10_000n - FILETIME_UNIX_EPOCH_MS);
+}
+
+/**
+ * How much earlier than its process's start a record may have been written and
+ * still be that process's: room for the file's write time to be rounded down
+ * (FAT keeps it to 2 s) and for the two clocks to disagree a little. A `npm run dev`
+ * launcher writes its record well under a second after it starts.
+ */
+const START_AFTER_WRITE_SLACK_MS = 5_000;
+
+/**
+ * On Windows, a test for {@link recordLiveness}: true when the process running
+ * as `pid` now is not the one the record at `path` names, because it started
+ * after that record was last written. Every process a record names was running
+ * when the record was written (its writer, and the writer's parent), and the
+ * pidfile is only ever written whole (a new file, or a rename onto it), so its
+ * write time is when the record was. A pid that Windows handed out again,
+ * after its first process ended, belongs to a process that started later.
+ *
+ * It errs on the side of the record: when the file's write time or the
+ * process's start time can't be read (a failed CIM query), the pid counts as
+ * the recorded process, which is how every live pid counted before. Treating
+ * it as reused instead would let a second dev server take a live session's
+ * pidfile over, and reclaim that session's frontend port, on every machine
+ * where `powershell.exe` can't run. Off Windows it is always false: there the
+ * recorded command line tells a reused pid apart.
+ */
+function reusedSince(d: Pick<ClaimPidfileDeps, 'writtenAt' | 'startedAt'>, path: string): (pid: number) => boolean {
+  if (process.platform !== 'win32') return () => false;
+  let written: number | null | undefined;
+  return (pid) => {
+    if (written === undefined) written = d.writtenAt(path);
+    if (written === null) return false;
+    const started = d.startedAt(pid);
+    if (started === undefined) return false;
+    return started === null || started > written + START_AFTER_WRITE_SLACK_MS;
+  };
 }
 
 /** True iff `command` looks like a `tsx watch` supervisor (not a bare shell). */
@@ -166,18 +231,28 @@ export interface RecordLiveness {
  * `node server.ts` start has the caller's shell as its parent, which outlives
  * the dev server and must not keep a stale record alive. The parent of a
  * {@link DevServerPidRecord.starting} record is the CLI's caller, never a watcher.
+ *
+ * On Windows, where the recorded command lines are `''` (see {@link pidCommand}),
+ * `reused` tells a pid that Windows handed to another process apart: true when
+ * the process now running as that pid is not the recorded one. The pidfile's
+ * readers pass the test of when the record was written (see `reusedSince`);
+ * without it a live pid with a matching command line counts.
  */
 export function recordLiveness(
   record: DevServerPidRecord,
   isAlive: (pid: number) => boolean,
   commandOf: (pid: number) => string,
+  reused: (pid: number) => boolean = () => false,
 ): RecordLiveness {
   const pidAlive =
-    isAlive(record.pid) && (record.command === undefined || commandOf(record.pid) === record.command);
+    isAlive(record.pid) &&
+    (record.command === undefined || commandOf(record.pid) === record.command) &&
+    !reused(record.pid);
   let watcherAlive = false;
   if (!record.starting && record.ppid > 1 && isAlive(record.ppid)) {
     const parent = commandOf(record.ppid);
-    watcherAlive = isTsxWatcher(parent) && (record.parentCommand === undefined || parent === record.parentCommand);
+    watcherAlive =
+      isTsxWatcher(parent) && (record.parentCommand === undefined || parent === record.parentCommand) && !reused(record.ppid);
   }
   return { pidAlive, watcherAlive };
 }
@@ -239,6 +314,13 @@ export interface ClaimPidfileDeps {
   peers: (path: string) => string[];
   isAlive: (pid: number) => boolean;
   commandOf: (pid: number) => string;
+  /** When the file at `path` was last written (ms since the epoch); null when it can't be read. */
+  writtenAt: (path: string) => number | null;
+  /**
+   * On Windows, when the process `pid` started (ms since the epoch): null when it isn't running, undefined
+   * when that can't be read (see {@link windowsStartTime}). Asked only on Windows, and only for a live pid.
+   */
+  startedAt: (pid: number) => number | null | undefined;
   /** Wait before trying again while another live process holds a record's reap file. */
   sleep: (ms: number) => void;
   /** Test seam: called at each step of the protocol, so a test can run another claimant in between. */
@@ -323,6 +405,10 @@ function defaultClaimDeps(): ClaimPidfileDeps {
     },
     isAlive: (pid) => isPidAlive(pid),
     commandOf: (pid) => pidCommand(pid),
+    writtenAt: (p) => {
+      try { return statSync(p).mtimeMs; } catch { return null; }
+    },
+    startedAt: (pid) => windowsStartTime(pid),
     sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
     hook: () => {},
   };
@@ -337,7 +423,8 @@ function defaultClaimDeps(): ClaimPidfileDeps {
 //
 // A record is live while its process, or its `tsx watch` session, is (see
 // recordLiveness), and a dead record stays dead: liveness checks the recorded
-// command lines, so a reused pid does not revive it.
+// command lines (on Windows, that each process started before the file holding
+// the record was written), so a reused pid does not revive it.
 //
 // Changing P from a record X that this process does not own, whether to remove
 // a stale X or to replace X in place, happens only while holding
@@ -393,10 +480,10 @@ function reaperRecord(): string {
   return JSON.stringify({ pid: process.pid, ppid: process.ppid, port: 0, command: pidCommand(process.pid), token: randomUUID() });
 }
 
-/** True when the holder of a reap file (`raw`) still runs: its own pid, with the command it had. */
-function reaperAlive(raw: string, d: Pick<ClaimPidfileDeps, 'isAlive' | 'commandOf'>): boolean {
+/** True when the holder of a reap file (`raw`, read from `file`) still runs: its own pid, with the command it had. */
+function reaperAlive(raw: string, d: ClaimPidfileDeps, file: string): boolean {
   const holder = parsePidRecord(raw);
-  return holder !== null && d.isAlive(holder.pid) && (holder.command === undefined || d.commandOf(holder.pid) === holder.command);
+  return holder !== null && recordLiveness({ ...holder, ppid: 0 }, d.isAlive, d.commandOf, reusedSince(d, file)).pidAlive;
 }
 
 /**
@@ -418,7 +505,7 @@ function underRecordLock(
   if (!created) {
     const other = d.read(lock);
     if (other === null) return 'changed'; // that holder finished
-    if (reaperAlive(other, d)) return 'busy';
+    if (reaperAlive(other, d, lock)) return 'busy';
     if (depth < MAX_REAP_DEPTH && underRecordLock(d, lock, other, () => d.remove(lock), depth + 1) === 'unreadable') {
       return 'unreadable';
     }
@@ -444,7 +531,7 @@ function removeOrphans(d: ClaimPidfileDeps, path: string): void {
     const rest = file.slice(path.length + 1);
     if (rest.startsWith('reap-')) {
       const raw = d.read(file);
-      if (raw !== null && !reaperAlive(raw, d)) underRecordLock(d, file, raw, () => d.remove(file));
+      if (raw !== null && !reaperAlive(raw, d, file)) underRecordLock(d, file, raw, () => d.remove(file));
       continue;
     }
     // `<path>.<pid>.tmp`, and `<path>.<pid>.gc` of the previous protocol: a link to a temp file is a separate name and stays.
@@ -460,13 +547,14 @@ function removeOrphans(d: ClaimPidfileDeps, path: string): void {
  * one app share its data directory (`.cdk-blocks/local/data`), so a second one on another
  * port must not start either.
  */
-function livePeer(d: ClaimPidfileDeps, path: string): DevServerPidRecord | null {
+function livePeer(d: ClaimPidfileDeps, path: string): { record: DevServerPidRecord; pid: number } | null {
   for (const file of d.peers(path)) {
     const text = d.read(file);
     const record = text === null ? null : parsePidRecord(text);
     if (!record) continue;
-    const live = recordLiveness(record, d.isAlive, d.commandOf);
-    if (live.pidAlive || live.watcherAlive) return record;
+    const live = recordLiveness(record, d.isAlive, d.commandOf, reusedSince(d, file));
+    // The process that holds the session: the dev server, or its `tsx watch` between two reloads.
+    if (live.pidAlive || live.watcherAlive) return { record, pid: live.pidAlive ? record.pid : record.ppid };
   }
   return null;
 }
@@ -512,10 +600,10 @@ export function claimDevPidfile(
   for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt++) {
     unreadable = false;
     if (d.createExclusive(path, body)) {
-      const peer = livePeer(d, path);
-      if (peer) {
+      const live = livePeer(d, path);
+      if (live) {
+        const { record: peer, pid } = live;
         underRecordLock(d, path, body, () => d.remove(path)); // ours, created just now
-        const pid = recordLiveness(peer, d.isAlive, d.commandOf).pidAlive ? peer.pid : peer.ppid;
         const state = peer.starting ? 'starting' : 'running';
         return { acquired: false, reason: `a dev server of this app is already ${state} on :${peer.port} (pid ${pid})`, port: peer.port };
       }
@@ -525,7 +613,7 @@ export function claimDevPidfile(
     const text = d.read(path);
     if (text === null) continue; // removed since: create again
     const existing = parsePidRecord(text);
-    const liveness = existing ? recordLiveness(existing, d.isAlive, d.commandOf) : null;
+    const liveness = existing ? recordLiveness(existing, d.isAlive, d.commandOf, reusedSince(d, path)) : null;
     const adopting = existing?.starting === true && adopt !== undefined && existing.pid === adopt;
     const reloading =
       existing !== null && liveness !== null && liveness.watcherAlive && !liveness.pidAlive &&
@@ -576,7 +664,7 @@ export function liveSandboxSession(root: string, deps: Partial<ClaimPidfileDeps>
     const text = d.read(file);
     const record = text === null ? null : parsePidRecord(text);
     if (!record?.sandbox || !d.isAlive(record.sandbox.pid)) continue;
-    const live = recordLiveness(record, d.isAlive, d.commandOf);
+    const live = recordLiveness(record, d.isAlive, d.commandOf, reusedSince(d, file));
     if (live.pidAlive || live.watcherAlive) return { pid: record.sandbox.pid, port: record.port };
   }
   return null;
@@ -598,10 +686,9 @@ export interface DevSession {
 export function liveDevSession(root: string, deps: Partial<ClaimPidfileDeps> = {}): DevSession | null {
   const d = { ...defaultClaimDeps(), ...deps };
   // Port 0 never has a pidfile: its peers are every dev-server pidfile of the app.
-  const record = livePeer(d, join(root, devPidfilePath(0)));
-  if (!record) return null;
-  const pid = recordLiveness(record, d.isAlive, d.commandOf).pidAlive ? record.pid : record.ppid;
-  return { pid, port: record.port, starting: record.starting === true };
+  const live = livePeer(d, join(root, devPidfilePath(0)));
+  if (!live) return null;
+  return { pid: live.pid, port: live.record.port, starting: live.record.starting === true };
 }
 
 /**
@@ -692,7 +779,7 @@ export function claimDevSession(root: string, port: number): DevSessionClaim {
     const d = defaultClaimDeps();
     const raw = d.read(path);
     const record = raw === null ? null : parsePidRecord(raw);
-    const live = record && recordLiveness(record, d.isAlive, d.commandOf);
+    const live = record && recordLiveness(record, d.isAlive, d.commandOf, reusedSince(d, path));
     if (raw !== null && !(live && (live.pidAlive || live.watcherAlive))) reapDevPidfile(path, raw);
   };
   return { acquired: true, release };
