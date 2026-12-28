@@ -27,6 +27,21 @@ async function waitFor<T>(probe: () => Promise<T | null>, timeoutMs = 3000): Pro
 	return null;
 }
 
+/**
+ * Rewrite `file` until `probe` returns a truthy value: a recursive `fs.watch` on macOS can miss
+ * a write that lands right after it starts.
+ */
+async function rewriteUntil<T>(file: string, content: string, probe: () => Promise<T | null>): Promise<T | null> {
+	let writtenAt = 0;
+	return waitFor(async () => {
+		if (Date.now() - writtenAt >= 300) {
+			await writeFile(file, content, 'utf-8');
+			writtenAt = Date.now();
+		}
+		return probe();
+	});
+}
+
 const tmpDirs: string[] = [];
 
 async function fixture(files: Record<string, string>): Promise<string> {
@@ -152,6 +167,51 @@ void describe('scanValueKeys()', () => {
 		const scan = await scanValueKeys({ cwd });
 		assert.deepEqual(scan.secretKeys, []);
 		assert.deepEqual(scan.configKeys, []);
+	});
+
+	for (const [form, source] of Object.entries({
+		'a unicode escape in the imported name': `import { s\\u0065cret as s } from '@aws-cdk-blocks/hosting'; s('K');`,
+		'a code point escape in the imported name': `import { \\u{73}ecret as s } from '@aws-cdk-blocks/hosting'; s('K');`,
+		'a unicode escape in a namespace member': `import * as b from '@aws-cdk-blocks/hosting'; b.s\\u0065cret('K');`,
+		'an escape in a string import name': `import { "\\x73ecret" as s } from '@aws-cdk-blocks/hosting'; s('K');`,
+		'a line continuation in the module name': `import { secret } from '@aws-cdk-\\\nblocks/hosting'; secret('K');`,
+		'a plain aliased import': `import { secret as s } from 'aws-cdk-blocks'; s('K');`,
+		'a plain string import name': `import { "secret" as s } from '@aws-cdk-blocks/hosting'; s('K');`,
+		'an unclosed module name, as in a save while editing': `import { secret } from 'aws-cdk-blocks\nsecret('K');`,
+	})) {
+		void it(`detects a key declared with ${form}`, async () => {
+			const cwd = await fixture({ 'cdk-blocks/index.cdk.ts': source });
+			assert.deepEqual((await scanValueKeys({ cwd })).secretKeys, ['K']);
+		});
+	}
+
+	void it('looks for the markerModules it is given, not only the defaults', async () => {
+		const cwd = await fixture({
+			'cdk-blocks/index.cdk.ts': `import { secret } from '@acme/platform'; secret('K');`,
+		});
+		assert.deepEqual((await scanValueKeys({ cwd, markerModules: ['@acme/platform'] })).secretKeys, ['K']);
+	});
+
+	void it('lists every scanned file, whether or not it can declare a key', async () => {
+		const plain = { 'cdk-blocks/index.ts': `export const a = 1;`, 'src/app.ts': `export const b = 2;` };
+		const cwd = await fixture(plain);
+		assert.deepEqual(await scanValueKeys({ cwd }), {
+			secretKeys: [],
+			configKeys: [],
+			valueTypes: { secret: {}, config: {} },
+			dynamicCallSites: [],
+			scannedFiles: [join(cwd, 'cdk-blocks/index.ts'), join(cwd, 'src/app.ts')],
+		});
+
+		const declaring = await fixture({
+			...plain,
+			'cdk-blocks/index.cdk.ts': `import { secret } from '@aws-cdk-blocks/hosting'; secret('K');`,
+		});
+		assert.deepEqual((await scanValueKeys({ cwd: declaring })).scannedFiles, [
+			join(declaring, 'cdk-blocks/index.cdk.ts'),
+			join(declaring, 'cdk-blocks/index.ts'),
+			join(declaring, 'src/app.ts'),
+		]);
 	});
 
 	void it('infers schema types with the tsconfig that compiles each file, strict by default', async () => {
@@ -297,16 +357,34 @@ void describe('watchHostingValues()', () => {
 			assert.ok((await readFile(outFile, 'utf-8')).includes('"K1": string;'));
 
 			// Add a new key → the watcher should regenerate with it.
-			await writeFile(
+			const updated = await rewriteUntil(
 				join(cwd, 'cdk-blocks', 'index.cdk.ts'),
 				`import { secret, config } from '@aws-cdk-blocks/hosting'; secret('K1'); config('C2');`,
-				'utf-8',
+				async () => {
+					const c = await readFile(outFile, 'utf-8').catch(() => '');
+					return c.includes('"C2": string;') ? c : null;
+				},
 			);
-			const updated = await waitFor(async () => {
-				const c = await readFile(outFile, 'utf-8').catch(() => '');
-				return c.includes('"C2": string;') ? c : null;
-			});
 			assert.ok(updated, 'watcher did not regenerate with the new config key');
+		} finally {
+			stop();
+		}
+	});
+
+	void it('picks up the first key added to an app that declared none', async () => {
+		const cwd = await fixture({ 'cdk-blocks/index.cdk.ts': `export const a = 1;` });
+		const stop = await watchHostingValues({ cwd, debounceMs: 20, pollMs: 50, log: () => {}, error: () => {} });
+		try {
+			const outFile = join(cwd, '.cdk-blocks', 'hosting-values.d.ts');
+			const updated = await rewriteUntil(
+				join(cwd, 'cdk-blocks', 'index.cdk.ts'),
+				`import { secret } from '@aws-cdk-blocks/hosting'; secret('K1');`,
+				async () => {
+					const c = await readFile(outFile, 'utf-8').catch(() => '');
+					return c.includes('"K1": string;') ? c : null;
+				},
+			);
+			assert.ok(updated, 'watcher did not regenerate with the first key');
 		} finally {
 			stop();
 		}
