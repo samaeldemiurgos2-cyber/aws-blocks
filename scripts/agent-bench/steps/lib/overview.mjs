@@ -50,8 +50,8 @@ const SCORE_DIR = SCORE_HIGHER_BETTER ? 'up' : 'down';
 //   • judge ±0.3 — a single rubric dimension shifting by 1 on a 10-pt scale (×5 dims) moves the
 //     overall by 0.2; ±0.3 filters one-dim noise but flags multi-dim shifts.
 //   • tests ±1 — a flaky spec or a spec that's order-sensitive can flip 1 pass; ±1 absorbs it.
-//   • cost ±10% — Bedrock retry jitter + prompt-cache hit/miss swings; 10% covers the observed
-//     run-to-run cost variance while flagging meaningful token-usage changes.
+//   • cost ±10% — Bedrock retry jitter; 10% covers the observed run-to-run cost
+//     variance while flagging meaningful token-usage changes.
 //   • turns ±3 — agent loop counts vary 2-3 turns between runs on the same task; ±3 catches real
 //     behavioral changes (e.g., a new retry loop) without alerting on noise.
 //   • costAbs $0.02 — floor for the cost band so near-zero baseline cells (< $0.20) don't trigger

@@ -390,6 +390,15 @@ export const PRICING = {
 export const BUILDER_PRICING = PRICING['claude-opus'];
 
 /**
+ * Every prompt token of a model call. Bedrock leaves cached tokens out of `inputTokens`.
+ * @param {{inputTokens?: number, cacheReadInputTokens?: number, cacheWriteInputTokens?: number}|undefined} usage
+ * @returns {number}
+ */
+export function promptTokens(usage) {
+	return (usage?.inputTokens ?? 0) + (usage?.cacheReadInputTokens ?? 0) + (usage?.cacheWriteInputTokens ?? 0);
+}
+
+/**
  * USD cost of a cell's builder token spend at {@link BUILDER_PRICING}. Returns `null` (never a fake
  * $0) when the cell has no usable token counts, so the report renders "—". Rounded to 1/100th of a cent.
  * @param {{tokens_in?: number, tokens_out?: number}} r a finalized result.json cell

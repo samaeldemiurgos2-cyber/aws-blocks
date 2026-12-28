@@ -29,7 +29,7 @@ import {
 } from './lib/bedrock-retry.ts';
 import { BENCH_AGENT_USER, enterAgentPhase, reapAgentProcesses } from './lib/isolation.mjs';
 import { WorkspaceSandbox, describeError, required } from './lib/run-shell.ts';
-import { hardCapPlan } from './lib/scoring.mjs';
+import { hardCapPlan, promptTokens } from './lib/scoring.mjs';
 import { stringifyRedacted } from './lib/secrets.mjs';
 import { EXCLUDED_FILE_RE, findSpecLeaks } from './lib/spec-leak.mjs';
 
@@ -145,6 +145,7 @@ function makeJudgeAgent(): Agent {
 		model: new BedrockModel({
 			modelId: MODEL_ID,
 			region: process.env.AWS_REGION ?? 'us-east-1',
+			cacheConfig: { strategy: 'auto' },
 			clientConfig: { maxAttempts: 8, retryMode: 'adaptive' },
 		}),
 		systemPrompt: JUDGE_SYSTEM,
@@ -238,7 +239,9 @@ mergeAndWrite(builderResult, {
 	judge_explanation: typeof out?.explanation === 'string' ? out.explanation : '',
 	judge_stop_reason: result.stopReason,
 	judge_duration_sec,
-	judge_tokens_in: usage?.inputTokens ?? 0,
+	judge_tokens_in: promptTokens(usage),
+	judge_cache_read_tokens: usage?.cacheReadInputTokens ?? 0,
+	judge_cache_write_tokens: usage?.cacheWriteInputTokens ?? 0,
 	judge_tokens_out: usage?.outputTokens ?? 0,
 	judge_model: MODEL_ID,
 });

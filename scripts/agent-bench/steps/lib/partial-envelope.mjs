@@ -25,7 +25,7 @@ export function buildCheckpointEnvelope(state) {
 		duration_sec: Math.round((now - state.startedMs) / 1000),
 		tokens_in: state.tokensIn,
 		tokens_out: state.tokensOut,
-		// Cache tokens are DISPLAYED only (never in cost/SCORE); carried on the checkpoint so an
+		// Cache tokens are DISPLAYED only (tokens_in already counts them); carried on the checkpoint so an
 		// ungraceful teardown still preserves them alongside tokens_in/out.
 		cache_read_tokens: state.cacheRead ?? 0,
 		cache_write_tokens: state.cacheWrite ?? 0,

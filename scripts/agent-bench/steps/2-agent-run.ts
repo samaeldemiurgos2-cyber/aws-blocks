@@ -26,6 +26,7 @@ import {
 } from './lib/bedrock-retry.ts';
 import { buildCheckpointEnvelope, writeEnvelopeAtomic } from './lib/partial-envelope.mjs';
 import { beginWorkspaceDiff, finishWorkspaceDiff } from './lib/workspace-diff.mjs';
+import { promptTokens } from './lib/scoring.mjs';
 import { BENCH_AGENT_USER, enterAgentPhase, reapAgentProcesses } from './lib/isolation.mjs';
 import { WorkspaceSandbox, describeError, required } from './lib/run-shell.ts';
 import { stringifyRedacted } from './lib/secrets.mjs';
@@ -146,6 +147,7 @@ function makeBuilderAgent(): Agent {
 			// Pin the per-response output cap (see MAX_OUTPUT_TOKENS) so it does not depend on Bedrock's
 			// omitted-field server default, which a large-output turn can exceed → non-retryable MaxTokensError.
 			maxTokens: MAX_OUTPUT_TOKENS,
+			cacheConfig: { strategy: 'auto' },
 			...(MODEL_ACCEPTS_TEMPERATURE ? { temperature: 0 } : {}),
 			// AWS-SDK-layer adaptive retry — the lower half of the two-layer throttle defense (the
 			// app-level loop around invoke() is the upper half); often absorbs a TPM throttle inside invoke.
@@ -158,9 +160,9 @@ function makeBuilderAgent(): Agent {
 	agent.addHook(ModelStreamUpdateEvent, (event) => {
 		const inner = event.event;
 		if (inner.type === 'modelMetadataEvent' && inner.usage) {
-			partialTokensIn += inner.usage.inputTokens ?? 0;
+			partialTokensIn += promptTokens(inner.usage);
 			partialTokensOut += inner.usage.outputTokens ?? 0;
-			// Cache-read/write tokens are DISPLAYED only (never fed into cost/SCORE); accumulated with
+			// Cache-read/write tokens are DISPLAYED only (partialTokensIn already counts them); accumulated with
 			// the same per-cycle += as tokens_in/out so a mid-run kill still leaves the spend on disk.
 			partialCacheRead += inner.usage.cacheReadInputTokens ?? 0;
 			partialCacheWrite += inner.usage.cacheWriteInputTokens ?? 0;
@@ -348,10 +350,11 @@ const duration_sec = Math.round((Date.now() - started) / 1000);
 // / overstate scorePerDollar. Take the max so we never report below the winner's own accounting (guards
 // a hook under-capture) while still folding in the retried-attempt spend.
 const winnerUsage = result.metrics?.accumulatedUsage;
-const tokensIn = Math.max(partialTokensIn, winnerUsage?.inputTokens ?? 0);
+const tokensIn = Math.max(partialTokensIn, promptTokens(winnerUsage));
 const tokensOut = Math.max(partialTokensOut, winnerUsage?.outputTokens ?? 0);
-// Cache tokens follow the SAME max(hook, winner) rule as tokens_in/out. Displayed only — NOT part of
-// cost/SCORE (see scoring.mjs cellCost); a future net-of-cache cost model could subtract these.
+// Cache tokens follow the SAME max(hook, winner) rule as tokens_in/out. Displayed only: tokensIn already
+// counts them, at the full input rate (see scoring.mjs cellCost); a future net-of-cache cost model could
+// subtract these.
 const cacheRead = Math.max(partialCacheRead, winnerUsage?.cacheReadInputTokens ?? 0);
 const cacheWrite = Math.max(partialCacheWrite, winnerUsage?.cacheWriteInputTokens ?? 0);
 

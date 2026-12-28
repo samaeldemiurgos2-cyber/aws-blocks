@@ -329,8 +329,10 @@ composite = round( 60*tr + 4*judge*min(1, 4*tr) , 1 )
 ### Cost and score, per cell
 
 - COST is the builder's token spend priced at Bedrock Claude Opus 4.8 rates:
-  `$5` / 1M input, `$25` / 1M output. Edit `PRICING` / `BUILDER_PRICING` in
-  `steps/lib/scoring.mjs` when AWS pricing or the builder model changes.
+  `$5` / 1M input, `$25` / 1M output. Cached input counts at the full input
+  rate, so COST does not move with cache hits. Edit `PRICING` /
+  `BUILDER_PRICING` in `steps/lib/scoring.mjs` when AWS pricing or the builder
+  model changes.
 - Judge and analysis spend is not counted.
 - SCORE = `composite ÷ cost`: composite points per dollar, higher is better.
 - A composite 0 cell scores 0 whatever it cost.

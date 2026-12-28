@@ -221,7 +221,7 @@ md.push(
 md.push(
 	'- **Composite (0-100)** = `round(60·test_rate + 4·judge·min(1, 4·test_rate), 1)` — 60% objective pass-rate + 40% judge, the judge term gated below a 25% pass-rate.',
 );
-md.push('- **Cost** = builder token spend at Bedrock Claude Opus 4.8 rates ($5 in / $25 out per 1M tokens; `BUILDER_PRICING` in `scoring.mjs`).');
+md.push('- **Cost** = builder token spend at Bedrock Claude Opus 4.8 rates ($5 in, cached or not / $25 out per 1M tokens; `BUILDER_PRICING` in `scoring.mjs`).');
 md.push(
 	'- **SCORE = composite ÷ cost** — composite points per dollar (higher = better). Cost, not raw token volume, is the denominator, so tokens can\'t dominate; a broken (composite 0) cell scores 0 no matter how cheap. Flip `SCORE_PER_DOLLAR` in `scoring.mjs` for cost-per-point (lower = better).',
 );

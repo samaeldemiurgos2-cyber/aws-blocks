@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promptTokens } from './scoring.mjs';
 import { redactDeep, redactSecrets } from './secrets.mjs';
 
 // Judge model, reused for analysis (Opus 4.8 for both per-cell + synthesis). Same id as 4-judge.ts.
@@ -188,7 +189,7 @@ export function summarizeMetrics(metrics) {
 	if (typeof metrics.cycleCount === 'number') parts.push(`cycles=${metrics.cycleCount}`);
 	const usage = metrics.accumulatedUsage;
 	if (usage && typeof usage === 'object') {
-		parts.push(`tokens_in=${usage.inputTokens ?? '?'}`, `tokens_out=${usage.outputTokens ?? '?'}`);
+		parts.push(`tokens_in=${promptTokens(usage)}`, `tokens_out=${usage.outputTokens ?? '?'}`);
 	}
 	// Strands names this `toolUsage`; accept `toolMetrics` too (defensive).
 	const tu = metrics.toolUsage ?? metrics.toolMetrics;
