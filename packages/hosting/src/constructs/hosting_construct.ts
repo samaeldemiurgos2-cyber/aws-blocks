@@ -1716,6 +1716,7 @@ export class HostingConstruct extends Construct {
         const primaryDomain = resolvedDomainNames[0];
         const primaryDns = new DnsConstruct(this, 'Dns', {
           domainName: primaryDomain,
+          certificateDomainNames: resolvedDomainNames,
           hostedZone: domain.hostedZone,
           hostedZoneId: domain.hostedZoneId,
           certificate: domain.certificate,

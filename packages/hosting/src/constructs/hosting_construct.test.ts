@@ -3268,6 +3268,44 @@ void describe('HostingConstruct — N6: Multi-domain + www redirect', () => {
     });
   });
 
+  const synthCertificates = (domainName: string | string[]) => {
+    const stack = createStack();
+    new HostingConstruct(stack, 'Hosting', {
+      manifest: spaManifest(createStaticDir()),
+      domain: { domainName, hostedZone: 'example.com', hostedZoneId: 'Z1234567890ABC' },
+    });
+    return Template.fromStack(stack).findResources('AWS::CloudFormation::CustomResource', {
+      Properties: { DomainName: Match.anyValue() },
+    });
+  };
+
+  void it('requests one certificate that covers every domain name', () => {
+    for (const names of [
+      ['example.com', 'www.example.com'],
+      ['example.com', '*.example.com'],
+      ['*.example.com', 'app.example.com'],
+    ]) {
+      const certificates = Object.values(synthCertificates(names));
+      assert.strictEqual(certificates.length, 1);
+      assert.strictEqual(certificates[0].Properties.DomainName, names[0]);
+      assert.deepStrictEqual(certificates[0].Properties.SubjectAlternativeNames, names);
+    }
+  });
+
+  void it('keeps the certificate resource of a single domain, so a deployed one is not replaced', () => {
+    for (const domainName of ['app.example.com', ['app.example.com']]) {
+      const certificates = synthCertificates(domainName);
+      assert.deepStrictEqual(Object.keys(certificates), ['HostingDnsCertificateCertificateRequestorResourceDB314F7E']);
+      const { ServiceToken: _, ...properties } = Object.values(certificates)[0].Properties;
+      assert.deepStrictEqual(properties, {
+        DomainName: 'app.example.com',
+        SubjectAlternativeNames: ['app.example.com'],
+        HostedZoneId: 'Z1234567890ABC',
+        Region: 'us-east-1',
+      });
+    }
+  });
+
   void it('synthesizes a multi-domain distribution with wwwRedirect set (single-behavior router)', () => {
     // The legacy model emitted a dedicated www-redirect CloudFront Function
     // (matching code `startsWith('www.')`) and wired it as an extra

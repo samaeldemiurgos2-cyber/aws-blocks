@@ -1762,10 +1762,18 @@ ACM certificates in us-east-1.
 ### Route 53 (automatic)
 
 Provide `hostedZone` (the zone domain name) or `hostedZoneId`. The construct
-provisions a DNS-validated ACM certificate and creates the A and AAAA alias
-records for you. Validation is automatic when the hosted zone is in the same
-account as the deployment, because the construct writes the ACM validation
-records into the zone itself.
+provisions one DNS-validated ACM certificate that covers every name in
+`domainName`, and creates the A and AAAA alias records for you. Validation is
+automatic when the hosted zone is in the same account as the deployment, because
+the construct writes the ACM validation records into the zone itself.
+
+Every name must be in that hosted zone. With `hostedZone`, a name that doesn't
+end with the zone name fails synth with `InvalidDomainConfigError`. With
+`hostedZoneId` alone, synth doesn't check the names and a wrong one fails during
+the deploy, so pass `hostedZone` too. A subdomain delegated to another
+hosted zone passes the check but still fails during the deploy. If your names
+are in more than one zone, follow
+[Bring your own DNS](#bring-your-own-dns-manual) instead.
 
 ```ts
 new HostingConstruct(stack, 'Hosting', {

@@ -26,6 +26,8 @@ import { HostingError } from '../hosting_error.js';
 export type DnsConstructProps = {
   /** Fully qualified domain name (e.g. 'www.example.com'). */
   domainName: string;
+  /** Every name the created certificate covers, `domainName` included. Defaults to `domainName` alone. */
+  certificateDomainNames?: string[];
   /** Hosted zone domain (e.g. 'example.com'). */
   hostedZone?: string;
   /**
@@ -122,7 +124,7 @@ export class DnsConstruct extends Construct {
       // See also: https://github.com/aws/aws-cdk/issues/30326
       this.certificate = new DnsValidatedCertificate(this, 'Certificate', {
         domainName: props.domainName,
-        subjectAlternativeNames: [props.domainName],
+        subjectAlternativeNames: props.certificateDomainNames ?? [props.domainName],
         hostedZone: this.hostedZone,
         region: 'us-east-1',
       });
