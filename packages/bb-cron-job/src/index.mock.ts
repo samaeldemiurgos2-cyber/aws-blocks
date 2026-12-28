@@ -157,10 +157,11 @@ export class CronJob<T = void> extends Scope {
 		(this._timer as NodeJS.Timeout).unref();
 	}
 
-	private _scheduleCronTick(): void {
+	private _scheduleCronTick(lastSlotMs = 0): void {
 		const now = new Date();
 		const sched = this._schedule as CronSchedule;
-		const next = nextCronTime(sched.fields, now, this._timezone);
+		const after = new Date(Math.max(now.getTime(), lastSlotMs));
+		const next = nextCronTime(sched.fields, after, this._timezone);
 		if (next === null) {
 			// Nothing matches within the search window (e.g. a leap day years away):
 			// search again later instead of firing on a date the schedule doesn't match.
@@ -179,7 +180,7 @@ export class CronJob<T = void> extends Scope {
 		} else {
 			this._timer = setTimeout(() => {
 				this._fire(next.getTime());
-				this._scheduleCronTick();
+				this._scheduleCronTick(next.getTime());
 			}, Math.max(delayMs, 1000));
 		}
 		(this._timer as NodeJS.Timeout).unref();

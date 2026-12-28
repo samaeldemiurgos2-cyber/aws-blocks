@@ -202,6 +202,35 @@ describe('CronJob mock – scheduledTime is the schedule slot', () => {
 	});
 });
 
+describe('CronJob mock – timers that fire early', () => {
+	beforeEach(() => {
+		mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-03-01T00:00:00Z') });
+		const onTime = globalThis.setTimeout;
+		mock.method(globalThis, 'setTimeout', (callback: () => void, delayMs: number) => onTime(callback, delayMs - 1));
+		mock.method(console, 'log', () => {});
+	});
+
+	afterEach(() => {
+		mock.restoreAll();
+		mock.timers.reset();
+	});
+
+	test('a cron schedule runs each slot once when its timer fires early', () => {
+		const fired: string[] = [];
+		new CronJob(fakeScope, 'every-minute', {
+			schedule: 'cron(* * * * ? *)',
+			handler: async (event) => {
+				fired.push(event.scheduledTime);
+			},
+		});
+
+		mock.timers.tick(59_999);
+		mock.timers.tick(1_000);
+		mock.timers.tick(59_000);
+		assert.deepStrictEqual(fired, ['2026-03-01T00:01:00Z', '2026-03-01T00:02:00Z']);
+	});
+});
+
 describe('CronJob mock – schedules that cannot match', () => {
 	beforeEach(() => {
 		mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-03-01T00:00:00Z') });
