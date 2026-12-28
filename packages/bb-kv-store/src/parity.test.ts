@@ -22,6 +22,9 @@ beforeEach(() => {
 	} catch {}
 });
 
+/** 2100-01-01 in epoch seconds. Reads hide expired items, so an item that a test reads back needs an expiry that stays in the future. */
+const FAR_FUTURE = 4102444800;
+
 let scopeN = 0;
 function testScope() {
 	return { id: `kv-parity-${++scopeN}-${Date.now()}` } as any;
@@ -193,7 +196,7 @@ describe('AWS get', () => {
 	test('reads the value back out of the flat layout and hides an expired item', async () => {
 		let item: any;
 		const { store } = awsStore('kv', undefined, () => ({ Item: item }));
-		item = { _bkv_pk: 'a', name: 'A', _bkv_ttl: 1800000000 };
+		item = { _bkv_pk: 'a', name: 'A', _bkv_ttl: FAR_FUTURE };
 		assert.deepEqual(await store.get('a'), { name: 'A' });
 		item = { _bkv_pk: 'a', _bkv_value: 'hello' };
 		assert.deepEqual(await store.get('a'), 'hello');
@@ -406,13 +409,13 @@ describe('AWS query', () => {
 				],
 				LastEvaluatedKey: { pk: 'p', sk: 2 },
 			},
-			{ Items: [{ pk: 'p', sk: 3, n: 'c', _bkv_ttl: 1800000000 }] },
+			{ Items: [{ pk: 'p', sk: 3, n: 'c', _bkv_ttl: FAR_FUTURE }] },
 		];
 		const { store, sent } = awsStore('t', options, () => pages.shift());
 		const results = store.query({ where: { pk: { equals: 'p' } } });
 		assert.deepEqual(await Array.fromAsync(results), [
 			{ key: { pk: 'p', sk: 2 }, value: { pk: 'p', sk: 2, n: 'b' } },
-			{ key: { pk: 'p', sk: 3 }, value: { pk: 'p', sk: 3, n: 'c' }, expiresAt: 1800000000 },
+			{ key: { pk: 'p', sk: 3 }, value: { pk: 'p', sk: 3, n: 'c' }, expiresAt: FAR_FUTURE },
 		]);
 		assert.equal(sent[1].input.ExclusiveStartKey.sk, 2);
 		assert.equal(results.cursor, undefined);

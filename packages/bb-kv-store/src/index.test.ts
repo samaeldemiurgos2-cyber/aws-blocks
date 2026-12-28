@@ -18,6 +18,9 @@ beforeEach(() => {
 	} catch {}
 });
 
+/** 2100-01-01 in epoch seconds. Reads hide expired items, so an item that a test reads back needs an expiry that stays in the future. */
+const FAR_FUTURE = 4102444800;
+
 let scopeCounter = 0;
 function testScope() {
 	return new Scope(`kv-test-${++scopeCounter}-${Date.now()}`);
@@ -73,11 +76,11 @@ describe('a store with no options (string key, string value)', () => {
 	test('scan yields { key, value } entries, with expiresAt only when set', async () => {
 		const store = new KVStore(testScope(), 'kv');
 		await store.put('a', 'one');
-		await store.put('b', 'two', { expiresAt: 1800000000 });
+		await store.put('b', 'two', { expiresAt: FAR_FUTURE });
 		const entries = await Array.fromAsync(store.scan());
 		assert.deepStrictEqual(entries, [
 			{ key: 'a', value: 'one' },
-			{ key: 'b', value: 'two', expiresAt: 1800000000 },
+			{ key: 'b', value: 'two', expiresAt: FAR_FUTURE },
 		]);
 	});
 
@@ -1114,11 +1117,11 @@ describe('expiry', () => {
 		});
 		// The value holds a number that the schema rejects. The option replaces it,
 		// and the schema validates the number that is stored.
-		await store.put({ sessionId: 's1' }, { userId: 'a', expiresAt: 1 }, { expiresAt: 1_800_000_000 });
+		await store.put({ sessionId: 's1' }, { userId: 'a', expiresAt: 1 }, { expiresAt: FAR_FUTURE });
 		assert.deepStrictEqual(await store.get({ sessionId: 's1' }), {
 			sessionId: 's1',
 			userId: 'a',
-			expiresAt: 1_800_000_000,
+			expiresAt: FAR_FUTURE,
 		});
 		// A JavaScript caller can leave the field out when the call gives the expiry.
 		await store.put({ sessionId: 's2' }, { userId: 'b' } as never, { ttlSeconds: 60 });
@@ -1131,12 +1134,12 @@ describe('expiry', () => {
 
 	test('a rewrite can pass expiresAt from scan back into put', async () => {
 		const store = new KVStore(testScope(), 'kv');
-		await store.put('a', ' padded ', { expiresAt: 1800000000 });
+		await store.put('a', ' padded ', { expiresAt: FAR_FUTURE });
 		for await (const { key, value, expiresAt } of store.scan()) {
 			await store.put(key, value.trim(), { ifValueEquals: value, expiresAt });
 		}
 		assert.deepStrictEqual(await Array.fromAsync(store.scan()), [
-			{ key: 'a', value: 'padded', expiresAt: 1800000000 },
+			{ key: 'a', value: 'padded', expiresAt: FAR_FUTURE },
 		]);
 	});
 });
