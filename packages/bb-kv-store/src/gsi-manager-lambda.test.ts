@@ -458,6 +458,12 @@ interface LiveTable {
 	ttlAttribute?: string;
 	pitr?: { RecoveryPeriodInDays: number };
 	items: Record<string, unknown>[];
+	/** The full index definitions (with projections), as CreateTable received them; by default built from INDEXES. */
+	indexDefinitions?: Record<string, any>[];
+	/** As CreateTable received them; by default the table key only. */
+	attributeDefinitions?: { AttributeName: string; AttributeType: string }[];
+	tableId?: string;
+	createdAt?: Date;
 }
 
 interface SandboxFake {
@@ -471,6 +477,16 @@ interface SandboxFake {
 	failing: Set<string>;
 	/** The next N BatchWriteItem calls write nothing and return every item as unprocessed, as a throttled table does. */
 	throttledWrites: { remaining: number };
+	/** Each CreateTable call takes the first name and is refused with an error of that name; once empty, CreateTable succeeds. */
+	createErrors: string[];
+	/** The input of every CreateTable call, in order. */
+	createInputs: Record<string, any>[];
+	/** The next N CreateTable calls create the table but answer ResourceInUseException, as when a response is lost and the SDK sends the call again. */
+	lostCreateResponses: { remaining: number };
+	/** The next CreateTable call finds the name taken by an unrelated table, which it leaves in place. */
+	nameTaken: { next: boolean };
+	/** Once `after` has been called, each DescribeTable call takes the first name and fails with it. */
+	describeFailures: { after: string; errors: string[] };
 }
 
 function fakeSandboxTable(initial: LiveTable): SandboxFake {
@@ -480,14 +496,44 @@ function fakeSandboxTable(initial: LiveTable): SandboxFake {
 	const backupsUnavailable = { remaining: 0 };
 	const failing = new Set<string>();
 	const throttledWrites = { remaining: 0 };
+	const createErrors: string[] = [];
+	const createInputs: Record<string, any>[] = [];
+	const lostCreateResponses = { remaining: 0 };
+	const nameTaken = { next: false };
+	const describeFailures = { after: 'DeleteTable', errors: [] as string[] };
+	let tablesCreated = 0;
+	live.tableId ??= 'table-0';
+	live.createdAt ??= new Date(0);
 
 	mock.method(DynamoDBClient.prototype, 'send', async (command: { constructor: { name: string }; input: any }) => {
 		const name = command.constructor.name.replace(/Command$/, '');
 		calls.push(name);
 		if (failing.has(name)) throw accessDenied(`dynamodb:${name}`);
 		const input = command.input;
+		const describeFailure =
+			name === 'DescribeTable' && calls.includes(describeFailures.after) && describeFailures.errors.shift();
+		if (describeFailure) {
+			const e = new Error('We encountered an internal error. Please try again.');
+			e.name = describeFailure;
+			throw e;
+		}
 		if (name === 'CreateTable') {
-			assert.strictEqual(live, undefined, 'CreateTable only after the delete');
+			createInputs.push(input);
+			if (nameTaken.next) {
+				nameTaken.next = false;
+				live = deployedTable({ gsis: [], items: [], tableId: 'someone-else', createdAt: new Date(0) });
+			}
+			if (live) {
+				const e = new Error(`Table already exists: ${TABLE}`);
+				e.name = 'ResourceInUseException';
+				throw e;
+			}
+			const refusal = createErrors.shift();
+			if (refusal) {
+				const e = new Error(`CreateTable refused (${refusal})`);
+				e.name = refusal;
+				throw e;
+			}
 			createInput = input;
 			const sse = input.SSESpecification;
 			live = {
@@ -498,7 +544,17 @@ function fakeSandboxTable(initial: LiveTable): SandboxFake {
 				deletionProtection: input.DeletionProtectionEnabled ?? false,
 				tags: input.Tags ?? [],
 				items: [],
+				indexDefinitions: input.GlobalSecondaryIndexes ?? [],
+				attributeDefinitions: input.AttributeDefinitions,
+				tableId: `table-${++tablesCreated}`,
+				createdAt: new Date(),
 			};
+			if (lostCreateResponses.remaining > 0) {
+				lostCreateResponses.remaining--;
+				const e = new Error(`Table already exists: ${TABLE}`);
+				e.name = 'ResourceInUseException';
+				throw e;
+			}
 			return {};
 		}
 		if (!live) throw notFound();
@@ -508,17 +564,24 @@ function fakeSandboxTable(initial: LiveTable): SandboxFake {
 					Table: {
 						TableName: TABLE,
 						TableArn: TABLE_ARN,
+						TableId: live.tableId,
+						CreationDateTime: live.createdAt,
 						TableStatus: 'ACTIVE',
 						KeySchema: [{ AttributeName: '_bkv_pk', KeyType: 'HASH' }],
-						AttributeDefinitions: [{ AttributeName: '_bkv_pk', AttributeType: 'S' }],
+						AttributeDefinitions: live.attributeDefinitions ?? [
+							{ AttributeName: '_bkv_pk', AttributeType: 'S' },
+						],
 						DeletionProtectionEnabled: live.deletionProtection,
 						...(live.kmsKeyArn
 							? { SSEDescription: { Status: 'ENABLED', SSEType: 'KMS', KMSMasterKeyArn: live.kmsKeyArn } }
 							: {}),
 						...(live.stream ? { StreamSpecification: live.stream } : {}),
 						...(live.tableClass ? { TableClassSummary: { TableClass: live.tableClass } } : {}),
-						// Every index name the tests use is one of INDEXES, built with its keys.
+						// Every index name the tests use is one of INDEXES, built with its keys,
+						// unless the table has the definitions CreateTable received.
 						GlobalSecondaryIndexes: live.gsis.map((g) => {
+							const defined = live?.indexDefinitions?.find((d) => d.IndexName === g);
+							if (defined) return { ...defined, IndexStatus: 'ACTIVE' };
 							const keys: { partitionKey: string; sortKey?: string } = INDEXES[g as keyof typeof INDEXES];
 							return {
 								IndexName: g,
@@ -594,7 +657,19 @@ function fakeSandboxTable(initial: LiveTable): SandboxFake {
 		throw new Error(`unexpected DynamoDB command ${name}`);
 	});
 
-	return { live: () => live, calls, createInput: () => createInput, backupsUnavailable, failing, throttledWrites };
+	return {
+		live: () => live,
+		calls,
+		createInput: () => createInput,
+		backupsUnavailable,
+		failing,
+		throttledWrites,
+		createErrors,
+		createInputs,
+		lostCreateResponses,
+		nameTaken,
+		describeFailures,
+	};
 }
 
 /** A store with `indexes`, as the CDK layer deploys it with the defaults: AWS-managed key, TTL on, stack tags. */
@@ -824,6 +899,206 @@ test('GSI manager (sandbox): a table with deletion protection is not recreated t
 
 // CloudFormation's presigned response URL lets its holder answer for the
 // custom resource, so it must not reach the log group.
+// --- Sandbox: a refused CreateTable leaves a table in place ---
+//
+// History: the fast path deleted the table and then called CreateTable with
+// nothing to catch a refusal. An invalid index name (or any other refusal)
+// left the stack without its table, and with the items only in the
+// function's memory. Sandbox deploys keep the resources of a failed deploy,
+// so the next deploy then failed on the ARN of the missing table.
+
+test('GSI manager (sandbox): a refused CreateTable recreates the previous table with its items, then fails', async () => {
+	const fake = fakeSandboxTable(deployedTable());
+	fake.createErrors.push('ValidationException');
+	await assert.rejects(
+		() => handler(sandboxUpdate()),
+		/refused to create table app-items with the indexes byStatus, byOwner \(ValidationException: .*\)\. The table was created again with its previous indexes \(byStatus\) and its 2 items were written back\. Fix the cause above and deploy again\./,
+	);
+	const live = fake.live();
+	assert.ok(live, 'the table exists');
+	assert.deepStrictEqual(live.gsis, ['byStatus'], 'with the indexes it had');
+	assert.strictEqual(live.items.length, 2, 'and its items');
+	assert.strictEqual(live.kmsKeyArn, AWS_MANAGED_KEY_ARN);
+	assert.strictEqual(live.ttlAttribute, '_bkv_ttl');
+	assert.deepStrictEqual(live.pitr, { RecoveryPeriodInDays: 35 });
+	assert.deepStrictEqual(live.tags, [{ Key: 'team', Value: 'storefront' }]);
+	const previous = fake.createInputs[1];
+	assert.deepStrictEqual(previous.KeySchema, [{ AttributeName: '_bkv_pk', KeyType: 'HASH' }]);
+	assert.deepStrictEqual(
+		previous.AttributeDefinitions.map((a: { AttributeName: string }) => a.AttributeName).sort(),
+		['_bkv_pk', 'status'],
+	);
+
+	// The next deploy, with CreateTable accepted, finds the table and adds the indexes.
+	await runLifecycle(sandboxUpdate());
+	assert.deepStrictEqual(fake.live()?.gsis, ['byStatus', 'byOwner']);
+	assert.strictEqual(fake.live()?.items.length, 2);
+});
+
+test('GSI manager (sandbox): a table without indexes is created again without any', async () => {
+	const fake = fakeSandboxTable(deployedTable({ gsis: [] }));
+	fake.createErrors.push('ValidationException');
+	await assert.rejects(() => handler(sandboxUpdate()), /created again with its previous indexes \(none\)/);
+	assert.deepStrictEqual(fake.live()?.gsis, []);
+	assert.strictEqual(fake.createInputs[1].GlobalSecondaryIndexes, undefined, 'DynamoDB refuses an empty list');
+});
+
+test('GSI manager (sandbox): if the previous table cannot be created either, the error says the table and its items are gone', async () => {
+	const fake = fakeSandboxTable(deployedTable());
+	fake.createErrors.push('ValidationException', 'AccessDeniedException');
+	await assert.rejects(
+		() => handler(sandboxUpdate()),
+		/refused to create table app-items with the indexes byStatus, byOwner \(ValidationException: .*\)\. Creating it again with its previous definition failed too \(AccessDeniedException: .*\)\. The table no longer exists and its 2 items are lost\. Run `npm run sandbox:destroy` and deploy the sandbox again/,
+	);
+	assert.strictEqual(fake.live(), undefined);
+});
+
+test('GSI manager (sandbox): if the previous table is created but its items cannot be written back, the error says so', async (t) => {
+	const fake = fakeSandboxTable(deployedTable());
+	withoutWaits(t);
+	fake.createErrors.push('ValidationException');
+	fake.throttledWrites.remaining = Number.POSITIVE_INFINITY;
+	await assert.rejects(
+		() => handler(sandboxUpdate()),
+		/The table was created again with its previous indexes \(byStatus\), but 2 of 2 items of app-items were not written back/,
+	);
+	assert.deepStrictEqual(fake.live()?.gsis, ['byStatus']);
+});
+
+test('GSI manager (sandbox): an index name that DynamoDB refuses fails before the table is deleted', async () => {
+	const fake = fakeSandboxTable(deployedTable());
+	await assert.rejects(
+		() => handler(sandboxUpdate({ Indexes: { ...INDEXES, g: { partitionKey: 'status' } } })),
+		/index name "g" of table app-items/,
+	);
+	assert.ok(!fake.calls.includes('Scan'));
+	assert.ok(!fake.calls.includes('DeleteTable'));
+	assert.strictEqual(fake.live()?.items.length, 2);
+});
+
+test('GSI manager (sandbox): the previous table gets back the key types and projections of its indexes', async () => {
+	const legacy = {
+		IndexName: 'byScore',
+		KeySchema: [
+			{ AttributeName: 'team', KeyType: 'HASH' },
+			{ AttributeName: 'score', KeyType: 'RANGE' },
+		],
+		Projection: { ProjectionType: 'INCLUDE', NonKeyAttributes: ['title'] },
+	};
+	const keysOnly = {
+		IndexName: 'byStatus',
+		KeySchema: [{ AttributeName: 'status', KeyType: 'HASH' }],
+		Projection: { ProjectionType: 'KEYS_ONLY' },
+	};
+	const fake = fakeSandboxTable(
+		deployedTable({
+			gsis: ['byScore', 'byStatus'],
+			indexDefinitions: [legacy, keysOnly],
+			attributeDefinitions: [
+				{ AttributeName: '_bkv_pk', AttributeType: 'S' },
+				{ AttributeName: 'team', AttributeType: 'S' },
+				{ AttributeName: 'score', AttributeType: 'N' },
+				{ AttributeName: 'status', AttributeType: 'S' },
+			],
+		}),
+	);
+	fake.createErrors.push('ValidationException');
+	await assert.rejects(
+		() => handler(sandboxUpdate()),
+		/created again with its previous indexes \(byScore, byStatus\)/,
+	);
+	const previous = fake.createInputs[1];
+	assert.deepStrictEqual(previous.GlobalSecondaryIndexes, [legacy, keysOnly]);
+	assert.deepStrictEqual(
+		[...previous.AttributeDefinitions].sort((a, b) => a.AttributeName.localeCompare(b.AttributeName)),
+		[
+			{ AttributeName: '_bkv_pk', AttributeType: 'S' },
+			{ AttributeName: 'score', AttributeType: 'N' },
+			{ AttributeName: 'status', AttributeType: 'S' },
+			{ AttributeName: 'team', AttributeType: 'S' },
+		],
+	);
+});
+
+// History: the fallback used the settings with the declared ones added, so a
+// declared customer key that DynamoDB refused was sent again and refused again.
+test('GSI manager (sandbox): the previous table gets the settings it had, without the declared ones', async () => {
+	const fake = fakeSandboxTable(deployedTable({ ...STRIPPED, gsis: ['byStatus'] }));
+	fake.createErrors.push('ValidationException');
+	await assert.rejects(
+		() => handler(sandboxUpdate({ DeclaredSettings: DECLARED, EncryptionKeyArn: CUSTOMER_KEY_ARN })),
+		/created again with its previous indexes \(byStatus\) and its 2 items were written back/,
+	);
+	assert.strictEqual(fake.createInputs[0].SSESpecification?.KMSMasterKeyId, CUSTOMER_KEY_ARN, 'the new table');
+	assert.strictEqual(fake.createInputs[1].SSESpecification, undefined, 'the previous table: the AWS-owned key');
+	const live = fake.live();
+	assert.ok(live);
+	assert.strictEqual(live.kmsKeyArn, undefined);
+	assert.strictEqual(live.ttlAttribute, undefined);
+	assert.strictEqual(live.pitr, undefined);
+	assert.strictEqual(live.items.length, 2);
+});
+
+// History: a CreateTable whose response was lost was sent again by the SDK and
+// answered ResourceInUseException. The fallback got the same answer, and the
+// error said the table was gone while it existed without its items.
+test('GSI manager (sandbox): a CreateTable answered ResourceInUseException after it created the table counts as created', async (t) => {
+	const fake = fakeSandboxTable(deployedTable());
+	withoutWaits(t);
+	fake.lostCreateResponses.remaining = 1;
+	await runLifecycle(sandboxUpdate());
+	assert.strictEqual(fake.createInputs.length, 1, 'no fallback');
+	assert.deepStrictEqual(fake.live()?.gsis, ['byStatus', 'byOwner']);
+	assert.strictEqual(fake.live()?.items.length, 2);
+});
+
+test('GSI manager (sandbox): a table name taken by another table writes nothing and says so', async (t) => {
+	const fake = fakeSandboxTable(deployedTable());
+	withoutWaits(t);
+	fake.nameTaken.next = true;
+	await assert.rejects(
+		() => handler(sandboxUpdate()),
+		/a table named app-items exists \(ACTIVE, created 1970-01-01T00:00:00\.000Z\) that is not the one requested\. Its 2 items were not written back\./,
+	);
+	assert.strictEqual(fake.createInputs.length, 1, 'no fallback');
+	assert.ok(!fake.calls.includes('BatchWriteItem'));
+	assert.strictEqual(fake.live()?.tableId, 'someone-else');
+});
+
+// History: one failed DescribeTable after the delete was thrown outside the
+// fallback, and left the stack without its table (as in #2026).
+test('GSI manager (sandbox): status checks after the delete are tried again on transient errors', async (t) => {
+	const fake = fakeSandboxTable(deployedTable());
+	withoutWaits(t);
+	fake.describeFailures.errors.push('InternalServerError', 'ThrottlingException', 'InternalServerError');
+	await runLifecycle(sandboxUpdate());
+	assert.deepStrictEqual(fake.live()?.gsis, ['byStatus', 'byOwner']);
+	assert.strictEqual(fake.live()?.items.length, 2);
+});
+
+test('GSI manager (sandbox): if the wait for the delete keeps failing, the previous table is created again', async (t) => {
+	const fake = fakeSandboxTable(deployedTable());
+	withoutWaits(t);
+	fake.describeFailures.errors.push(...Array(20).fill('InternalServerError'));
+	await assert.rejects(
+		() => handler(sandboxUpdate()),
+		/could not wait for the delete of table app-items \(InternalServerError: .*\)\. The table was created again with its previous indexes \(byStatus\) and its 2 items were written back/,
+	);
+	assert.deepStrictEqual(fake.live()?.gsis, ['byStatus']);
+	assert.strictEqual(fake.live()?.items.length, 2);
+});
+
+test('GSI manager (sandbox): if the wait for the new table keeps failing, the error says the items were not written back', async (t) => {
+	const fake = fakeSandboxTable(deployedTable());
+	withoutWaits(t);
+	fake.describeFailures.after = 'CreateTable';
+	fake.describeFailures.errors.push(...Array(20).fill('InternalServerError'));
+	await assert.rejects(
+		() => handler(sandboxUpdate()),
+		/the wait for table app-items to be ACTIVE failed \(InternalServerError: .*\), so its 2 items were not written back/,
+	);
+});
+
 test("GSI manager: the logged events leave out CloudFormation's response URL", async (t) => {
 	const logged: string[] = [];
 	t.mock.method(console, 'log', (...args: unknown[]) => logged.push(args.join(' ')));
