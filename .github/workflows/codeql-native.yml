@@ -1,0 +1,89 @@
+name: CodeQL Native
+
+# CodeQL for the native SDKs. Apart from codeql.yml so that only a change to
+# them starts it: the Swift analysis compiles the package on a macOS runner for
+# about 15 minutes. The weekly run picks up new CodeQL queries.
+# Categories match default setup's (`/language:<lang>`), so existing alerts carry over.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'native/kotlin/**'
+      - 'native/swift/**'
+      - '.github/workflows/codeql-native.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'native/kotlin/**'
+      - 'native/swift/**'
+      - '.github/workflows/codeql-native.yml'
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: java-kotlin
+            runs-on: ubuntu-latest
+          # Pinned to macos-26: traced Swift extraction doesn't support Xcode 27 yet.
+          - language: swift
+            runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.language == 'java-kotlin'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        if: matrix.language == 'java-kotlin'
+        with:
+          cache-read-only: true
+
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: manual
+
+      # CodeQL extracts Kotlin while it compiles, so the build must actually run:
+      # no daemon, no build cache, and the Kotlin compiler in-process.
+      - name: Build Kotlin (codegen, plugin, JVM runtime)
+        if: matrix.language == 'java-kotlin'
+        working-directory: native/kotlin
+        run: >-
+          ./gradlew --no-daemon --no-build-cache --no-configuration-cache
+          -Pkotlin.compiler.execution.strategy=in-process
+          clean :codegen:compileKotlin :plugin:compileKotlin :runtime:compileKotlinJvm
+
+      # Builds the Swift package directly; the demo and test apps need generated
+      # sources that aren't committed.
+      - name: Build Swift package
+        if: matrix.language == 'swift'
+        working-directory: native/swift
+        run: swift build
+
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
