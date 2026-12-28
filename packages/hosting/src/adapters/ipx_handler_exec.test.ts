@@ -6,8 +6,8 @@
  * rather than string-matching it. The handler is written to a temp dir next to
  * stub `ipx` and `@aws-sdk/client-s3` modules:
  *
- * - the S3 stub serves whatever bytes a case sets;
- * - the `ipx` stub calls the configured storage's `getData` (as IPX does), and maps
+ * - the S3 stub serves whatever bytes a case sets, and records the calls and the bodies opened and read;
+ * - the `ipx` stub calls the configured storage's `getMeta`, then `getData` (as IPX does), and maps
  *   ANY thrown storage error to a 500 — deliberately the worst case, so these tests
  *   prove the SVG 415 comes from the handler itself and does not depend on how IPX
  *   surfaces a storage error.
@@ -30,6 +30,11 @@ type Control = {
   lastPath?: string;
   lastAccept?: string | null;
   s3Missing?: boolean;
+  s3LastModified: Date;
+  s3Calls: string[];
+  bodiesOpened: number;
+  bodiesRead: number;
+  lastMeta?: { mtime?: number; size?: number };
 };
 
 const SVG = new TextEncoder().encode('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>');
@@ -38,7 +43,8 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0
 let dir: string;
 let control: Control;
 
-const STUB_CONTROL = 'export const control = { s3Bytes: new Uint8Array(), remoteBytes: new Uint8Array(), outputType: "image/png" };\n';
+const STUB_CONTROL =
+  'export const control = { s3Bytes: new Uint8Array(), s3LastModified: new Date(0), s3Calls: [], bodiesOpened: 0, bodiesRead: 0, remoteBytes: new Uint8Array(), outputType: "image/png" };\n';
 
 const STUB_IPX = `import { control } from '../../control.mjs';
 export const createIPX = (opts) => opts;
@@ -50,11 +56,22 @@ export const createIPXWebServer = (ipx) => async (req) => {
   const rest = url.pathname.replace(/^\\/+/, '');
   const id = decodeURIComponent(rest.slice(rest.indexOf('/') + 1));
   const storage = /^https?:/.test(id) ? ipx.httpStorage : ipx.storage;
+  const key = id.startsWith('http') ? id : '/' + id.replace(/^\\/+/, '');
+  // As ipx@3.1.1: a storage that returns no meta or no data is IPX_RESOURCE_NOT_FOUND (404).
+  const notFound = () => new Response('{"error":"IPX_RESOURCE_NOT_FOUND"}', { status: 404, headers: { 'content-type': 'application/json' } });
   try {
-    const data = await storage.getData(id.startsWith('http') ? id : '/' + id.replace(/^\\/+/, ''));
-    // As ipx@3.1.1: a storage that returns no data is IPX_RESOURCE_NOT_FOUND (404).
-    if (!data) return new Response('{"error":"IPX_RESOURCE_NOT_FOUND"}', { status: 404, headers: { 'content-type': 'application/json' } });
-    return new Response(data, { status: 200, headers: { 'content-type': control.outputType } });
+    const meta = await storage.getMeta(key);
+    control.lastMeta = meta;
+    if (!meta) return notFound();
+    const headers = { 'content-type': control.outputType };
+    if (meta.mtime) {
+      headers['last-modified'] = new Date(meta.mtime).toUTCString();
+      const since = req.headers.get('if-modified-since');
+      if (since && new Date(since) >= new Date(meta.mtime)) return new Response(null, { status: 304, headers });
+    }
+    const data = await storage.getData(key);
+    if (!data) return notFound();
+    return new Response(data, { status: 200, headers });
   } catch {
     return new Response('{"error":"ipx internal"}', { status: 500, headers: { 'content-type': 'application/json' } });
   }
@@ -63,10 +80,17 @@ export const createIPXWebServer = (ipx) => async (req) => {
 
 const STUB_S3 = `import { control } from '../../../control.mjs';
 export class GetObjectCommand { constructor(input) { this.input = input; } }
+export class HeadObjectCommand { constructor(input) { this.input = input; } }
 export class S3Client {
-  async send() {
-    if (control.s3Missing) throw Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey' });
-    return { Body: { transformToByteArray: async () => control.s3Bytes }, LastModified: new Date(0), ContentLength: control.s3Bytes.length };
+  async send(command) {
+    const head = command instanceof HeadObjectCommand;
+    control.s3Calls.push((head ? 'HEAD ' : 'GET ') + command.input.Key);
+    // S3 answers a HEAD without a body, so the SDK has no error code to read and names the error after the status.
+    if (control.s3Missing) throw Object.assign(new Error('The specified key does not exist.'), { name: head ? 'NotFound' : 'NoSuchKey' });
+    const meta = { LastModified: control.s3LastModified, ContentLength: control.s3Bytes.length };
+    if (head) return meta;
+    control.bodiesOpened++;
+    return { ...meta, Body: { transformToByteArray: async () => { control.bodiesRead++; return control.s3Bytes; } } };
   }
 }
 `;
@@ -150,7 +174,7 @@ void describe('generated IPX handler — SVG gate (executed, not string-matched)
     assert.strictEqual(res.statusCode, 415);
   });
 
-  void it('returns 404, not 500, when the source image is missing from S3 (NoSuchKey)', async () => {
+  void it('returns 404, not 500, when the source image is missing from S3', async () => {
     const handler = await loadHandler(BASE_ENV);
     control.s3Missing = true;
     try {
@@ -177,6 +201,61 @@ void describe('generated IPX handler — SVG gate (executed, not string-matched)
     const res = await silenced(() => handler(event('logo')));
     assert.strictEqual(res.statusCode, 200);
     assert.strictEqual(res.headers['content-type'], 'image/svg+xml');
+  });
+});
+
+void describe('generated IPX handler — S3 reads (executed)', () => {
+  const T1 = new Date('2026-01-01T00:00:00Z');
+  const T2 = new Date('2026-01-02T00:00:00Z');
+  const load = async (): Promise<Handler> => {
+    const handler = await loadHandler({ ...BASE_ENV, BUCKET_KEY_PREFIX: 'builds/b1' });
+    control.s3Bytes = PNG;
+    control.s3LastModified = T1;
+    control.outputType = 'image/png';
+    control.s3Calls = [];
+    control.bodiesOpened = 0;
+    control.bodiesRead = 0;
+    return async (request) => {
+      const res = await handler(request);
+      // An unread body keeps its S3 connection open; the SDK allows 50, then every request waits.
+      assert.strictEqual(control.bodiesRead, control.bodiesOpened, 'every S3 body handed out is read');
+      return res;
+    };
+  };
+
+  void it('downloads the original once: the metadata comes from a HEAD', async () => {
+    const handler = await load();
+    const res = await handler(event('pic.png'));
+    assert.strictEqual(res.statusCode, 200);
+    assert.deepStrictEqual(control.s3Calls, ['HEAD builds/b1/pic.png', 'GET builds/b1/pic.png']);
+    assert.deepStrictEqual(control.lastMeta, { mtime: T1.getTime(), size: PNG.length });
+  });
+
+  void it('returns 404 for a missing original without downloading it', async () => {
+    const handler = await load();
+    control.s3Missing = true;
+    try {
+      const res = await handler(event('missing.png'));
+      assert.strictEqual(res.statusCode, 404);
+      assert.deepStrictEqual(control.s3Calls, ['HEAD builds/b1/missing.png']);
+    } finally {
+      control.s3Missing = false;
+    }
+  });
+
+  void it('serves a changed original to a client that revalidates its old copy', async () => {
+    const handler = await load();
+    const revalidate = { ...event('pic.png'), headers: { 'if-modified-since': T1.toUTCString() } };
+    assert.strictEqual((await handler(revalidate)).statusCode, 304);
+    assert.deepStrictEqual(control.s3Calls, ['HEAD builds/b1/pic.png']);
+
+    const changed = new Uint8Array([...PNG, 1, 2, 3]);
+    control.s3Bytes = changed;
+    control.s3LastModified = T2;
+    const res = await handler(revalidate);
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(res.headers['last-modified'], T2.toUTCString());
+    assert.deepStrictEqual(new Uint8Array(Buffer.from(res.body, 'base64')), changed);
   });
 });
 

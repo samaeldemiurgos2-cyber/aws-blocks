@@ -37,7 +37,7 @@ import { looksLikeSvg } from './ipx_allowlist.js';
 import { SHARP_VERSION_RANGE } from './shared/sharp.js';
 
 export const IPX_LAMBDA_HANDLER_SOURCE = `import { createIPX, createIPXWebServer, ipxHttpStorage } from 'ipx';
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { Buffer } from 'node:buffer';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
@@ -211,7 +211,7 @@ const s3IpxStorage = {
   async getMeta(id) {
     try {
       const res = await s3.send(
-        new GetObjectCommand({ Bucket: bucket, Key: resolveKey(id) }),
+        new HeadObjectCommand({ Bucket: bucket, Key: resolveKey(id) }),
       );
       // IPX wants { mtime, maxAge?, size? }; mtime and size are
       // enough for ETag generation.
