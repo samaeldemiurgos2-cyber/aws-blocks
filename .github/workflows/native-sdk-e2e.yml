@@ -36,6 +36,9 @@ jobs:
       dart-changed: ${{ steps.check.outputs.dart-changed }}
       swift-changed: ${{ steps.check.outputs.swift-changed }}
       kotlin-changed: ${{ steps.check.outputs.kotlin-changed }}
+      # The Kotlin E2E matrix: every platform, or only the JVM for a PR that
+      # changes just the Auth block.
+      kotlin-legs: ${{ steps.check.outputs.kotlin-legs }}
       any-changed: ${{ steps.check.outputs.any-changed }}
       # The sandbox (real-deploy) jobs: the same flags without the Auth block's
       # code, whose wire contract the local e2e jobs already cover.
@@ -94,10 +97,22 @@ jobs:
           if [ "$dart" = true ] || [ "$swift" = true ] || [ "$kotlin" = true ]; then
             any=true
           fi
+          # The suite is commonTest code that every platform compiles, so for a
+          # change to the Auth block's wire contract the JVM leg is enough.
+          kotlin_legs='[{"label":"JVM","runs-on":"ubuntu-latest","gradle-task":"jvmTest","timeout":15}]'
+          if [ "$kotlin_sandbox" = true ]; then
+            # Android's 30 min cover npm install, the emulator's system-image
+            # download and cold boot, then the suite (~5 min of that).
+            kotlin_legs="$(jq -c '. + [
+              {"label":"iOS","runs-on":"macos-15","gradle-task":"iosSimulatorArm64Test","timeout":20},
+              {"label":"Android","runs-on":"ubuntu-latest","timeout":30}
+            ]' <<<"$kotlin_legs")"
+          fi
           {
             echo "dart-changed=$dart"
             echo "swift-changed=$swift"
             echo "kotlin-changed=$kotlin"
+            echo "kotlin-legs=$kotlin_legs"
             echo "dart-sandbox=$dart_sandbox"
             echo "swift-sandbox=$swift_sandbox"
             echo "kotlin-sandbox=$kotlin_sandbox"
@@ -252,22 +267,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: JVM
-            runs-on: ubuntu-latest
-            gradle-task: jvmTest
-            timeout: 15
-          - label: iOS
-            runs-on: macos-15
-            gradle-task: iosSimulatorArm64Test
-            timeout: 20
-          # The Android leg runs the same commonTest suite on a booted emulator.
-          # 30 covers npm install, the emulator's system-image download and cold
-          # boot, then the suite (~5 min of that).
-          - label: Android
-            runs-on: ubuntu-latest
-            gradle-task: connectedAndroidDeviceTest
-            timeout: 30
+        include: ${{ fromJSON(needs.detect-changes.outputs.kotlin-legs) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -313,7 +313,8 @@ jobs:
         working-directory: native/kotlin/e2e
         env:
           BLOCKS_URL: http://localhost:3001/cdk-blocks/api
-        run: ./gradlew ${{ matrix.gradle-task }}
+          GRADLE_TASK: ${{ matrix.gradle-task }}
+        run: ./gradlew "$GRADLE_TASK"
 
       # `adb reverse` forwards the device's own localhost:3001 to the runner's,
       # so the suite reaches the dev server at the same BLOCKS_URL every other
@@ -330,7 +331,7 @@ jobs:
           blocks-url: http://localhost:3001/cdk-blocks/api
           script: |
             adb reverse tcp:3001 tcp:3001
-            ./gradlew ${{ matrix.gradle-task }}
+            ./gradlew connectedAndroidDeviceTest
 
       - name: Show native-bindings server log
         if: failure()
