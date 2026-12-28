@@ -39,9 +39,17 @@ describe('buildServedBlocksConfig — the config.json the dev server answers', (
     assert.deepStrictEqual(buildServedBlocksConfig(41041, true, '0.0.0.0'), { apiUrl: '/cdk-blocks/api', environment: 'sandbox' });
   });
 
-  it('serves the file config, an absolute URL, for any other bind', () => {
+  it('serves the same-origin /cdk-blocks/api for a loopback or specific-address bind', () => {
+    // A page opened at http://127.0.0.1:<port> must not call http://localhost:<port> (another origin), and vice versa.
     for (const host of [undefined, '127.0.0.1', '::1', 'localhost', '10.253.66.118', 'fd00::5']) {
-      assert.deepStrictEqual(buildServedBlocksConfig(41041, false, host), buildBlocksConfig(41041, false, host), String(host));
+      assert.deepStrictEqual(buildServedBlocksConfig(41041, false, host), { apiUrl: '/cdk-blocks/api', environment: 'local' }, String(host));
+    }
+    assert.deepStrictEqual(buildServedBlocksConfig(41041, true, '127.0.0.1'), { apiUrl: '/cdk-blocks/api', environment: 'sandbox' });
+  });
+
+  it('leaves the file config absolute, since Node.js clients have no page origin', () => {
+    for (const host of ['127.0.0.1', 'localhost', '0.0.0.0']) {
+      assert.strictEqual(buildBlocksConfig(41041, false, host).apiUrl, 'http://localhost:41041/cdk-blocks/api', host);
     }
   });
 });

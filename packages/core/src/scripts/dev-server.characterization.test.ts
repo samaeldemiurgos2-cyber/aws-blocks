@@ -1338,7 +1338,7 @@ const EXPECTED: Record<string, unknown> = {
       "vary": "Origin"
     },
     "cookies": [],
-    "body": "{\"apiUrl\":\"http://localhost:<port>/cdk-blocks/api\",\"environment\":\"local\"}"
+    "body": "{\"apiUrl\":\"/cdk-blocks/api\",\"environment\":\"local\"}"
   }
 };
 

@@ -511,11 +511,17 @@ describe('dev server lifecycle', { skip: !posix && 'POSIX process groups', timeo
   it('uses the bound host, not localhost, in its banner, config.json and CORS', { skip: !lanAddress && 'no non-loopback IPv4 address' }, async () => {
     const host = lanAddress ?? '';
     const port = await freePort();
-    const dev = startDev(makeApp(), { port, host });
+    const dir = makeApp();
+    const dev = startDev(dir, { port, host });
     await waitFor('the server', () => dev.out.stdout.includes('local server running'), [dev]);
     assert.ok(dev.out.stdout.includes(`running on http://${host}:${port}`), dev.out.stdout);
+    // The browser stays on the page origin; Node.js readers of the file get the bound host.
     const config = await fetch(`http://${host}:${port}/.blocks-sandbox/config.json`).then((r) => r.json());
-    assert.deepStrictEqual(config, { apiUrl: `http://${host}:${port}/cdk-blocks/api`, environment: 'local' });
+    assert.deepStrictEqual(config, { apiUrl: '/cdk-blocks/api', environment: 'local' });
+    assert.deepStrictEqual(JSON.parse(readFileSync(join(dir, '.cdk-blocks-sandbox', 'config.json'), 'utf-8')), {
+      apiUrl: `http://${host}:${port}/cdk-blocks/api`,
+      environment: 'local',
+    });
     const page = `http://${host}:5173`;
     const response = await fetch(`http://${host}:${port}/cdk-blocks/api`, { method: 'OPTIONS', headers: { Origin: page } });
     assert.strictEqual(response.headers.get('access-control-allow-origin'), page);
