@@ -275,7 +275,7 @@ const auth = new Auth(scope, 'auth', {
 export const authApi = auth.createApi();
 ```
 
-The `Authenticator` asks for the 6-digit code at sign-in once a user is enrolled. With `mode: 'required'` it also walks a user with no factor through TOTP setup mid-sign-in.
+The `Authenticator` asks for the 6-digit code at sign-in once a user is enrolled. With `mode: 'required'` it also walks a user with no factor through TOTP setup mid-sign-in: it shows the setup key to enter in the app, then asks for the code.
 
 `MfaSettings` is the enrolment panel for your account page: it shows the setup key, an `otpauth://` link and, if you pass `renderQrCode`, a QR code from the library of your choice, then asks for the code from the app. Once enrolled, the user can make the authenticator app the default or turn it off ([details](./CUSTOMIZING-AUTH-UI.md#mfa-settings)):
 

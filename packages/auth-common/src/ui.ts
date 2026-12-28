@@ -1364,8 +1364,11 @@ function renderInternalAction(
 		// Hidden inputs always render (even with override.hidden=true) so
 		// the BB's hidden-field contract — the session token, the
 		// shared-secret echo, etc. — keeps flowing on submit. `hidden:
-		// true` on the override only suppresses *visible* inputs.
+		// true` on the override only suppresses what the user sees.
 		if (field.type === 'hidden') {
+			if (field.name === 'sharedSecret' && field.defaultValue && !fOverride?.hidden) {
+				wrapper.appendChild(renderSetupKey(action, 'authenticator', 'Enter the setup key in your authenticator app, then enter the code it shows.'));
+			}
 			const hidden = document.createElement('input');
 			hidden.type = 'hidden';
 			hidden.name = field.name;
@@ -1776,12 +1779,60 @@ function mfaActionTestId(action: AuthAction): string {
 	return `mfa-settings-action-${action.name}`;
 }
 
-/** Element ids for `MfaSettings`' label associations, unique per page. */
+/** Element ids for the setup key's and `MfaSettings`' label associations, unique per page. */
 let mfaSettingsIds = 0;
 
 /** `JBSWY3DPEHPK3PXP` → `JBSW Y3DP EHPK 3PXP`: how authenticator apps show a setup key (they accept the spaces). */
 function groupSetupKey(secret: string): string {
 	return secret.replace(/(.{4})(?=.)/g, '$1 ');
+}
+
+/**
+ * The QR slot, the setup key and the `otpauth://` link for an action that
+ * enrols an authenticator app (a `sharedSecret` field, and optionally an
+ * `otpauthUri`). Hooks: `<testIdPrefix>-qr`, `-secret` and `-otpauth-uri`.
+ */
+function renderSetupKey(
+	action: AuthAction,
+	testIdPrefix: string,
+	instructions: string,
+	renderQrCode?: MfaSettingsOptions['renderQrCode'],
+): Node {
+	const panel = document.createElement('div');
+	panel.className = 'bb-field';
+	const secret = action.fields.find((f) => f.name === 'sharedSecret')?.defaultValue ?? '';
+	const uri = action.fields.find((f) => f.name === 'otpauthUri')?.defaultValue ?? '';
+	const hint = document.createElement('div');
+	hint.className = 'bb-hint';
+	hint.textContent = instructions;
+	panel.appendChild(hint);
+	if (renderQrCode && uri) {
+		const qr = document.createElement('div');
+		qr.setAttribute('data-testid', `${testIdPrefix}-qr`);
+		qr.appendChild(renderQrCode(uri));
+		panel.appendChild(qr);
+	}
+	// A visible caption, tied to the key for assistive tech.
+	const keyId = `bb-mfa-setup-key-${++mfaSettingsIds}`;
+	const caption = document.createElement('div');
+	caption.className = 'bb-hint';
+	caption.id = `${keyId}-label`;
+	caption.textContent = 'Setup key';
+	panel.appendChild(caption);
+	const key = document.createElement('code');
+	key.setAttribute('data-testid', `${testIdPrefix}-secret`);
+	key.id = keyId;
+	key.setAttribute('aria-labelledby', caption.id);
+	key.textContent = groupSetupKey(secret);
+	panel.appendChild(key);
+	if (uri) {
+		const link = document.createElement('a');
+		link.setAttribute('data-testid', `${testIdPrefix}-otpauth-uri`);
+		link.href = uri;
+		link.textContent = 'Open in authenticator app';
+		panel.appendChild(link);
+	}
+	return panel;
 }
 
 /**
@@ -1889,50 +1940,18 @@ export function MfaSettings(api: AuthStateApi, options?: MfaSettingsOptions): HT
 		if (state.state === 'signedIn') {
 			for (const action of state.actions) {
 				if (action.name === 'signOut' || action.url) continue;
-				if (action.name === 'verifyTotpSetup') card.appendChild(renderSetupKey(action));
+				if (action.name === 'verifyTotpSetup') {
+					card.appendChild(renderSetupKey(
+						action,
+						'mfa-settings',
+						'Scan the QR code with your authenticator app, or enter the setup key, then enter the code it shows.',
+						opts.renderQrCode,
+					));
+				}
 				card.appendChild(renderAction(action));
 			}
 		}
 		container.replaceChildren(card);
-	}
-
-	/** The QR slot, the setup key and the `otpauth://` link for a `verifyTotpSetup` action. */
-	function renderSetupKey(action: AuthAction): Node {
-		const panel = document.createElement('div');
-		panel.className = 'bb-field';
-		const secret = action.fields.find((f) => f.name === 'sharedSecret')?.defaultValue ?? '';
-		const uri = action.fields.find((f) => f.name === 'otpauthUri')?.defaultValue ?? '';
-		const hint = document.createElement('div');
-		hint.className = 'bb-hint';
-		hint.textContent = 'Scan the QR code with your authenticator app, or enter the setup key, then enter the code it shows.';
-		panel.appendChild(hint);
-		if (opts.renderQrCode && uri) {
-			const qr = document.createElement('div');
-			qr.setAttribute('data-testid', 'mfa-settings-qr');
-			qr.appendChild(opts.renderQrCode(uri));
-			panel.appendChild(qr);
-		}
-		// A visible caption, tied to the key for assistive tech.
-		const keyId = `bb-mfa-setup-key-${++mfaSettingsIds}`;
-		const caption = document.createElement('div');
-		caption.className = 'bb-hint';
-		caption.id = `${keyId}-label`;
-		caption.textContent = 'Setup key';
-		panel.appendChild(caption);
-		const key = document.createElement('code');
-		key.setAttribute('data-testid', 'mfa-settings-secret');
-		key.id = keyId;
-		key.setAttribute('aria-labelledby', caption.id);
-		key.textContent = groupSetupKey(secret);
-		panel.appendChild(key);
-		if (uri) {
-			const link = document.createElement('a');
-			link.setAttribute('data-testid', 'mfa-settings-otpauth-uri');
-			link.href = uri;
-			link.textContent = 'Open in authenticator app';
-			panel.appendChild(link);
-		}
-		return panel;
 	}
 
 	/** One action as a `<form>`: its hidden fields, its visible inputs and a submit button. */

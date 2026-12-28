@@ -138,6 +138,10 @@ must not break the submit. The same applies to fields the server marks
 `type: 'hidden'` (session tokens, challenge markers). Those always render as
 hidden inputs regardless of overrides.
 
+One server-hidden value is also displayed: the authenticator-app setup key
+(`sharedSecret`), which the user has to copy into their app. `hidden: true` on
+that field removes the displayed key; the value still submits.
+
 ## Depth 2: Slot replacement
 
 When relabeling isn't enough, replace an action's markup with `render`. You
@@ -336,6 +340,8 @@ nearest hooked ancestor instead.
 | `authenticator-action-<action>` | One wrapper per rendered action, e.g. `authenticator-action-signIn`. It is a `<form>` holding the action's inputs and submit button (it never navigates). Federated actions keep their provider suffix, so `signIn:google` gives `authenticator-action-signIn:google` |
 | `authenticator-<field>` | One per input, named after the field the server declared, e.g. `authenticator-username`, `authenticator-password`, `authenticator-code`. Hidden fields (session tokens, echoed usernames) carry it too |
 | `authenticator-submit` | The action's submit button. Disabled on an action marked `unavailable` (a social or SAML provider in `npm run dev`), whose form then also shows the reason as hint text |
+| `authenticator-secret` | The authenticator-app setup key, in groups of four, shown when sign-in requires TOTP setup |
+| `authenticator-otpauth-uri` | The "Open in authenticator app" link below that key. Absent when the action has no `otpauthUri` field, as in the sign-in step |
 | `authenticated-content` | Container returned by `AuthenticatedContent` |
 | `account-menu` | Container returned by `AccountMenuBar` |
 | `account-menu-username` | Signed-in user's display name (`displayName`, else the username) in the bar |
