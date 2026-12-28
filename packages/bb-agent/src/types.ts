@@ -548,6 +548,10 @@ export interface MessageMetadata {
 	toolName?: string;
 	toolInput?: JSONValue;
 	toolOutput?: JSONValue;
+	/**
+	 * On an `assistant` row, the tokens the turn used. A turn stopped by a cap or failed records the
+	 * model calls that completed; absent when it failed before any did.
+	 */
 	usage?: TokenUsage;
 	latencyMs?: number;
 	/**

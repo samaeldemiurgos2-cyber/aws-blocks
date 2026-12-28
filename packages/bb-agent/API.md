@@ -302,7 +302,6 @@ export interface MessageMetadata {
     toolName?: string;
     // (undocumented)
     toolOutput?: JSONValue;
-    // (undocumented)
     usage?: TokenUsage;
 }
 

@@ -283,7 +283,7 @@ Each `Message` returned by `getConversation()` carries a `metadata` object. The 
 | `toolName` | `string` | `tool-call`, `tool-result` — the tool invoked. |
 | `toolInput` | `JSONValue` | `tool-call` — the tool's parsed arguments (same shape as the tool's `parameters` schema). |
 | `toolOutput` | `JSONValue` | `tool-result` — the Strands tool-result **content** (an array of content blocks that wraps the handler's return), parsed from JSON — not the handler's raw return value directly. |
-| `usage` | `{ inputTokens, outputTokens, totalTokens }` | `assistant` — token usage for the turn. |
+| `usage` | `{ inputTokens, outputTokens, totalTokens }` | `assistant` — token usage for the turn. A turn stopped by a cap or failed records the model calls that completed; a turn that failed before any did has no `usage`. |
 | `latencyMs` | `number` | `assistant` — turn latency. |
 | `error` | `string` | any row where the turn errored. |
 | `errorName` | `string` | a row where the turn errored and the failure was classified — the `AgentErrors` name (for example `ModelUnavailableException`). |
