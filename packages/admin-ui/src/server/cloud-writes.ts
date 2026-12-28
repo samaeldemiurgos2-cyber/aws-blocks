@@ -4,7 +4,7 @@
 import type { BlockKeySchema, DiscoveredBlock, ResourceGroup, WriteMode } from '../contract/v1.js';
 import { awsClientConfig } from './aws-config.js';
 import { classifyCloudError, keyFieldsFromKeySchema, resolveCloudStores } from './cloud-data.js';
-import { RecordValidationError, validateRecord } from './record-validate.js';
+import { keyOf, notEditableReason, RecordValidationError, validateRecord } from './record-validate.js';
 
 /**
  * The cloud WRITE path: DynamoDB put and delete, plus the Cognito
@@ -46,6 +46,13 @@ export interface PutItemParams {
 	region?: string;
 }
 
+/** `GetItem` as this module needs it, so the SDK stays behind a seam. */
+export interface GetItemParams {
+	tableName: string;
+	key: Record<string, string>;
+	region?: string;
+}
+
 /** `DeleteItem` as this module needs it, so the SDK stays behind a seam. */
 export interface DeleteItemParams {
 	tableName: string;
@@ -71,6 +78,7 @@ export interface CloudWriteContext {
 	region?: string;
 	/** Test seams; default to the real SDK calls. */
 	describeTable?: (tableName: string, region?: string) => Promise<string[]>;
+	getItem?: (params: GetItemParams) => Promise<Record<string, unknown> | undefined>;
 	putItem?: (params: PutItemParams) => Promise<void>;
 	deleteItem?: (params: DeleteItemParams) => Promise<void>;
 	setUserEnabled?: (params: SetUserEnabledParams) => Promise<void>;
@@ -182,6 +190,11 @@ function keyCondition(keyFields: string[], guard: 'attribute_exists' | 'attribut
  * read-edit-write round trip of an integer beyond 2^53 or of a high-precision
  * decimal silently loses fidelity. That is why `record-validate` REFUSES the
  * types JSON cannot express rather than pretending the round trip is lossless.
+ *
+ * An edit first reads the stored record and is refused when that holds a set or
+ * binary value. The submitted item cannot show it: a set arrives here as `{}`.
+ * A set that another writer adds between this read and the put is not seen,
+ * because a condition expression cannot test for a type at an unknown depth.
  */
 export async function putCloudRecord(
 	context: CloudWriteContext,
@@ -201,6 +214,24 @@ export async function putCloudRecord(
 			return { ok: false, refusalCode: 'VALIDATION_FAILED', message: error.message };
 		}
 		return awsFailure(error, tableName, DYNAMODB_WRITE_ACTIONS);
+	}
+
+	// A create cannot destroy a stored value: its condition refuses an existing key.
+	if (mode === 'edit') {
+		const getItem = context.getItem ?? getItemViaSdk;
+		try {
+			const stored = await getItem({
+				tableName,
+				key: keyOf(item, keySchema),
+				...(context.region === undefined ? {} : { region: context.region }),
+			});
+			const reason = notEditableReason(stored);
+			if (reason !== undefined) {
+				return { ok: false, refusalCode: 'VALIDATION_FAILED', message: reason };
+			}
+		} catch (error) {
+			return awsFailure(error, tableName, 'dynamodb:GetItem');
+		}
 	}
 
 	const expressionAttributeNames = keyNamePlaceholders(keyFields);
@@ -410,6 +441,17 @@ async function describeTableKeyFieldsViaSdk(tableName: string, region?: string):
 	const client = new DynamoDBClient(awsClientConfig(region));
 	const result = await client.send(new DescribeTableCommand({ TableName: tableName }));
 	return keyFieldsFromKeySchema(result.Table?.KeySchema);
+}
+
+/** Default `getItem` seam, through the document client so sets and bytes arrive as `Set` and `Uint8Array`. */
+async function getItemViaSdk(params: GetItemParams): Promise<Record<string, unknown> | undefined> {
+	const { DynamoDBClient } = await import('@aws-sdk/client-dynamodb');
+	const { DynamoDBDocumentClient, GetCommand } = await import('@aws-sdk/lib-dynamodb');
+	const client = DynamoDBDocumentClient.from(new DynamoDBClient(awsClientConfig(params.region)));
+	const result = await client.send(
+		new GetCommand({ TableName: params.tableName, Key: params.key, ConsistentRead: true }),
+	);
+	return result.Item;
 }
 
 /** Default `putItem` seam, through the document client so plain JS marshals. */

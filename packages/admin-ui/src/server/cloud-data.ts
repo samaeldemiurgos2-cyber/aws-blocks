@@ -5,6 +5,7 @@ import type { AwsErrorCode, DataRecord, DataStore, DiscoveredBlock, ResourceGrou
 import { awsClientConfig } from './aws-config.js';
 import { classifyEventsError } from './cfn-events.js';
 import { type DataCursor, InvalidCursorError, decodeCursor, encodeCursor, resolvePageLimit } from './data-cursor.js';
+import { notEditableReason } from './record-validate.js';
 import { isAncillaryStoreName, redactValue } from './redact.js';
 
 /**
@@ -348,10 +349,12 @@ async function readTable(args: ReadTableArgs): Promise<CloudDataPage> {
 		// redacted copy: Stage 5's edit and delete address the record by these, and
 		// a masked key would address the wrong row (or none at all).
 		const keyValues = extractKeyValues(item, keyFields);
+		const reason = notEditableReason(item);
 		return {
 			key: renderKey(keyValues, keyFields, index),
 			...(Object.keys(keyValues).length > 0 ? { keyValues } : {}),
 			value: outcome.value,
+			...(reason === undefined ? {} : { notEditableReason: reason }),
 			redacted: outcome.redacted,
 		};
 	});

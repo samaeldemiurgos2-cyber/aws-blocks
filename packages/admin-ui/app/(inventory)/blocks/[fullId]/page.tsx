@@ -599,6 +599,11 @@ export default function BlockDetailPage({ params }: { params: Promise<{ fullId: 
 																masked
 															</Badge>
 														)}
+														{record.notEditableReason !== undefined && (
+															<Badge variant="warning" title={record.notEditableReason}>
+																not editable
+															</Badge>
+														)}
 														{record.expiresAt !== undefined && <ExpiryBadge expiresAt={record.expiresAt} />}
 													</div>
 												</TableCell>
@@ -607,8 +612,11 @@ export default function BlockDetailPage({ params }: { params: Promise<{ fullId: 
 														<button
 															type="button"
 															onClick={() => setEditor({ writeMode: 'edit', rowId, record })}
-															disabled={!writesEnabled || editor !== undefined}
+															disabled={
+																!writesEnabled || editor !== undefined || record.notEditableReason !== undefined
+															}
 															title={
+																record.notEditableReason ??
 																writeGateReason ??
 																(editor ? 'Close the open editor first.' : `Edit the record ${record.key}`)
 															}

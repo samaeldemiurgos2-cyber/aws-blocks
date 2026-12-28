@@ -747,6 +747,14 @@ export interface DataRecord {
 	 */
 	valueAsStored?: unknown;
 	/**
+	 * Why this record cannot be edited, naming the field and its type. Present
+	 * only when the stored record holds a value JSON cannot represent (a DynamoDB
+	 * set or binary value): `value` does not show it, so saving an edit would
+	 * destroy it. The server refuses such an edit whether or not a client reads
+	 * this. The record can still be deleted.
+	 */
+	notEditableReason?: string;
+	/**
 	 * When the store stops returning the record, in epoch seconds, as `KVStore`
 	 * reports it.
 	 *

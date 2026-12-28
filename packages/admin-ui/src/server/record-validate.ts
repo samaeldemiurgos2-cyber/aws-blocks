@@ -132,6 +132,48 @@ function unsupportedMessage(path: string, typeName: string, dynamoAttribute: boo
 	);
 }
 
+/** The DynamoDB type of a value the document client read as a `Set` or as bytes. */
+function storedTypeName(value: unknown): string | undefined {
+	if (value instanceof Uint8Array) {
+		return 'binary value (B)';
+	}
+	if (value instanceof Set) {
+		const [first] = value;
+		if (typeof first === 'string') {
+			return 'string set (SS)';
+		}
+		return first instanceof Uint8Array ? 'binary set (BS)' : 'number set (NS)';
+	}
+	return undefined;
+}
+
+/**
+ * Why a record read from a table cannot be edited as JSON, or `undefined` when it
+ * can: the first set or binary value found at any depth, by path and type.
+ *
+ * Pass the item as the document client returned it. After JSON a set is `{}` and
+ * bytes are an object of numbers, which nothing can tell from a real map.
+ */
+export function notEditableReason(value: unknown, path = 'record'): string | undefined {
+	const typeName = storedTypeName(value);
+	if (typeName !== undefined) {
+		return (
+			`${path} is a ${typeName}, which JSON cannot represent, so saving this record here would destroy ` +
+			'that value. Change the record with the AWS console, the AWS CLI or an SDK instead.'
+		);
+	}
+	if (typeof value !== 'object' || value === null) {
+		return undefined;
+	}
+	for (const [key, child] of Object.entries(value)) {
+		const reason = notEditableReason(child, Array.isArray(value) ? `${path}[${key}]` : `${path}.${key}`);
+		if (reason !== undefined) {
+			return reason;
+		}
+	}
+	return undefined;
+}
+
 /** Recursive JSON-safety walk. `depth` is the nesting level of `value`, root being 0. */
 function walk(value: unknown, path: string, depth: number): void {
 	if (depth > MAX_DEPTH) {

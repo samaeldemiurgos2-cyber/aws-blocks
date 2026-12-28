@@ -291,7 +291,11 @@ walk is unbounded, so 100 KB of nested arrays passes its byte cap and then exhau
 turning a validation problem into a 500. Ours bounds depth and reports exceeding it as an ordinary
 validation error. `Set`, `Map`, `Buffer`/`Uint8Array` and `Date` are refused by name: they correspond
 to DynamoDB attribute types JSON cannot round-trip, and mangling them silently would corrupt an item
-the user only meant to look at.
+the user only meant to look at. That check sees only what the browser submits, where a stored set has
+already become `{}`. So the cloud reader also sets `DataRecord.notEditableReason` from the raw item,
+which disables Edit, and an edit reads the stored item again (`dynamodb:GetItem`) and is refused when it
+holds a set or binary value at any depth. The remaining gap is a set added by another writer between
+that read and the put.
 
 **D22 — The wire codec is reimplemented, not imported, and the drift is guarded.** `packages/core/src/rpc.ts`
 is the source of truth for the JSON-RPC format, but `admin-ui` does not depend on `@aws-cdk-blocks/core`

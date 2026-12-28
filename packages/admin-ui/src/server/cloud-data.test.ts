@@ -388,6 +388,48 @@ describe('readCloudData — DynamoDB path', () => {
 	});
 });
 
+describe('readCloudData — values JSON cannot represent', () => {
+	const readOne = async (item: Record<string, unknown>) => {
+		const page = await readCloudData({
+			block: makeBlock(),
+			groups: [appGroup('my-app-todos', [tableResource('table-1')])],
+			describeTable: async () => ({ keyFields: ['userId'] }),
+			scanTable: async () => ({ items: [{ userId: 'u1', ...item }] }),
+		});
+		return page.records[0];
+	};
+
+	const cases: Array<[type: string, value: unknown]> = [
+		['SS', new Set(['a', 'b'])],
+		['NS', new Set([1, 2])],
+		['BS', new Set([new Uint8Array([1, 2])])],
+		['B', new Uint8Array([1, 2])],
+	];
+	for (const [type, value] of cases) {
+		it(`marks a record holding ${type} as not editable, naming the field and the type`, async () => {
+			const record = await readOne({ tags: value });
+			assert.match(record.notEditableReason ?? '', /record\.tags /);
+			assert.ok(record.notEditableReason?.includes(`(${type})`), record.notEditableReason);
+		});
+
+		it(`finds ${type} inside maps and lists`, async () => {
+			const record = await readOne({ meta: { rows: [{ ok: true }, { tags: value }] } });
+			assert.match(record.notEditableReason ?? '', /record\.meta\.rows\[1\]\.tags /);
+			assert.ok(record.notEditableReason?.includes(`(${type})`), record.notEditableReason);
+		});
+	}
+
+	it('marks a record whose set is under a masked field name', async () => {
+		const record = await readOne({ sessionTokens: new Set(['a']) });
+		assert.match(record.notEditableReason ?? '', /record\.sessionTokens /);
+	});
+
+	it('leaves an ordinary record editable', async () => {
+		const record = await readOne({ n: 1, none: null, done: false, list: ['a', { b: {} }] });
+		assert.ok(!('notEditableReason' in record));
+	});
+});
+
 describe('readCloudData — Cognito path', () => {
 	const authBlock = makeBlock({ type: 'AuthUserPool', id: 'auth', fullId: 'my-app-auth', category: 'auth' });
 	const groups = [appGroup('my-app-auth', [poolResource('us-east-1_AbCdEf')])];

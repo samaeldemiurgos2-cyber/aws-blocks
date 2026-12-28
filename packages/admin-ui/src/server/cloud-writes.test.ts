@@ -8,6 +8,7 @@ import type { DiscoveredBlock, ResourceGroup, ResourceInfo } from '../contract/v
 import {
 	type CloudWriteContext,
 	type DeleteItemParams,
+	type GetItemParams,
 	type PutItemParams,
 	type SetUserEnabledParams,
 	deleteCloudRecord,
@@ -125,7 +126,7 @@ const TODOS_TABLE = 'my-app-todos-table';
 const todosGroups = [appGroup('my-app-todos', [tableResource(TODOS_TABLE)])];
 
 function todosContext(overrides: Partial<CloudWriteContext> = {}): CloudWriteContext {
-	return { block: makeBlock(), groups: todosGroups, ...overrides };
+	return { block: makeBlock(), groups: todosGroups, getItem: async () => undefined, ...overrides };
 }
 
 const validTodo = { userId: 'u1', todoId: 't9', title: 'Buy milk' };
@@ -369,6 +370,78 @@ describe('putCloudRecord — condition expressions', () => {
 		);
 
 		assert.deepEqual(put.calls[0]?.item, item);
+	});
+});
+
+describe('putCloudRecord — a stored value JSON cannot represent', () => {
+	/** Edits the stored record the way a client does: from the JSON it was served. */
+	async function editStored(stored: Record<string, unknown>) {
+		const put = recordingPut();
+		const reads: GetItemParams[] = [];
+		const result = await putCloudRecord(
+			todosContext({
+				describeTable: recordingDescribe(['userId', 'todoId']).describeTable,
+				getItem: async (params) => {
+					reads.push(params);
+					return stored;
+				},
+				putItem: put.putItem,
+				region: 'eu-west-1',
+			}),
+			{ ...JSON.parse(JSON.stringify(stored)), title: 'Changed' },
+			'edit',
+		);
+		return { result, puts: put.calls, reads };
+	}
+
+	const cases: Array<[type: string, value: unknown]> = [
+		['SS', new Set(['a', 'b'])],
+		['NS', new Set([1, 2])],
+		['BS', new Set([new Uint8Array([1, 2])])],
+		['B', new Uint8Array([1, 2])],
+	];
+	for (const [type, value] of cases) {
+		for (const [where, fields] of [
+			['at the top level', { tags: value }],
+			['inside a map and a list', { meta: { rows: [{ tags: value }] } }],
+		] as const) {
+			it(`refuses to overwrite a record holding ${type} ${where}`, async () => {
+				const { result, puts } = await editStored({ ...validTodo, ...fields });
+
+				assert.equal(puts.length, 0, 'the stored value must not be overwritten');
+				assert.equal(result.ok, false);
+				assert.equal(result.refusalCode, 'VALIDATION_FAILED');
+				assert.ok(result.message.includes(`(${type})`), result.message);
+			});
+		}
+	}
+
+	it('saves an ordinary record, after reading it by its own key', async () => {
+		const { result, puts, reads } = await editStored({ ...validTodo, meta: { rows: [1, null, {}] } });
+
+		assert.equal(result.ok, true);
+		assert.deepEqual(puts[0]?.item, { ...validTodo, meta: { rows: [1, null, {}] }, title: 'Changed' });
+		assert.deepEqual(reads, [{ tableName: TODOS_TABLE, key: { userId: 'u1', todoId: 't9' }, region: 'eu-west-1' }]);
+	});
+
+	it('does not write when the stored record cannot be read', async () => {
+		const put = recordingPut();
+		const result = await putCloudRecord(
+			todosContext({
+				describeTable: recordingDescribe(['userId', 'todoId']).describeTable,
+				getItem: async () => {
+					throw accessDenied();
+				},
+				putItem: put.putItem,
+			}),
+			validTodo,
+			'edit',
+		);
+
+		assert.equal(put.calls.length, 0);
+		assert.equal(result.errorCode, 'ACCESS_DENIED');
+		assert.match(result.message, /dynamodb:GetItem/);
+		assert.ok(!result.message.includes(ACCOUNT_ID));
 	});
 });
 
