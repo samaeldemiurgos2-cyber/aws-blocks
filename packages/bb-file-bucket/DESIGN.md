@@ -25,7 +25,7 @@ versions/{key}/{versionId}.deleted  earlier delete marker retained in history
 **Rationale:** Keeps file content byte-identical (no wrapping format) while guaranteeing internal bookkeeping can never collide with user keys. Co-locating metadata as `{path}.__meta__.json` next to each file and relying on marker substrings would let a user key like `data.__meta__.json` or a directory named `x.__versions__/` be silently hidden or shadowed by `scan()`. Because user content lives only under `content/`, `scan()` walks that root without filtering by bookkeeping-like filenames. On versioned buckets it separately omits keys with an active delete-marker flag.
 
 **D-FB-3: deleteBatch chunks at 1,000**
-**Decision:** `deleteBatch()` internally chunks into groups of 1,000 and issues separate `DeleteObjects` calls.
+**Decision:** `deleteBatch()` internally chunks into groups of 1,000 and issues separate `DeleteObjects` calls. If S3 reports per-object errors, the method throws `BatchIncompleteException` and stops sending subsequent chunks. Successful deletions remain applied. The message reports the failing chunk's zero-based start index, size, failed count, and completed chunk count. Object keys and raw S3 error messages stay out of the client error.
 **Rationale:** S3 `DeleteObjects` API supports max 1,000 keys per request. Chunking is transparent to the caller. Batch methods handle pagination internally.
 
 **D-FB-4: Presigned URL default expiry of 3600 seconds**

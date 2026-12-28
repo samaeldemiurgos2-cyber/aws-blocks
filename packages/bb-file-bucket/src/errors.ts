@@ -33,4 +33,5 @@ export const FileBucketErrors = {
 	FileTooLarge: 'EntityTooLarge',
 	VersionNotFound: 'NoSuchVersion',
 	PresignedUploadUnsupported: 'PresignedUploadUnsupported',
+	BatchIncomplete: 'BatchIncompleteException',
 } as const;

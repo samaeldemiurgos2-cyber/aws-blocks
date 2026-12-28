@@ -256,6 +256,74 @@ describe('deleteBatch rejects a mixed valid/invalid batch atomically on both lay
 	});
 });
 
+describe('deleteBatch handles S3 per-object results', () => {
+	const paths = Array.from({ length: 2001 }, (_, i) => `files/${i}.txt`);
+	const partialFailure = {
+		$metadata: { httpStatusCode: 200 },
+		Errors: [{ Key: paths[0], Code: 'AccessDenied', Message: 'S3 refused the deletion' }],
+	};
+
+	test('rejects a successful HTTP response containing deletion errors', async () => {
+		const { bucket, sent } = awsBucket(() => partialFailure);
+		await assert.rejects(bucket.deleteBatch(paths), (err: Error) => {
+			assert.ok(isBlocksError(err, FileBucketErrors.BatchIncomplete));
+			assert.ok(isWireSafeError(err));
+			assert.match(err.message, /1 of 1000/);
+			assert.match(err.message, /path index 0 \(completed chunks 0\)/);
+			assert.ok(!err.message.includes(paths[0]));
+			assert.ok(!err.message.includes('S3 refused the deletion'));
+			return true;
+		});
+		assert.strictEqual(sent().length, 1);
+		assert.deepStrictEqual(sent()[0].input.Delete, {
+			Objects: paths.slice(0, 1000).map(Key => ({ Key })), Quiet: true,
+		});
+	});
+
+	test('rejects a failed later chunk without replaying earlier chunks or sending more', async () => {
+		let calls = 0;
+		const { bucket, sent } = awsBucket(() => ++calls === 1 ? {} : {
+			Errors: [{ Key: paths[1000], Code: 'AccessDenied' }, { Key: paths[1001], Code: 'InternalError' }],
+		});
+		await assert.rejects(bucket.deleteBatch(paths), (err: Error) => {
+			assert.ok(isBlocksError(err, FileBucketErrors.BatchIncomplete));
+			assert.match(err.message, /2 of 1000/);
+			assert.match(err.message, /path index 1000 \(completed chunks 1\)/);
+			assert.ok(!err.message.includes(paths[1000]));
+			return true;
+		});
+		assert.deepStrictEqual(sent().map(call => call.input.Delete.Objects), [
+			paths.slice(0, 1000).map(Key => ({ Key })),
+			paths.slice(1000, 2000).map(Key => ({ Key })),
+		]);
+	});
+
+	test('completes every chunk when the quiet-mode response has no errors', async () => {
+		let calls = 0;
+		const { bucket, sent } = awsBucket(() => ++calls === 1 ? {} : { Errors: [] });
+		await bucket.deleteBatch(paths);
+		assert.deepStrictEqual(sent().map(call => call.input.Delete.Objects), [
+			paths.slice(0, 1000).map(Key => ({ Key })),
+			paths.slice(1000, 2000).map(Key => ({ Key })),
+			paths.slice(2000).map(Key => ({ Key })),
+		]);
+		assert.ok(sent().every(call => call.input.Delete.Quiet));
+	});
+
+	test('preserves request-level errors', async () => {
+		const error = s3Error('AccessDenied', 'Denied');
+		const { bucket, sent } = awsBucket(() => { throw error; });
+		await assert.rejects(bucket.deleteBatch(paths), (err: Error) => err === error);
+		assert.strictEqual(sent().length, 1);
+	});
+
+	test('does not send an empty batch', async () => {
+		const { bucket, sent } = awsBucket(() => { throw new Error('should not reach S3'); });
+		await bucket.deleteBatch([]);
+		assert.strictEqual(sent().length, 0);
+	});
+});
+
 describe('derived bucket name agrees between the AWS runtime and the mock', () => {
 	// The CDK layer provisions `deriveBucketName(fullId)` (index.cdk.test.ts); the
 	// runtime must resolve that same physical name, and the mock its `mock-` twin.

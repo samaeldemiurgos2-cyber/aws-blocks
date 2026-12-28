@@ -83,6 +83,7 @@ export const FileBucketErrors: {
     readonly FileTooLarge: "EntityTooLarge";
     readonly VersionNotFound: "NoSuchVersion";
     readonly PresignedUploadUnsupported: "PresignedUploadUnsupported";
+    readonly BatchIncomplete: "BatchIncompleteException";
 };
 
 // @public (undocumented)
