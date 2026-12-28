@@ -66,7 +66,7 @@ const store = new KVStore(scope, id, options?)
 | `put(key, value, options?)` | `Promise<void>` | Store a value. Replaces the old value unless you set a condition. Takes an optional expiry. |
 | `delete(key, options?)` | `Promise<void>` | Remove a value. Takes an optional condition. |
 | `increment(key, field, options?)` | `Promise<number>` | Add to a number field atomically, and return the new value. See [Counters](#counters). |
-| `appendToList(key, field, items)` | `Promise<T[F]>` | Append items to a list field of a stored object value, in one atomic step. Returns the new list. |
+| `appendToList(key, field, items)` | `Promise<I[]>` | Append items to a list field of a stored object value, in one atomic step. Returns the new list as stored, with items typed as the input type `I` of the schema. |
 | `query(options)` | `Results` | Read the items of one partition, or of one index partition, in sort order. |
 | `scan(options?)` | `Results` | Read every item. The cost grows with the size of the table. |
 | `getBatch(keys)` | `Promise<(T \| null)[]>` | Read many values by key. |
@@ -308,7 +308,7 @@ On AWS, each call is one DynamoDB `UpdateItem` with `ADD` and a condition expres
 
 ## Append to a list
 
-`appendToList` adds items to the end of a list field of a stored object value, in one atomic step. It returns the new list. Use it in place of a `get` and a `put` of the whole value, where two callers that append at the same time would lose one of the appends.
+`appendToList` adds items to the end of a list field of a stored object value, in one atomic step. It returns the new list as stored, so a schema transform or brand is not applied to its items and their type is the input type of the schema. Use it in place of a `get` and a `put` of the whole value, where two callers that append at the same time would lose one of the appends.
 
 ```typescript
 const posts = new KVStore(scope, 'posts', {

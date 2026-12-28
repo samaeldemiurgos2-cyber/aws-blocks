@@ -117,7 +117,7 @@ export type KeyOf<T, K> = [K] extends [undefined] ? string : {
 // @public
 export class KVStore<In = string, Out = In, K extends KeyConfig<In, Out> | undefined = undefined, I extends Record<string, IndexConfig<In, Out>> = {}> extends Scope {
     constructor(scope: ScopeParent, id: string, options?: KVStoreOptions<In, Out, K, I>);
-    appendToList<F extends ListField<In, Out>>(key: KeyOf<Out, K>, field: F, items: ListItemOf<In, F>[]): Promise<ListOf<Out, F>>;
+    appendToList<F extends ListField<In, Out>>(key: KeyOf<Out, K>, field: F, items: ListItemOf<In, F>[]): Promise<ListItemOf<In, F>[]>;
     // (undocumented)
     readonly bbName = "KVStore";
     delete(key: KeyOf<Out, K>, conditions?: ConditionalDeleteOptions<Out>): Promise<void>;

@@ -264,7 +264,7 @@ export type ListField<In, Out> =
 /** The element type of the list field `F` of `T`: the type of one item that `appendToList` takes. */
 export type ListItemOf<T, F> = F extends keyof T ? (NonNullable<T[F]> extends readonly (infer E)[] ? E : never) : never;
 
-/** The type of the list field `F` of `T`: what `appendToList` returns. */
+/** The type of the list field `F` of `T`. */
 export type ListOf<T, F> = F extends keyof T ? NonNullable<T[F]> : never;
 
 // ── Reads ───────────────────────────────────────────────────────────────────

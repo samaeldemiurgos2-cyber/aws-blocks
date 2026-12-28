@@ -55,7 +55,6 @@ import type {
 	KVStoreOptions,
 	ListField,
 	ListItemOf,
-	ListOf,
 	PutBatchEntry,
 	PutOptions,
 	QueryOptions,
@@ -405,7 +404,8 @@ export class KVStore<
 	 * @param key - The key of the stored value.
 	 * @param field - The list field to append to.
 	 * @param items - The items to append, in order.
-	 * @returns The list after the append.
+	 * @returns The list after the append, as stored. Its items have the type of `items`, the input type
+	 *   of the schema. A transform or a brand of the schema is not applied to them.
 	 * @throws {KVStoreErrors.ConditionalCheckFailed} If the key has no value.
 	 *   Serializes to HTTP 409 (Conflict). Not retriable: create the value with `put`
 	 *   first.
@@ -431,7 +431,7 @@ export class KVStore<
 		key: KeyOf<Out, K>,
 		field: F,
 		items: ListItemOf<In, F>[],
-	): Promise<ListOf<Out, F>> {
+	): Promise<ListItemOf<In, F>[]> {
 		const plan = await planAppendToList(this.model, key, field, items);
 		// From here to the write there is no `await`, so the append is atomic for the item.
 		const keyStr = serializeKey(this.model, plan.keyAttrs);
@@ -445,7 +445,7 @@ export class KVStore<
 		}
 		this.data.set(keyStr, stored);
 		this.flushToDisk();
-		return structuredClone(stored[plan.field]) as ListOf<Out, F>;
+		return structuredClone(stored[plan.field]) as ListItemOf<In, F>[];
 	}
 
 	/**
