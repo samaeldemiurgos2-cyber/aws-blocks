@@ -51,6 +51,65 @@ const value = await api.getValue('greeting'); // typed: string | null
 
 Calls travel as JSON-RPC `POST`s under `/cdk-blocks/api`. Use the typed import: there are no REST paths such as `GET /api/getValue`.
 
+## What runs when
+
+`cdk-blocks/index.ts` is imported in three places, and its top-level statements run in each of them:
+
+| Where | What imports `index.ts` | What a Building Block is there |
+|---|---|---|
+| CDK synth (`npm run deploy`, `npm run sandbox`) | `BlocksStack.create()` in `index.cdk.ts`, through `backendCDKPath` | the CDK construct: it declares infrastructure, and its data methods throw |
+| Lambda, once per cold start | `createLambdaHandler(() => import('./index.js'))` in `index.handler.ts`, after it loads the app's config | the AWS SDK client |
+| Local dev server (`npm run dev`) | the dev server, each time it starts or reloads | the local mock |
+
+So module scope is for declarations: the `Scope`, the blocks and the API namespaces. Data calls and I/O go inside API methods, where they run per request, or are started lazily on first use. A `process.env` value read at module scope also differs by place: at synth it comes from the shell that deploys, on Lambda from the function's configuration.
+
+```typescript
+// cdk-blocks/index.ts
+import { Scope, ApiNamespace, KVStore } from 'aws-cdk-blocks';
+
+const scope = new Scope('my-app');
+const settings = new KVStore(scope, 'settings');
+
+// ❌ Module scope: runs at synth, on every cold start and in the dev server.
+// Synth fails with "KVStore.get() cannot be called during CDK synth".
+const theme = await settings.get('theme');
+// A network call before any request, at synth too.
+const banner = await fetch('https://example.com/banner.txt').then((res) => res.text());
+
+export const api = new ApiNamespace(scope, 'api', (context) => ({
+  async getHome() {
+    return { theme, banner };
+  },
+}));
+```
+
+```typescript
+// cdk-blocks/index.ts
+import { Scope, ApiNamespace, KVStore } from 'aws-cdk-blocks';
+
+const scope = new Scope('my-app');
+const settings = new KVStore(scope, 'settings'); // ✅ declaring a block belongs at module scope
+
+// ✅ Fetched on first use, then reused while the Lambda stays warm.
+let banner: Promise<string> | undefined;
+function getBanner(): Promise<string> {
+  banner ??= fetch('https://example.com/banner.txt')
+    .then((res) => res.text())
+    .catch((error: unknown) => {
+      banner = undefined; // let the next request retry
+      throw error;
+    });
+  return banner;
+}
+
+export const api = new ApiNamespace(scope, 'api', (context) => ({
+  async getHome() {
+    // ✅ Data calls run per request, inside the method.
+    return { theme: await settings.get('theme'), banner: await getBanner() };
+  },
+}));
+```
+
 ## Adding auth and data
 
 The same API with sign-in and a queryable store:

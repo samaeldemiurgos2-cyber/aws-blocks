@@ -190,3 +190,29 @@ describe('scaffolded AGENTS.md auth guidance', () => {
 		assert.match(line, /`authApi\.setAuthState\(\)`[^.]*notifies nothing/);
 	});
 });
+
+// `cdk-blocks/index.ts` is imported at synth, on each Lambda cold start and by
+// the dev server, so its module scope runs in all three. Without saying so, an
+// agent puts a data call or I/O at the top level, which throws at synth.
+describe('scaffolded AGENTS.md lifecycle guidance', () => {
+	const guide = readFileSync(guidePath, 'utf-8');
+	const section = guide.split(/^### What runs when$/m)[1]?.split(/^#{2,3} /m)[0];
+
+	it('has a "What runs when" section', () => {
+		assert.ok(section, 'AGENTS.md has a "### What runs when" section');
+	});
+
+	it('names the three places the backend module is imported', () => {
+		assert.ok(section);
+		assert.match(section, /synth/);
+		assert.match(section, /cold start/);
+		assert.match(section, /dev server/);
+	});
+
+	it('shows a wrong and a right example', () => {
+		assert.ok(section);
+		assert.match(section, /cannot be called during CDK synth/, 'quotes the synthGuard error');
+		assert.match(section, /\/\/ ❌/);
+		assert.match(section, /\/\/ ✅/);
+	});
+});

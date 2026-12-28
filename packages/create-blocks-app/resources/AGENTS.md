@@ -26,6 +26,43 @@ These are the load-bearing facts about how a CDK Blocks app fits together. Knowi
   At runtime that import resolves to an auto-generated **client proxy** (`cdk-blocks/client.js`), not the server module — the types come from your backend, the transport is injected. **The JSON-RPC transport is invisible: never build request payloads by hand or `fetch()` the API directly** (only for one-off connectivity troubleshooting — see **Calling the API directly** below). Just import the namespace and call the method.
 - **Pitfall:** do not `import ... from '../cdk-blocks/index.ts'` in a script/test to call the API — that gives you the *server* definition object, which behaves differently from the client. Import from `'cdk-blocks'` (the package name) so you get the client, exactly as `src/` does.
 
+### What runs when
+
+`cdk-blocks/index.ts` is imported in three places, and its top-level statements run in each of them:
+
+- **CDK synth** (`npm run deploy`, `npm run sandbox`): `BlocksStack.create()` in `cdk-blocks/index.cdk.ts` imports it through `backendCDKPath`. Blocks are CDK constructs here; they declare infrastructure, and their data methods throw.
+- **Lambda, once per cold start**: `createLambdaHandler(() => import('./index.js'))` in `cdk-blocks/index.handler.ts` imports it after loading the app's config. Blocks are AWS SDK clients here.
+- **The local dev server** (`npm run dev`): imports it each time it starts or reloads. Blocks are local mocks here.
+
+So module scope is for declarations only: the `Scope`, the blocks and the API namespaces. Put data calls and I/O inside API methods, where they run per request, or start them lazily on first use. A `process.env` value read at module scope comes from the deploying shell at synth and from the function's configuration on Lambda, so the two can differ.
+
+```ts
+// ❌ Module scope: runs at synth, on every cold start and in the dev server.
+const settings = new KVStore(scope, 'settings');
+const theme = await settings.get('theme');   // synth fails: "KVStore.get() cannot be called during CDK synth"
+const banner = await fetch('https://example.com/banner.txt').then((res) => res.text()); // I/O before any request
+```
+
+```ts
+// ✅ Declare at module scope; do the work per request, or lazily on first use.
+const settings = new KVStore(scope, 'settings');
+let banner: Promise<string> | undefined;
+function getBanner(): Promise<string> {
+  banner ??= fetch('https://example.com/banner.txt')
+    .then((res) => res.text())
+    .catch((error: unknown) => {
+      banner = undefined;                       // let the next request retry
+      throw error;
+    });
+  return banner;                                // reused while the Lambda stays warm
+}
+export const api = new ApiNamespace(scope, 'api', (context) => ({
+  async getHome() {
+    return { theme: await settings.get('theme'), banner: await getBanner() };
+  },
+}));
+```
+
 ### Methods are namespaced
 
 A call is always `namespace.method(...)` — e.g. `api.createTodo(title)`, `api.listTodos()`. The namespace is the **exported variable name** in `cdk-blocks/index.ts` (`export const api = …` → `api`; `export const authApi = auth.createApi()` → `authApi`), not the 2nd `ApiNamespace` argument. A bare method name with no namespace will not resolve. (Auth is the same shape but pre-built: `authApi` exposes `getAuthState`/`setAuthState` — sign-up is `authApi.setAuthState({ action: 'signUp', … })`, not a bare `signUp`. In browser code, send it as `submitAuthAction(authApi, { action: 'signUp', … })` instead, so the rest of the page sees the result; see **Auth on the frontend**.)

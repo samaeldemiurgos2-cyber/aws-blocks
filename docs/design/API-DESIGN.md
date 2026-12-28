@@ -188,16 +188,16 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
 }));
 ```
 
-**Enforcement:** Runtime methods should detect when they are called outside a runtime execution context (i.e., during CDK synth or IFC import) and throw a descriptive error:
+**Enforcement:** Under `--conditions=cdk` a Building Block resolves to its CDK construct, whose runtime methods are stubbed with `synthGuard()` (`packages/core/src/cdk/synth-guard.ts`). A call at the top level of the backend module therefore fails synth with an actionable error rather than a `TypeError`:
 
 ```
-Error: AppSecrets.put() cannot be called during construction.
-Runtime methods must be called inside an API handler, job handler,
-or other runtime callback. This code is executing during CDK synth,
-not at request time.
+Error: KVStore.put() cannot be called during CDK synth. Data methods run at
+request time — call them inside an ApiNamespace method, RawRoute handler, job
+handler, or a runtime script (run with --conditions=aws-runtime), not at the top
+level of your backend module.
 ```
 
-The detection mechanism is TBD &mdash; possible approaches include checking for a runtime context flag set by the request dispatcher, or detecting the absence of a Lambda/local-server execution environment. The goal is to fail fast with a clear message rather than silently executing during synth (which would fail anyway due to missing infrastructure).
+The same module is also imported on each Lambda cold start and by the local dev server, so other top-level work (I/O, network calls) runs there too. The app-facing explanation is the "What runs when" section of `packages/blocks/README.md`.
 
 ### G8: Prefer Narrow Types Over Broad Ones
 
