@@ -199,9 +199,11 @@ Methods created by Building Block helpers like `auth.createApi()` are resolved v
 ```ts
 // ✅ Types resolved automatically — no extra work needed
 export const authApi = auth.createApi();
+// ✅ Also for a block that exists only in some configurations (`T | undefined`)
+export const authSocialApi = authSocial?.createApi();
 ```
 
-If the helper returns `any` or an unresolvable generic, the methods will emit as `unknown`. In that case, wrap them in an explicit `ApiNamespace`.
+If the helper returns `any` or an unresolvable generic, the methods will emit as `unknown`, and `generate spec` warns naming them. In that case, wrap them in an explicit `ApiNamespace`.
 
 ### Narrowed for TypeScript, wide for native: `@blocksCodegenDefaultTypeArgs` (experimental, for Building Block authors)
 
@@ -386,7 +388,7 @@ node -e "const d=require('./cdk-blocks/blocks.spec.json'); \
   d.methods.filter(m=>m.result.schema.type==='unknown').forEach(m=>console.log(m.name))"
 ```
 
-If a method shows up with `unknown` types and you didn't expect it, check whether:
+`generate spec` prints a warning that names each method it found no TypeScript types for (`Found no TypeScript types for api.list, …`). If a method shows up with `unknown` types and you didn't expect it, check whether:
 - The param is typed as `any` or `unknown` in the source
 - The return type comes from `JSON.parse()` without a type annotation
 - The helper method that creates the `ApiNamespace` returns `any`
@@ -444,9 +446,9 @@ Carries the JSON Schema for each generic type argument of the SDK type, in decla
 }
 ```
 
-Each entry is a valid JSON Schema and may use `$ref` against `components.schemas`. The emitter writes the field when a method's return type spells out the arguments, on a namespace the entry file exports directly (`export const api = new ApiNamespace(...)`). It's omitted for non-generic transferables (`file-bucket/download`, `file-bucket/upload`), for a `RealtimeChannel` whose message type isn't written in the return type, and for every method of a namespace built elsewhere, such as a block's `createApi()` or a factory function.
+Each entry is a valid JSON Schema and may use `$ref` against `components.schemas`. The emitter writes the field when the method's return annotation spells out every type argument (`Promise<RealtimeChannel<Cursor>>`), wherever the namespace is defined: in the entry file (`export const api = new ApiNamespace(...)`), re-exported from another file (`export { api } from './api.js'`), or built by a block's `createApi()` or a factory function. The annotation may sit on the handler's method, on an interface or class the helper declares, or on a function-typed property. It's omitted for non-generic transferables (`file-bucket/download`, `file-bucket/upload`), for a return type left inferred, for a type parameter left to its default (`RealtimeChannel`), and when a type alias or utility type stands between the annotation and the transferable.
 
-The one exception is an `oidc/client`, which carries the provider names the type checker infers, as a string enum, on either path. The removed `AuthOIDC.createApi()` typed `getClient()` as `OIDCClient<ProviderName<P>>`, which the checker resolves from the configured providers. Provider names that resolve to plain `string` (or `any`) emit no type args:
+The one exception is an `oidc/client`, which carries the provider names the type checker infers, as a string enum, even when the annotation doesn't write them. The removed `AuthOIDC.createApi()` typed `getClient()` as `OIDCClient<ProviderName<P>>`, which the checker resolves from the configured providers. Provider names that resolve to plain `string` (or `any`) emit no type args:
 
 ```json
 {

@@ -69,6 +69,25 @@ export interface MethodTypeInfo {
 }
 
 /**
+ * The types of every method found, keyed `namespace.method`, or by the bare method
+ * name for a `new ApiNamespace(...)` in the entry that no binding names (built
+ * behind a helper). Look a method up with {@link MethodTypes.of}.
+ */
+export class MethodTypes extends Map<string, MethodTypeInfo> {
+	/** The served exports the type checker resolved to a value: their methods are keyed by export name, or have no types. */
+	readonly resolvedExports = new Set<string>();
+
+	/**
+	 * The types of `method` on the namespace exported as `namespace`. Falls back to the
+	 * bare key only when the checker did not resolve the export: for one it did, a bare
+	 * key is a guess that may be another namespace's method with the same name (#445).
+	 */
+	of(namespace: string, method: string): MethodTypeInfo | undefined {
+		return this.get(`${namespace}.${method}`) ?? (this.resolvedExports.has(namespace) ? undefined : this.get(method));
+	}
+}
+
+/**
  * Public so `generate-spec.ts` and any future emitter can share the same
  * vocabulary. Spelt as a single token to avoid hyphenation surprises in
  * JSDoc parsers.
@@ -386,9 +405,20 @@ export const TYPE_NAME_HINT = 'x-blocks-type-name';
  *
  * Uses `ts.createProgram` to resolve imports and infer return types.
  * Falls back to AST-only parsing if program creation fails.
+ *
+ * Also describes the variables the entry module exports — declared in it,
+ * re-exported from another file, or renamed — keyed by their export name.
+ *
+ * @param exportNames - The exports to describe under their export name (the
+ *   namespaces the app serves); every exported variable when omitted.
+ * @throws When the file is not part of the TypeScript program (a JavaScript entry
+ *   without `allowJs`).
  */
-export function extractMethodTypes(sourcePath: string): Map<string, MethodTypeInfo> {
-	const result = new Map<string, MethodTypeInfo>();
+export function extractMethodTypes(
+	sourcePath: string,
+	exportNames?: ReadonlySet<string>,
+): MethodTypes {
+	const result = new MethodTypes();
 	const absPath = resolve(sourcePath);
 
 	// Find tsconfig.json by walking up from the source file
@@ -419,8 +449,9 @@ export function extractMethodTypes(sourcePath: string): Map<string, MethodTypeIn
 	program = extended.program;
 	defaultInstantiations = extended.defaults;
 	finishedSchemas = new Map();
+	undescribed = new Set();
 	try {
-		return extractFromProgram(program, absPath, result);
+		return extractFromProgram(program, absPath, result, exportNames);
 	} finally {
 		defaultInstantiations = undefined;
 	}
@@ -429,11 +460,47 @@ export function extractMethodTypes(sourcePath: string): Map<string, MethodTypeIn
 function extractFromProgram(
 	program: ts.Program,
 	absPath: string,
-	result: Map<string, MethodTypeInfo>,
-): Map<string, MethodTypeInfo> {
+	result: MethodTypes,
+	exportNames: ReadonlySet<string> | undefined,
+): MethodTypes {
 	const checker = program.getTypeChecker();
 	const sourceFile = program.getSourceFile(absPath);
-	if (!sourceFile) return result;
+	if (!sourceFile) {
+		throw new Error(
+			'the entry file is not part of the TypeScript program; a JavaScript entry needs "allowJs" in tsconfig.json',
+		);
+	}
+
+	// The namespaces an app serves are the entry module's exports, under their export
+	// names, wherever they are declared. The first two passes read only the statements of
+	// this file and key by local binding name, so they miss
+	// `export { orders } from './orders.js'`, `export * from './orders.js'`,
+	// `import { orders } from './orders.js'; export { orders }` and a rename
+	// (`export { orders as shop }`), which the third pass describes. The checker resolves
+	// each export to the variable it names; only a variable or a default-exported
+	// expression can hold a namespace. An entry may re-export other values
+	// (`export * from './schemas.js'`), whose methods are costly to describe and never
+	// read: `exportNames` leaves them out.
+	const served = new Map<string, ts.Symbol>();
+	// The served names that a local binding may also have without being that export
+	// (`const orders = …; export { remote as orders }`): the first two passes skip a
+	// binding of that name, whose types and warnings would be taken for the export's.
+	const shadowed = new Set<string>();
+	const moduleSymbol = checker.getSymbolAtLocation(sourceFile);
+	for (const exported of moduleSymbol ? checker.getExportsOfModule(moduleSymbol) : []) {
+		const exportName = exported.getName();
+		if (exportNames && !exportNames.has(exportName)) continue;
+		const target = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+		if (!(target.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.Property))) continue;
+		// A rest binding is never a namespace (see `attributeBindingPattern`).
+		const declaration = target.valueDeclaration;
+		if (declaration && ts.isBindingElement(declaration) && declaration.dotDotDotToken) continue;
+		served.set(exportName, target);
+		// Its methods are keyed `${exportName}.…`, or not at all: a bare key is not this
+		// export's (see `MethodTypes.of`).
+		result.resolvedExports.add(exportName);
+		if (target.getName() !== exportName || declaration?.getSourceFile() !== sourceFile) shadowed.add(exportName);
+	}
 
 	// Find new ApiNamespace(scope, label, handler) and extract methods using the type checker
 	ts.forEachChild(sourceFile, function visit(node) {
@@ -441,7 +508,10 @@ function extractFromProgram(
 			const fnName = node.expression;
 			if (ts.isIdentifier(fnName) && fnName.text === 'ApiNamespace' && node.arguments && node.arguments.length >= 2) {
 				const handlerArg = apiNamespaceHandlerArg(node);
-				if (handlerArg) extractMethodsFromHandler(handlerArg, checker, sourceFile!, result, enclosingBindingName(node));
+				const bindingName = enclosingBindingName(node);
+				if (handlerArg && !(bindingName && shadowed.has(bindingName))) {
+					extractMethodsFromHandler(handlerArg, checker, sourceFile!, result, bindingName);
+				}
 			}
 		}
 		ts.forEachChild(node, visit);
@@ -462,6 +532,7 @@ function extractFromProgram(
 			// rest binding, so skip it and keep the map tight.
 			if (element.dotDotDotToken) continue;
 			if (ts.isIdentifier(element.name)) {
+				if (shadowed.has(element.name.text)) continue;
 				const elementType = checker.getTypeAtLocation(element.name);
 				extractMethodsFromResolvedType(elementType, checker, result, element.name.text);
 			} else {
@@ -482,6 +553,7 @@ function extractFromProgram(
 			// (a) Simple binding: `const api = auth.createApi()` /
 			//     `export const api = backend.namespace`.
 			if (ts.isIdentifier(decl.name)) {
+				if (shadowed.has(decl.name.text)) continue;
 				// Skip if we already extracted methods for this via the AST walk
 				if (ts.isNewExpression(decl.initializer)) {
 					const callee = decl.initializer.expression;
@@ -514,13 +586,18 @@ function extractFromProgram(
 			// added here always wins for an attributable namespace, and the bare
 			// entry never influences the emitted schema (a regression test asserts
 			// this under a name collision). The #498 bare-name fallback is retained
-			// on purpose — it's the last resort for namespaces this pass still can't
-			// attribute (default exports, deeper indirection), so it is NOT redundant.
+			// on purpose — it's the last resort for namespaces the type checker cannot
+			// resolve (see `MethodTypes.of`), so it is NOT redundant.
 			if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
 				attributeBindingPattern(decl.name);
 			}
 		}
 	});
+
+	// Third pass: adds only the methods not already keyed (see `extractMethodsFromResolvedType`).
+	for (const [exportName, target] of served) {
+		extractMethodsFromResolvedType(checker.getTypeOfSymbol(target), checker, result, exportName);
+	}
 
 	return result;
 }
@@ -597,11 +674,10 @@ function extractMethodsFromHandler(
  * created behind indirection (factory return, etc.), in which case methods key
  * by their bare name.
  *
- * Limitation: this is the local binding name, not the export name. An export
- * rename — `const widgets = new ApiNamespace(...); export { widgets as gadgets }`
- * — keys `widgets.*` while `generate-spec` looks up `gadgets.*`, so the qualified
- * lookup misses and falls back to the bare key (schemas resolve if there's no
- * collision, else `unknown`). Rare; resolving the export alias would remove it.
+ * This is the local binding name, not the export name. An export rename —
+ * `const widgets = new ApiNamespace(...); export { widgets as gadgets }` — keys
+ * `widgets.*` here; the third pass of `extractFromProgram` adds `gadgets.*`, the
+ * name `generate-spec` looks up, from the entry module's exports.
  */
 function enclosingBindingName(node: ts.Node): string | undefined {
 	let current: ts.Node | undefined = node.parent;
@@ -728,6 +804,11 @@ function extractMethodsFromResolvedType(
 	// 1. If the type has call signatures, resolve the return type (handler fn case)
 	// 2. Otherwise, treat it as the AsyncAPI<T> object directly
 
+	// A namespace that exists only in some configurations is `T | undefined`
+	// (`export const socialApi = social?.createApi()`), a union with no properties.
+	// When it is served, it is `T`.
+	type = checker.getNonNullableType(type);
+
 	// `@blocksCodegenDefaultTypeArgs` on the namespace's interface (`AuthStateApi`).
 	let methodsType = defaultInstantiationOf(type) ?? type;
 
@@ -749,8 +830,9 @@ function extractMethodsFromResolvedType(
 		// Skip internal symbols and the marker
 		if (propName.startsWith('_') || propName === 'Symbol(blocks:ApiNamespace)') continue;
 		const key = namespaceName ? `${namespaceName}.${propName}` : propName;
-		// Don't overwrite methods already found by the AST walk
-		if (result.has(key)) continue;
+		// Don't overwrite methods already found by the AST walk, nor describe again
+		// (and warn again about) one whose description failed.
+		if (result.has(key) || undescribed.has(key)) continue;
 
 		const info = describeOrWarn(key, (): MethodTypeInfo | undefined => {
 			const propType = checker.getTypeOfSymbol(prop);
@@ -802,11 +884,11 @@ function extractMethodsFromResolvedType(
 				`${prop.getName()}()`,
 			);
 
-			// JSDoc lives on the original method declaration, which we can reach
-			// via the symbol's `valueDeclaration` (the `MethodDeclaration` node in
-			// the BB-helper file that minted the AsyncAPI<T> shape).
+			// JSDoc lives on the original method declaration (the `MethodDeclaration`
+			// node in the file that minted the AsyncAPI<T> shape), which the mapped
+			// property of `AsyncAPI<T>` still links to (see `writtenDeclaration`).
 			let skipCodegen: true | undefined;
-			const declaration = prop.valueDeclaration;
+			const declaration = writtenDeclaration(prop);
 			if (declaration && hasBlocksSkipCodegenTag(declaration)) {
 				skipCodegen = true;
 			}
@@ -825,11 +907,16 @@ function extractMethodsFromResolvedType(
 }
 
 /**
- * A mapped-type property has no `valueDeclaration`, so fall back to its sole
- * declaration; several would give no single annotation to pick.
+ * Where a method was written. A mapped-type property has no `valueDeclaration`,
+ * so fall back to its sole declaration; several would give no single one to pick.
  */
+function writtenDeclaration(prop: ts.Symbol): ts.Declaration | undefined {
+	return prop.valueDeclaration ?? (prop.declarations?.length === 1 ? prop.declarations[0] : undefined);
+}
+
+/** The return annotation of a method's {@link writtenDeclaration}. */
 function syntacticReturnTypeNode(prop: ts.Symbol): ts.TypeReferenceNode | undefined {
-	const decl = prop.valueDeclaration ?? (prop.declarations?.length === 1 ? prop.declarations[0] : undefined);
+	const decl = writtenDeclaration(prop);
 	if (!decl) return undefined;
 	if (ts.isMethodSignature(decl) || ts.isMethodDeclaration(decl)) return unwrapPromiseTypeNode(decl.type);
 	if (ts.isPropertySignature(decl) || ts.isPropertyDeclaration(decl)) {
@@ -1022,6 +1109,8 @@ function cutSchema(): JsonSchema {
  * goes in: a cut depends on where the type was reached from.
  */
 let finishedSchemas = new Map<ts.Type, { schema: JsonSchema; warnings: [string, string][] }>();
+/** The methods {@link describeOrWarn} warned about in this run, so a later pass does not report them again. */
+let undescribed = new Set<string>();
 /** The named types being converted whose schema a cut below them made path-dependent. */
 const taintedFrames: boolean[] = [];
 /**
@@ -1108,6 +1197,7 @@ export function describeOrWarn<T>(method: string, describe: () => T | undefined)
 		return describe();
 	} catch (e) {
 		if (e instanceof CodegenTagError) throw e;
+		undescribed.add(method);
 		console.warn(
 			`[blocks] Could not describe the types of ${method} (${e instanceof Error ? e.message : String(e)}); the OpenRPC spec describes it as unknown.`,
 		);

@@ -109,6 +109,8 @@ describe('@aws-cdk-blocks/core/scripts without the typescript package', () => {
 			/the "typescript" package is not installed; install it with `npm install --save-dev typescript`/,
 		);
 		assert.match(run.stderr, /methods tagged @blocksSkipCodegen are not skipped/);
+		// That warning covers every method: they are not listed again one by one.
+		assert.doesNotMatch(run.stderr, /Found no TypeScript types/);
 	});
 
 	it('keeps the error of a typescript that is installed but does not load', () => {

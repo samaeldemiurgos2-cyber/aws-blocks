@@ -786,3 +786,188 @@ describe('generateSpec — a discovery handler that throws', () => {
 		}
 	});
 });
+
+describe('generateSpec — a namespace the entry re-exports from another file', () => {
+	const NS_MOCK = `
+		interface ApiNamespaceConstructor { new <T>(scope: any, name: string, handler: (ctx: any) => T): T; }
+		const ApiNamespace: ApiNamespaceConstructor = class {} as any;
+	`;
+	// `orders.ts` types its namespace as core does: the constructor returns the
+	// `AsyncAPI<T>` mapped type, whose properties have no declaration of their own.
+	const ORDERS = `
+		type AsyncAPI<T> = {
+			[K in keyof T]: T[K] extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never;
+		};
+		interface ApiNamespaceConstructor { new <T>(scope: any, name: string, handler: (ctx: any) => T): AsyncAPI<T>; }
+		const ApiNamespace: ApiNamespaceConstructor = class {} as any;
+		export interface Order { id: string; total: number }
+		export const orders = new ApiNamespace(null, 'orders', () => ({
+			async place(sku: string, quantity?: number): Promise<Order> { return { id: sku, total: quantity ?? 1 }; },
+			/** @blocksSkipCodegen */
+			async getLastCode(): Promise<string | null> { return null; },
+		}));
+	`;
+	/** The spec of an entry `index.ts` next to `orders.ts`, served with `namespaces` (export name → method names). */
+	async function specOf(index: string, namespaces: Record<string, string[]>) {
+		const dir = mkdtempSync(join(tmpdir(), 'blocks-spec-test-'));
+		writeTsconfig(dir);
+		writeFileSync(join(dir, 'orders.ts'), ORDERS);
+		writeFileSync(join(dir, 'index.ts'), index);
+		const backend = Object.fromEntries(
+			Object.entries(namespaces).map(([name, methods]) => [
+				name,
+				new ApiNamespace(null as any, name, () =>
+					Object.fromEntries(methods.map((m) => [m, async (_a: unknown, _b?: unknown) => null])),
+				),
+			]),
+		);
+		try {
+			return await generateSpec(join(dir, 'index.ts'), async () => backend as Record<string, unknown>);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+	const shape = (method: { params: { name: string; required: boolean; schema: { type?: string } }[] } | undefined) =>
+		method?.params.map((p) => ({ name: p.name, required: p.required, type: p.schema.type }));
+	const ORDER_PARAMS = [
+		{ name: 'sku', required: true, type: 'string' },
+		{ name: 'quantity', required: false, type: 'number' },
+	];
+
+	const forms: [form: string, index: string, exportName: string][] = [
+		['a named re-export', `export { orders } from './orders.js';`, 'orders'],
+		['a renamed re-export, under the name the entry exports', `export { orders as shop } from './orders.js';`, 'shop'],
+		['`export *`', `export * from './orders.js';`, 'orders'],
+		['an import, then an export', `import { orders } from './orders.js';\nexport { orders };`, 'orders'],
+	];
+	for (const [form, index, exportName] of forms) {
+		it(`describes the parameters and result of ${form}`, async () => {
+			const doc = await specOf(index, { [exportName]: ['place', 'getLastCode'] });
+			// `getLastCode` is tagged `@blocksSkipCodegen` in `orders.ts`.
+			assert.deepStrictEqual(doc.methods.map((m) => m.name), [`${exportName}.place`]);
+			const place = doc.methods[0];
+			assert.deepStrictEqual(shape(place), ORDER_PARAMS);
+			assert.deepStrictEqual(place?.result.schema, { $ref: '#/components/schemas/Order' });
+			assert.deepStrictEqual(doc.components?.schemas, {
+				Order: {
+					type: 'object',
+					properties: { id: { type: 'string' }, total: { type: 'number' } },
+					required: ['id', 'total'],
+				},
+			});
+		});
+	}
+
+	it('keeps a renamed re-export apart from a namespace the entry declares under the original name', async () => {
+		const doc = await specOf(
+			`
+				${NS_MOCK}
+				export { orders as shop } from './orders.js';
+				export const orders = new ApiNamespace(null, 'orders', () => ({
+					async place(count: number): Promise<{ accepted: boolean }> { return { accepted: count > 0 }; },
+				}));
+			`,
+			{ shop: ['place'], orders: ['place'] },
+		);
+		const byName = new Map(doc.methods.map((m) => [m.name, m]));
+		assert.deepStrictEqual(shape(byName.get('shop.place')), ORDER_PARAMS);
+		assert.deepStrictEqual(byName.get('shop.place')?.result.schema, { $ref: '#/components/schemas/Order' });
+		assert.deepStrictEqual(shape(byName.get('orders.place')), [{ name: 'count', required: true, type: 'number' }]);
+		assert.deepStrictEqual(byName.get('orders.place')?.result.schema, {
+			type: 'object',
+			properties: { accepted: { type: 'boolean' } },
+			required: ['accepted'],
+		});
+	});
+
+	it('describes a namespace the entry declares under one name and exports under another', async () => {
+		const doc = await specOf(
+			`
+				${NS_MOCK}
+				const widgets = new ApiNamespace(null, 'widgets', () => ({
+					async place(label: string): Promise<{ widgetId: string }> { return { widgetId: label }; },
+				}));
+				export { widgets as gadgets };
+			`,
+			{ gadgets: ['place'] },
+		);
+		const place = doc.methods.find((m) => m.name === 'gadgets.place');
+		assert.deepStrictEqual(shape(place), [{ name: 'label', required: true, type: 'string' }]);
+		assert.deepStrictEqual(place?.result.schema, {
+			type: 'object',
+			properties: { widgetId: { type: 'string' } },
+			required: ['widgetId'],
+		});
+	});
+
+	it('gives an export that resolves to an untyped value no types, not those of a same-named method elsewhere', async () => {
+		const warned: string[] = [];
+		const original = console.warn;
+		console.warn = (...args: unknown[]) => void warned.push(args.map(String).join(' '));
+		const doc = await specOf(
+			`
+				${NS_MOCK}
+				declare const remote: any;
+				// Built behind a helper, so its methods are also filed under their bare name.
+				function makeTools() {
+					return new ApiNamespace(null, 'tools', () => ({
+						async place(count: number): Promise<number> { return count; },
+					}));
+				}
+				export const tools = makeTools();
+				const orders = new ApiNamespace(null, 'orders', () => ({
+					async place(label: string): Promise<string> { return label; },
+				}));
+				export { remote as orders };
+			`,
+			{ tools: ['place'], orders: ['place'] },
+		).finally(() => {
+			console.warn = original;
+		});
+		const byName = new Map(doc.methods.map((m) => [m.name, m]));
+		assert.deepStrictEqual(shape(byName.get('tools.place')), [{ name: 'count', required: true, type: 'number' }]);
+		assert.deepStrictEqual(
+			shape(byName.get('orders.place'))?.map((p) => p.type),
+			['unknown', 'unknown'],
+		);
+		assert.deepStrictEqual(byName.get('orders.place')?.result.schema, { type: 'unknown' });
+		assert.ok(
+			warned.some((w) => /Found no TypeScript types for orders\.place in /.test(w)),
+			warned.join('\n'),
+		);
+	});
+});
+
+describe('generateSpec — a namespace with no TypeScript types', () => {
+	it('warns once, naming its methods and not the typed ones', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'blocks-spec-test-'));
+		writeTsconfig(dir);
+		writeFileSync(join(dir, 'index.ts'), `
+			interface ApiNamespaceConstructor { new <T>(scope: any, name: string, handler: (ctx: any) => T): T; }
+			const ApiNamespace: ApiNamespaceConstructor = class {} as any;
+			declare function untypedHelper(): any;
+			export const typed = new ApiNamespace(null, 'typed', () => ({
+				async ping(): Promise<{ ok: boolean }> { return { ok: true }; },
+			}));
+			export const loose = untypedHelper();
+		`);
+		const typed = new ApiNamespace(null as any, 'typed', () => ({ async ping() { return { ok: true }; } }));
+		const loose = new ApiNamespace(null as any, 'loose', () => ({
+			async first(_id: string) { return null; },
+			async second() { return null; },
+		}));
+		const warned: string[] = [];
+		const original = console.warn;
+		console.warn = (...args: unknown[]) => void warned.push(args.map(String).join(' '));
+		try {
+			const doc = await generateSpec(join(dir, 'index.ts'), async () => ({ typed, loose }) as Record<string, unknown>);
+			assert.strictEqual(warned.length, 1, warned.join('\n'));
+			assert.match(warned[0], /Found no TypeScript types for loose\.first, loose\.second in /);
+			assert.doesNotMatch(warned[0], /typed\.ping/);
+			assert.deepStrictEqual(doc.methods.find((m) => m.name === 'loose.first')?.result.schema, { type: 'unknown' });
+		} finally {
+			console.warn = original;
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
