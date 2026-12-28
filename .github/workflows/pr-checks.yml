@@ -421,6 +421,10 @@ jobs:
       - name: Test the bin permission step of the build
         run: node --test scripts/chmod-bins.test.mjs
 
+      # tsc keeps the output of a removed test, and the test scripts would run it.
+      - name: Test the stale test removal of the build
+        run: node --test scripts/prune-stale-tests.test.mjs
+
       - name: Check no reference to the old hidden folder remains
         run: npm run check:dot-folder
 
