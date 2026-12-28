@@ -43,7 +43,9 @@ async function defaultS3Fetcher(bucket: string, key: string): Promise<string> {
 	const { S3Client, GetObjectCommand } = await import('@aws-sdk/client-s3');
 	const client = new S3Client({
 		region: process.env.AWS_REGION,
-		requestHandler: { requestTimeout: 5000 },
+		// Without throwOnRequestTimeout the handler only logs a warning when the request times out.
+		// requestTimeout covers the wait for the headers, socketTimeout a body that stalls.
+		requestHandler: { requestTimeout: 5000, throwOnRequestTimeout: true, socketTimeout: 5000 },
 		maxAttempts: 3,
 	});
 	const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
@@ -87,7 +89,13 @@ async function loadConfigFromS3(): Promise<Record<string, string>> {
 			);
 			return {};
 		}
-		const msg = error instanceof Error ? error.message : String(error);
+		// A stalled body is a TimeoutError or an ECONNRESET ("aborted"), depending on the SDK version.
+		const noAnswer = error?.name === 'TimeoutError' || error?.code === 'ECONNRESET';
+		const msg = noAnswer
+			? 'S3 sent no complete answer (an attempt ends after 5 s without data). If this function or container runs in a VPC, check that it has a route to S3 (a NAT gateway or a VPC endpoint).'
+			: error instanceof Error
+				? error.message
+				: String(error);
 		throw new Error(`[AWS CDK Blocks] Failed to load config from S3 (${bucket}/${key}): ${msg}`);
 	}
 

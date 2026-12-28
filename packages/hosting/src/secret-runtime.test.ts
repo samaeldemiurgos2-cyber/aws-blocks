@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert';
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { once } from 'node:events';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import { type AddressInfo, Socket } from 'node:net';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+// Loaded up front: secret-runtime.ts imports them lazily, which would eat into the loop bounds.
+import '@aws-sdk/client-secrets-manager';
+import '@aws-sdk/client-ssm';
 import { configEnvVarName, jsonFlagEnvVarName, secretEnvVarName } from './secret.js';
 import { _resetSecretCache, _setSecretFetcher, getConfig, getSecret } from './secret-runtime.js';
 
@@ -133,6 +140,20 @@ void describe('getSecret() / getConfig() runtime resolvers', () => {
 		assert.deepStrictEqual(seen, ['p/secrets/prod/STRIPE_KEY', 'p/secrets/STRIPE_KEY']);
 	});
 
+	void it('does not fall back to the shared locator when the stage read times out', async () => {
+		delete process.env.STRIPE_KEY;
+		const env = secretEnvVarName('STRIPE_KEY');
+		process.env[env] = 'p/secrets/prod/STRIPE_KEY';
+		process.env[`${env}_FALLBACK`] = 'p/secrets/STRIPE_KEY';
+		const seen: string[] = [];
+		_setSecretFetcher(async (loc) => {
+			seen.push(loc);
+			throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+		});
+		await assert.rejects(getSecret('STRIPE_KEY'), /getSecret\("STRIPE_KEY"\): .*no complete answer/);
+		assert.deepStrictEqual(seen, ['p/secrets/prod/STRIPE_KEY']);
+	});
+
 	void it('re-fetches after the per-kind TTL elapses', async () => {
 		delete process.env.STRIPE_KEY;
 		process.env[secretEnvVarName('STRIPE_KEY')] = 'p/secrets/STRIPE_KEY';
@@ -148,4 +169,98 @@ void describe('getSecret() / getConfig() runtime resolvers', () => {
 		assert.strictEqual(await getSecret('STRIPE_KEY'), 'v2');
 		assert.strictEqual(calls, 2);
 	});
+});
+
+void describe('a store that does not send a complete answer', () => {
+	const envBackup = { ...process.env };
+	let server: Server;
+	let requests: number;
+
+	async function startStore(answer: (res: ServerResponse) => void): Promise<void> {
+		requests = 0;
+		server = createServer((_req, res) => {
+			requests++;
+			answer(res);
+		});
+		await once(server.listen(0, '127.0.0.1'), 'listening');
+		delete process.env.AWS_PROFILE; // it wins over the key pair below
+		Object.assign(process.env, {
+			AWS_CONFIG_FILE: '/dev/null',
+			AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
+			AWS_REGION: 'us-east-1',
+			AWS_ACCESS_KEY_ID: 'AKIDTEST',
+			AWS_SECRET_ACCESS_KEY: 'secret',
+			AWS_ENDPOINT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+			[secretEnvVarName('SILENT')]: 'locator',
+			[configEnvVarName('SILENT')]: 'locator',
+		});
+	}
+
+	beforeEach(() => _resetSecretCache());
+	afterEach(() => {
+		mock.timers.reset();
+		mock.restoreAll();
+		process.env = { ...envBackup };
+		_resetSecretCache();
+		server.closeAllConnections();
+		server.close();
+	});
+
+	for (const { name, read, message } of [
+		{
+			name: 'getSecret',
+			read: () => getSecret('SILENT'),
+			message: /^\[hosting\] getSecret\("SILENT"\): AWS Secrets Manager sent no complete answer .*VPC endpoint/,
+		},
+		{
+			name: 'getConfig',
+			read: () => getConfig('SILENT'),
+			message: /^\[hosting\] getConfig\("SILENT"\): SSM Parameter Store sent no complete answer .*VPC endpoint/,
+		},
+	]) {
+		void it(`${name} fails after three attempts of 5 s when no answer starts`, async () => {
+			await startStore(() => {});
+			mock.method(Socket.prototype, 'setTimeout', function (this: Socket) {
+				return this; // only the request timeout may end an attempt here
+			});
+			mock.timers.enable({ apis: ['setTimeout'] });
+			let outcome: unknown;
+			void read().then(
+				() => (outcome = 'resolved'),
+				(error: unknown) => (outcome = error),
+			);
+			// The test runner's own timeout cannot stop a loop, so the loops carry the bound.
+			const deadline = performance.now() + 10_000;
+			for (let attempt = 1; attempt <= 3; attempt++) {
+				while (requests < attempt) {
+					assert.ok(performance.now() < deadline, `attempt ${attempt} never started: ${outcome}`);
+					mock.timers.tick(1); // the backoff between attempts
+					await nextTurn();
+				}
+				assert.strictEqual(outcome, undefined);
+				mock.timers.tick(5000);
+			}
+			while (outcome === undefined) {
+				assert.ok(performance.now() < deadline, 'the read did not end after attempt 3');
+				await nextTurn();
+			}
+			assert.match((outcome as Error).message, message);
+			assert.strictEqual(requests, 3);
+		});
+
+		void it(`${name} fails after three attempts when the body stalls for 5 s`, { timeout: 10_000 }, async () => {
+			await startStore((res) => res.writeHead(200, { 'Content-Length': 100 }).write('{"SecretString":"part'));
+			const setIdleTimeout = Socket.prototype.setTimeout;
+			mock.method(Socket.prototype, 'setTimeout', function (this: Socket, ms: number, onIdle?: () => void) {
+				return setIdleTimeout.call(this, ms / 10, onIdle);
+			});
+			await assert.rejects(read(), (error: Error) => {
+				assert.match(error.message, message);
+				assert.deepStrictEqual(Object.keys(error), [], 'no SDK metadata');
+				assert.strictEqual(error.cause, undefined);
+				return true;
+			});
+			assert.strictEqual(requests, 3);
+		});
+	}
 });

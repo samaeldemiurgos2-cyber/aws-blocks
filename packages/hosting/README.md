@@ -1976,6 +1976,10 @@ const flags = await getConfig('FEATURE_FLAGS'); // SSM
 - On a deployed function the getter fetches and decrypts the value from its
   store and caches it for the life of the process, or for `cacheTtlSeconds`
   (a rotated value is then read without a redeploy).
+- When the store does not answer, the getter throws an error that names the
+  key, after three attempts that each end after 5 seconds without data. A
+  function in a VPC needs a route to the store: a NAT gateway or a VPC
+  endpoint.
 - Only the SSR/server functions Hosting deploys for your site get the store
   locator and the read grant. The AWS CDK Blocks API backend
   (`cdk-blocks/index.ts`) does not, and a sandbox does not deploy Hosting, so
