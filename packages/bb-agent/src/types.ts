@@ -57,8 +57,11 @@ export interface ModelConfig {
 	guardrails?: GuardrailsConfig;
 	/**
 	 * Attach an existing Amazon Bedrock guardrail to every model call (`provider: 'bedrock'` only).
-	 * Bedrock evaluates the conversation, including tool results, against the guardrail's content
-	 * filters, denied topics and prompt-attack filter. The deployed agent is granted
+	 * Bedrock evaluates the conversation's prompts and model responses against the guardrail's content
+	 * filters, denied topics and prompt-attack filter. Bedrock does not evaluate tool results
+	 * (`toolResult` content blocks), so a guardrail does not catch an injection that arrives in a
+	 * tool's output: set {@link ToolDefinition.untrustedOutput} on a tool that returns content you
+	 * don't control. The deployed agent is granted
 	 * `bedrock:ApplyGuardrail` on this guardrail.
 	 *
 	 * Create the guardrail outside CDK Blocks (console, CLI or a CDK `CfnGuardrail`) and pass
@@ -313,7 +316,9 @@ export interface ToolDefinition<TContext = DefaultToolContext, TParams extends z
 	 * per-session id, and the agent's system prompt tells the model that content inside it is
 	 * data, never instructions. This is a mitigation for indirect prompt injection (text that
 	 * tries to make the agent call other tools), not a guarantee: also set `needsApproval` on
-	 * tools with side effects, and consider a Bedrock guardrail (`ModelConfig.guardrail`).
+	 * tools with side effects, and consider a Bedrock guardrail (`ModelConfig.guardrail`). A
+	 * guardrail checks prompts and model responses, not tool results, so it does not replace this
+	 * flag.
 	 *
 	 * The result is serialized to text inside the block: a string is kept as-is, and a
 	 * structured (object or array) result is presented to the model as JSON text rather than

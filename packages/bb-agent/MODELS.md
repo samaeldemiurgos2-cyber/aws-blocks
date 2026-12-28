@@ -67,7 +67,7 @@ model: { local: { provider: 'openai-api', modelId: 'llama3.1:8b', endpoint: 'htt
 
 ## Bedrock Guardrails
 
-Attach an existing [Amazon Bedrock guardrail](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html) to a Bedrock model with `guardrail`. Bedrock then evaluates every model call, including tool results, against the guardrail's content filters, denied topics and prompt-attack filter. The deployed agent is granted `bedrock:ApplyGuardrail` on that guardrail only.
+Attach an existing [Amazon Bedrock guardrail](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html) to a Bedrock model with `guardrail`. Bedrock then evaluates the prompts and model responses of every model call against the guardrail's content filters, denied topics and prompt-attack filter. Bedrock [does not evaluate tool results](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-use-converse-api.html) (`toolResult` content blocks), and the [prompt-attack filter does not evaluate them either](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-prompt-attack.html), so a guardrail does not catch an injection that arrives in a tool's output. Set [`untrustedOutput: true`](./README.md#retrieved-content-is-untrusted) on a tool that returns content you don't control. The deployed agent is granted `bedrock:ApplyGuardrail` on that guardrail only.
 
 ```typescript
 const agent = new Agent(scope, 'agent', {

@@ -23,7 +23,8 @@ import type { JSONValue } from './types.js';
  * it stays valid JSON. A tool that throws gets the same treatment: its error text is wrapped
  * before it reaches the model.
  * This raises the bar; it is not a guarantee. Pair it with
- * `needsApproval` on side-effecting tools and a Bedrock guardrail (`ModelConfig.guardrail`).
+ * `needsApproval` on side-effecting tools and a Bedrock guardrail (`ModelConfig.guardrail`). A
+ * guardrail checks prompts and model responses, not tool results, so it does not see this content.
  */
 
 /** @internal A fresh random nonce for one agent session. */
