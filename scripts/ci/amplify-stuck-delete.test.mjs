@@ -746,6 +746,11 @@ describe(`cleanup-stacks.yml "${STEP}" step`, { skip: !GNU_DATE && 'needs GNU da
 		assert.match(r.summary, /^- Root delete deferred \(nested stack delete started\): 0$/m);
 	});
 
+	it('reports the tables retained on earlier runs unless REPORT_LEFTOVERS is false', () => {
+		assert.match(runStep(afterRetain()).summary, /^- leftover: TodoTable /m);
+		assert.doesNotMatch(runStep(afterRetain(), { env: { REPORT_LEFTOVERS: 'false' } }).summary, /leftover/);
+	});
+
 	it('sends each stack one delete only: a rejected nested retain gets no plain delete, and only the root is retried', () => {
 		// --retain-resources is rejected once another delete of the same stack has
 		// started, so the nested stack must never get a plain delete in the same

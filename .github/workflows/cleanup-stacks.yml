@@ -2,7 +2,10 @@ name: Cleanup Stale E2E Stacks
 
 on:
   schedule:
-    - cron: '0 */2 * * *' # Every 2 hours
+    # Every 2 hours. Midnight is its own entry: that run also reports the
+    # retained Amplify tables (REPORT_LEFTOVERS below).
+    - cron: '0 0 * * *'
+    - cron: '0 2-22/2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -553,6 +556,10 @@ jobs:
 
       - name: Find and delete stale Amplify sandbox stacks
         if: always()
+        env:
+          # Listing the retained tables takes 5 to 7 minutes on some accounts, and
+          # they only change when a sweep retains one, which that run reports itself.
+          REPORT_LEFTOVERS: ${{ github.event_name != 'schedule' || github.event.schedule == '0 0 * * *' }}
         run: |
           # errexit + pipefail (see the e2e step): catch a failure anywhere in a pipe.
           set -eo pipefail
@@ -649,12 +656,14 @@ jobs:
           fi
           rm -f "$LIST_ERR"
 
-          # Tables retained on earlier runs, reported again on every run until
+          # Tables retained on earlier runs, reported again once a day until
           # CloudFormation drops the deleted stack's record (90 days). Read before
           # the loop, so a table retained in this run is reported once, as
           # retained, and not also as a leftover.
-          AMPLIFY_RETAINED_FILE="$RETAINED_FILE" bash scripts/ci/amplify-stuck-delete.sh --leftovers ||
-            echo "::warning::amplify-stuck-delete.sh --leftovers failed; tables retained on earlier runs are not reported this run"
+          if [ "${REPORT_LEFTOVERS:-true}" = true ]; then
+            AMPLIFY_RETAINED_FILE="$RETAINED_FILE" bash scripts/ci/amplify-stuck-delete.sh --leftovers ||
+              echo "::warning::amplify-stuck-delete.sh --leftovers failed; tables retained on earlier runs are not reported this run"
+          fi
 
           for STACK in $STACKS; do
             # Stop if we've spent the time budget; remaining stacks are picked up on
@@ -725,7 +734,7 @@ jobs:
             # model stack retaining only that table resource, and the root is
             # deleted on the next run. The real table survives the retain and no
             # sweep deletes tables, so it is named in a warning and the step summary
-            # for deletion by hand, on this run and every later one (--leftovers
+            # for deletion by hand, on this run and once a day after it (--leftovers
             # below). The script runs from the job's checkout, which includes
             # scripts/ci on every leg.
             #
