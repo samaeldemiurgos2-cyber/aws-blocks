@@ -38,6 +38,9 @@ async function run() {
 		}
 	}
 	for (const signal of signals) process.on(signal, interrupt);
+	// aws-cdk-lib validates every synthesized template unless this is 'false'. No unit
+	// test reads its report, and it takes a quarter to a half of a synth test's CPU time.
+	env.CDK_VALIDATION ??= 'false';
 	try {
 		// Share compiled bytecode within this run, never module state or test results.
 		if (!coverage && env.NODE_COMPILE_CACHE === undefined && !env.NODE_DISABLE_COMPILE_CACHE) {

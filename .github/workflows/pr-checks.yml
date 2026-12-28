@@ -654,6 +654,8 @@ jobs:
         env:
           # Only bytecode is shared, only within this hosted runner; no test result is cached.
           NODE_COMPILE_CACHE: ${{ runner.temp }}/unit-module-cache
+          # As scripts/test-unit.mjs sets it: no unit test reads the CDK validator's report.
+          CDK_VALIDATION: 'false'
           # The real-CDK stream-routing probe in packages/core guards the issue #222
           # root cause (`--ci` is what moves CloudFormation progress off stderr).
           # Require it here so a runner that cannot resolve the CDK CLI fails
