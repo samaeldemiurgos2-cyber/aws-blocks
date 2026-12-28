@@ -146,6 +146,7 @@ A `bedrock` model without a `modelId` and a model with an unknown `provider` fai
 - With persistence enabled: `getConversation()`, `getPendingInterrupts()` or `getChannel()` is called without an options object containing the caller's `userId`.
 - On an `inferenceOnly` agent with `sessionScope: 'user'` (the default): `stream()`, `resume()` or `getChannel()` is called without a `userId`.
 - On an `inferenceOnly` agent with `sessionScope: 'shared'`: `resume()` with nonempty `responses`. Empty `responses` are rejected first with `InterruptRequired`.
+- On an `inferenceOnly` agent with `sessionScope: 'shared'`: `stream()` with a `conversationId` that isn't 1 to 256 characters of lowercase letters, digits, `-` and `_`. That mode uses the `conversationId` itself as the session id, and those are the characters and the length a session id may have on AWS. Checked before the turn is dispatched, locally and on AWS alike.
 - `stream()`, `resume()` or `getChannel()` is called with a `userId` that can't be encoded into a channel key (an unpaired surrogate), or with a `channelId` and `userId` that don't form a valid Realtime channel name (an empty, `.` or `..` segment, or a leading or trailing `/`).
 - `chat.subscribe()` of `createChat` is called without a `channelId` before a conversation exists.
 
@@ -190,6 +191,7 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
 
 - The session is keyed by the `conversationId` alone and the channel by the bare `channelId`. Anyone who passes the same `conversationId` continues that session, and anyone who passes the same `channelId` receives its chunks.
 - Use it only when your app never lets a caller choose the `conversationId` or `channelId` (for example, the server generates them and keeps them to itself).
+- The `conversationId` is used as the session id as it is, so it must be 1 to 256 characters of `[a-z0-9_-]`; `stream()` throws `AgentErrors.InvalidUsage` otherwise. A `crypto.randomUUID()` fits.
 - `stream()` doesn't need a `userId`, and `getChannel()` ignores it. Pass the session's `userId` to `getChannel()` anyway, not a placeholder.
 - A shared session can't resume a turn: it has no owner to authorize an approval. See [Errors](#errors) for the validation order.
 - For the same reason, the constructor throws `AgentErrors.InvalidModelConfig` when a tool sets `needsApproval` or `interrupt`. An agent with approval steps needs `'user'` or persistence.

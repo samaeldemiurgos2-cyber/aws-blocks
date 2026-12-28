@@ -47,10 +47,6 @@ type Rule = 'paritySuite' | 'sharedValidation';
  * names the owning pull request when one is open.
  */
 const PARITY_ALLOWLIST: Record<string, Partial<Record<Rule, string>>> = {
-	'bb-agent': {
-		paritySuite:
-			'Follow-up: both entries share AgentBase validation; the AWS dispatch adds a request schema and session-id limit the mock lacks. Open PR #1376 changes agent.ts and agent.aws.ts.',
-	},
 	'bb-dashboard': { paritySuite: 'No runtime methods that take caller input.' },
 	'bb-database': { paritySuite: 'Open PRs #716, #1386 and #1432 rewrite both entries.' },
 	'bb-tracer': { paritySuite: 'Follow-up: samplingRate is range-checked by the mock only. Open PR #1322 changes index.mock.ts.' },

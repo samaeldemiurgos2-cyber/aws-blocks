@@ -18,6 +18,7 @@ import type { AgentConfig, AgentStreamChunk, AgentStreamResult, StreamOptions, M
 import { AgentErrors, agentErrorFromChunk, blocksAgentError, brandedModelUnavailableMessage, classifyModelAccessError, InterruptError, walkCauseChain } from './errors.js';
 import { createUntrustedNonce, untrustedDataInstructions, wrapUntrustedToolError, wrapUntrustedToolOutput } from './untrusted.js';
 import { TurnOutcomes } from './turn-outcomes.js';
+import { validateSharedSessionId } from './validation.js';
 import { BB_NAME, BB_VERSION } from './version.js';
 import { monotonicFactory, ulid } from 'ulid';
 import { createHash } from 'node:crypto';
@@ -911,12 +912,17 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	 * @throws InvalidUsage when the agent is `inferenceOnly` with `sessionScope: 'user'` (the default) and
 	 *   `options.userId` is missing.
 	 * @throws InvalidModelConfig when the agent declares a `toolContextSchema` and `options.context` doesn't match it.
+	 * @throws InvalidUsage when the agent is `inferenceOnly` with `sessionScope: 'shared'` and `options.conversationId`
+	 *   isn't 1 to 256 characters of `[a-z0-9_-]`: that mode uses the conversationId itself as the session id.
+	 *   Checked before anything is dispatched.
 	 */
 	async stream(message: string, options?: StreamOptions<TContext>): Promise<AgentStreamResult> {
 		const conversationId = options?.conversationId;
 		const channelId = options?.channelId || conversationId || crypto.randomUUID();
 		if (!options?.userId && !this.config.inferenceOnly) throw blocksAgentError(AgentErrors.PersistenceRequired, 'userId is required when persistence is enabled. Pass it via options.userId.');
 		this.assertUserIdForUserScope(options?.userId, 'stream');
+		// sessionScope: 'shared' uses the caller's conversationId as the session id as it is.
+		if (conversationId && this.config.inferenceOnly && !this.scopesSessionsToUser) validateSharedSessionId(conversationId, 'stream');
 		const userId = options?.userId ?? 'anonymous';
 		const rtChannel = this.chunksChannel(channelId, userId);
 		if (conversationId) await this.assertOwnsConversation(conversationId, userId);

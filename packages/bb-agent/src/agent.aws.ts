@@ -14,16 +14,21 @@ import { AgentBase, type AgentTurnPayload } from './agent.js';
 import { AgentErrors, blocksAgentError } from './errors.js';
 import type { AgentConfig, DefaultToolContext } from './types.js';
 import { BedrockModels } from './models.js';
+import { MAX_SESSION_ID_LENGTH } from './validation.js';
 
 /**
- * AgentCore requires a `runtimeSessionId` of at least 33 characters. Conversation/channel ids
+ * AgentCore requires a `runtimeSessionId` of 33 to 256 characters. Conversation/channel ids
  * are UUIDs (36 chars) in the normal path and pass through unchanged; anything shorter is hashed
  * to a stable 64-char hex id — stable per input, so a conversation keeps routing to one warm
  * microVM across turns/resumes. Only conversation ids are passed to it: a turn without a
  * conversation gets a fresh session instead (see {@link runtimeSessionIdFor}).
+ *
+ * An id over 256 characters is hashed the same way. `stream()` already refuses such an id
+ * where the caller chooses it (`sessionScope: 'shared'`, see `validateSharedSessionId`), so
+ * this only keeps any other path from sending AgentCore an id it rejects.
  */
-function toRuntimeSessionId(base: string): string {
-	return base.length >= 33 ? base : createHash('sha256').update(base).digest('hex');
+export function toRuntimeSessionId(base: string): string {
+	return base.length >= 33 && base.length <= MAX_SESSION_ID_LENGTH ? base : createHash('sha256').update(base).digest('hex');
 }
 
 /**

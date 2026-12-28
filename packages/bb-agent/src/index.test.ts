@@ -5,6 +5,7 @@ import { test, describe, afterEach, type TestContext } from 'node:test';
 import assert from 'node:assert';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { BedrockModel, type ModelStreamEvent } from '@strands-agents/sdk';
 import { Scope, getSdkIdentifiers, isBlocksError } from '@aws-cdk-blocks/core';
 import { Agent, AgentErrors, InterruptError, BedrockModels, OllamaModels } from './index.mock.js';
@@ -4969,7 +4970,7 @@ describe('OllamaModels presets', () => {
 // drives the mock/local path, so this covers agent.aws.ts by spying the S3Storage ctor.
 
 import { Agent as DeployedAgent } from './index.aws.js';
-import { createDeployedSnapshotStorage, Agent as AwsAgent } from './agent.aws.js';
+import { createDeployedSnapshotStorage, toRuntimeSessionId, Agent as AwsAgent } from './agent.aws.js';
 import { backendLoader, ConfigNotReadyError, handleInvocation, requestSchema } from './agentcore-invocation.js';
 import { errorCauseShape } from './agent.js';
 import { SessionManager } from '@strands-agents/sdk';
@@ -6844,6 +6845,24 @@ describe('invokeTurn error redaction', () => {
 		} finally {
 			rmSync(filePath, { force: true });
 		}
+	});
+});
+
+// ── AgentCore runtimeSessionId range ───────────────────────────────────────
+
+describe('AgentCore: every session id is mapped into the 33 to 256 character range', () => {
+	// Regression (#1271): ids of 33 characters or more passed through unchanged, so an id over
+	// 256 characters reached InvokeAgentRuntime and was rejected with a ValidationException.
+	const hashed = (id: string) => createHash('sha256').update(id).digest('hex');
+	test('an id of 33 to 256 characters passes through unchanged', () => {
+		for (const length of [33, 36, 256]) assert.strictEqual(toRuntimeSessionId('a'.repeat(length)), 'a'.repeat(length));
+	});
+	test('an id outside that range becomes its SHA-256 hex, stable per input', () => {
+		for (const length of [1, 32, 257, 2000]) {
+			const id = 'a'.repeat(length);
+			assert.strictEqual(toRuntimeSessionId(id), hashed(id));
+		}
+		assert.notStrictEqual(toRuntimeSessionId('a'.repeat(257)), toRuntimeSessionId('a'.repeat(258)));
 	});
 });
 
