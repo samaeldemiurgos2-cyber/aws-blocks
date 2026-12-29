@@ -51,13 +51,14 @@ export const PG_DEFAULT_DATABASE = 'postgres';
 /** `transaction(fn, { retryOnConflict: true })`: how many times the callback is re-run when `maxRetries` is not given. */
 export const DEFAULT_MAX_RETRIES = 8;
 
-export const AUTOCOMMIT_CONFLICT_BACKOFF_MS: readonly number[] = [50, 100, 200];
+/** How many times an auto-commit statement that conflicted is run again. */
+export const AUTOCOMMIT_MAX_RETRIES = 3;
 
-// The wait before a `transaction()` conflict retry: a random time up to a ceiling that doubles from the base
+// The wait before a conflict retry: a random time up to a ceiling that doubles from the base
 // with each retry and stops at the cap. Writers that conflicted together would otherwise re-run together.
-export const TRANSACTION_CONFLICT_BACKOFF_BASE_MS = 50;
+export const CONFLICT_BACKOFF_BASE_MS = 50;
 
-export const TRANSACTION_CONFLICT_BACKOFF_CAP_MS = 2000;
+export const CONFLICT_BACKOFF_CAP_MS = 2000;
 
 /** Local mode: how long a statement waits for the one session while a Kysely transaction holds it. */
 export const SESSION_TRANSACTION_WAIT_MS = 5000;

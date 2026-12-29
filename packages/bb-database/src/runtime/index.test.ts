@@ -172,16 +172,117 @@ describe('DatabaseCore.transaction() backs off between conflict retries', () => 
 		assert.strictEqual(counter.attempts, 1);
 		assert.deepStrictEqual(waits, []);
 	});
+});
 
-	test('a single auto-commit statement keeps its own fixed wait', async () => {
-		const { core, engine, waits } = retrying(0);
-		engine.failOn.set('SELECT 1', serializationConflict(new Error('conflict')));
-		await core.query(sql`SELECT 1`);
-		assert.deepStrictEqual(
-			engine.calls.map((c) => c.method),
-			['query', 'query'],
-			'the statement was retried',
-		);
-		assert.deepStrictEqual(waits, [50], 'the first entry of the auto-commit table, not the transaction() wait');
+/** One row under DSQL's rule: of the statements whose snapshots overlap, the first to commit wins. */
+class HotRowEngine extends RecordingEngine {
+	private commits = 0;
+
+	constructor(private readonly sleep: (ms: number) => Promise<void>) {
+		super();
+	}
+
+	override async execute(): Promise<{ rowCount: number }> {
+		const snapshot = this.commits;
+		await this.sleep(5);
+		if (this.commits !== snapshot) throw serializationConflict(new Error('conflict'));
+		this.commits++;
+		return { rowCount: 1 };
+	}
+}
+
+/** `sleep` on a clock that `run` moves to the next wake-up, one per event loop turn, until `work` settles. */
+function virtualClock() {
+	let now = 0;
+	let sleeping: { at: number; wake: () => void }[] = [];
+	const sleep = (ms: number) => new Promise<void>((wake) => sleeping.push({ at: now + ms, wake }));
+	const run = async <T>(work: Promise<T>): Promise<T> => {
+		let settled = false;
+		const settle = () => {
+			settled = true;
+		};
+		work.then(settle, settle);
+		const idle = () => new Promise((resolve) => setImmediate(resolve));
+		let quietTurns = 0;
+		for (await idle(); !settled; await idle()) {
+			if (sleeping.length === 0) {
+				// `setImmediate` keeps the process alive, so a writer that never settles would hang the test run.
+				if (++quietTurns > 1000) throw new Error(`nothing sleeps at ${now} ms, and the work has not settled`);
+				continue;
+			}
+			quietTurns = 0;
+			now = Math.min(...sleeping.map((s) => s.at));
+			const due = sleeping.filter((s) => s.at === now);
+			sleeping = sleeping.filter((s) => s.at !== now);
+			for (const { wake } of due) wake();
+		}
+		return work;
+	};
+	return { sleep, run };
+}
+
+/** Numbers in [0, 1) that are the same in every run. */
+function seededRandom(seed: number): () => number {
+	let state = seed;
+	return () => {
+		state = (state * 48271) % 2147483647;
+		return state / 2147483647;
+	};
+}
+
+describe('a single auto-commit statement backs off between conflict retries', () => {
+	const conflicting = (random: () => number) => {
+		const waits: number[] = [];
+		const engine = new RecordingEngine();
+		let attempts = 0;
+		const conflict = async (): Promise<never> => {
+			attempts++;
+			throw serializationConflict(new Error('conflict'));
+		};
+		engine.execute = conflict;
+		engine.query = conflict;
+		const core = new DatabaseCore({
+			engine: async () => engine,
+			sleep: async (ms) => {
+				waits.push(ms);
+			},
+			random,
+		});
+		return { core, waits, attempts: () => attempts };
+	};
+
+	const statements: Record<string, (core: DatabaseCore) => Promise<unknown>> = {
+		'execute()': (core) => core.execute(sql`UPDATE t SET n = n + 1`),
+		'query()': (core) => core.query(sql`SELECT 1`),
+	};
+	for (const [name, run] of Object.entries(statements)) {
+		test(`${name} runs again three times, waits 350 ms at most in all, then throws SerializationFailure`, async () => {
+			const { core, waits, attempts } = conflicting(() => ALMOST_ONE);
+			await assert.rejects(run(core), isConflict);
+			assert.strictEqual(attempts(), 4, 'the first run and three retries');
+			assert.deepStrictEqual(waits, [50, 100, 200]);
+		});
+	}
+
+	test('of ten writers that conflict on one row, random waits let at least twice as many succeed as fixed waits', async () => {
+		const successes = async (random: () => number) => {
+			const clock = virtualClock();
+			const engine = new HotRowEngine(clock.sleep);
+			const writers = Array.from(
+				{ length: 10 },
+				() => new DatabaseCore({ engine: async () => engine, sleep: clock.sleep, random }),
+			);
+			const results = await clock.run(
+				Promise.allSettled(writers.map((core) => core.execute(sql`UPDATE t SET n = n + 1`))),
+			);
+			return results.filter((r) => r.status === 'fulfilled').length;
+		};
+		// With fixed waits the losers meet again, so each of the four attempts has one winner. With random
+		// waits a writer can still lose all four, so the test compares totals and does not expect 10 of 10.
+		const seeds = [1, 2, 3, 4, 5];
+		const fixed = seeds.length * (await successes(() => ALMOST_ONE));
+		let jittered = 0;
+		for (const seed of seeds) jittered += await successes(seededRandom(seed));
+		assert.ok(jittered >= 2 * fixed, `${jittered} succeed with random waits, ${fixed} with fixed waits`);
 	});
 });

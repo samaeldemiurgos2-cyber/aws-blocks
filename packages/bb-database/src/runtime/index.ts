@@ -6,10 +6,10 @@ import type { DatabaseEngine, TransactionHandle } from '../common/engine.js';
 import { type SqlQuery, unwrapQuery } from '../common/sql.js';
 import type { StandardSchemaV1 } from '@standard-schema/spec';
 import {
-	AUTOCOMMIT_CONFLICT_BACKOFF_MS,
+	AUTOCOMMIT_MAX_RETRIES,
+	CONFLICT_BACKOFF_BASE_MS,
+	CONFLICT_BACKOFF_CAP_MS,
 	DEFAULT_MAX_RETRIES,
-	TRANSACTION_CONFLICT_BACKOFF_BASE_MS,
-	TRANSACTION_CONFLICT_BACKOFF_CAP_MS,
 } from '../constants.js';
 import { type RowCountingEngine, withTransaction } from '../engines/handle.js';
 import {
@@ -28,12 +28,12 @@ import { currentTransactionScope, runInTransactionScope, TransactionScope } from
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /**
- * @internal The wait in milliseconds before `transaction()` retry number `retry` (0 for the first retry) after
+ * @internal The wait in milliseconds before retry number `retry` (0 for the first retry) after
  * a conflict: a whole number drawn uniformly from 0 to `min(cap, base * 2^retry)`, both included ("full
  * jitter"). `random` returns a number in [0, 1), as `Math.random` does.
  */
 export function conflictRetryDelayMs(retry: number, random: () => number = Math.random): number {
-	const ceiling = Math.min(TRANSACTION_CONFLICT_BACKOFF_CAP_MS, TRANSACTION_CONFLICT_BACKOFF_BASE_MS * 2 ** retry);
+	const ceiling = Math.min(CONFLICT_BACKOFF_CAP_MS, CONFLICT_BACKOFF_BASE_MS * 2 ** retry);
 	return Math.floor(random() * (ceiling + 1));
 }
 
@@ -41,7 +41,7 @@ interface DatabaseCoreOptions {
 	engine: () => Promise<RowCountingEngine>;
 	/** Tests only: stands in for the wait between conflict retries. */
 	sleep?: (ms: number) => Promise<void>;
-	/** Tests only: the random source of the `transaction()` wait, a number in [0, 1). */
+	/** Tests only: the random source of that wait, a number in [0, 1). */
 	random?: () => number;
 }
 
@@ -99,8 +99,8 @@ export class DatabaseCore {
 			try {
 				return await fn();
 			} catch (e) {
-				if (!isSerializationConflict(e) || attempt >= AUTOCOMMIT_CONFLICT_BACKOFF_MS.length) throw e;
-				await this.wait(AUTOCOMMIT_CONFLICT_BACKOFF_MS[attempt]);
+				if (!isSerializationConflict(e) || attempt >= AUTOCOMMIT_MAX_RETRIES) throw e;
+				await this.wait(conflictRetryDelayMs(attempt, this.options.random));
 			}
 		}
 	}

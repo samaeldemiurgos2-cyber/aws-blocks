@@ -78,7 +78,7 @@ The scope closes with the transaction. A statement from a promise that the callb
 
 **Conflicts are retried in one place.** `DatabaseCore.transaction()` retries a conflict in local mode and on AWS. With `retryOnConflict` it runs the callback again up to `maxRetries` times (`DEFAULT_MAX_RETRIES`, 8) and waits before each run. The wait is `conflictRetryDelayMs()`, a whole number of milliseconds drawn uniformly from 0 to `min(2000, 50 × 2^retry)`, where `retry` is 0 for the first retry. The ceiling grows so that a busy row gets fewer attempts per second. The wait is random so that transactions that conflicted together do not run again together.
 
-The failed attempt has rolled back and freed its connection before the wait (section 4.3), so a waiting retry holds no connection and no mutex. With the default, the waits add up to 7,150 ms at most. A single auto-commit statement that conflicts takes a separate path with three fixed waits (`AUTOCOMMIT_CONFLICT_BACKOFF_MS`).
+The failed attempt has rolled back and freed its connection before the wait (section 4.3), so a waiting retry holds no connection and no mutex. With the default, the waits add up to 7,150 ms at most. A single auto-commit statement that conflicts runs again up to three times (`AUTOCOMMIT_MAX_RETRIES`). Its waits come from the same `conflictRetryDelayMs()`, so they add up to 350 ms at most.
 
 ### 4.1 Local execution
 
