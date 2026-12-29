@@ -48,7 +48,7 @@
  * @internal
  */
 export const DEFAULT_CONTAINER_IMAGE =
-	'public.ecr.aws/docker/library/node@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143'; // node:24-trixie-slim
+	'public.ecr.aws/docker/library/node@sha256:fc3d17e5f2086c620cceb5410af6a7b1e44e6e3079865fbd991101784c896fe6'; // node:24-trixie-slim
 
 /**
  * Container user (`uid:gid`) the default image runs as: the unprivileged `node`
