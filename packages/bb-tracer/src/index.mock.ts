@@ -42,13 +42,16 @@ interface TraceState {
 	sampled: boolean;
 	rootAnnotations: Record<string, AnnotationValue>;
 	rootMetadata: Record<string, unknown>;
+	closed: boolean;
 }
 
 /** The async context a segment's `fn` runs in. */
 interface SegmentContext {
 	trace: TraceState;
-	/** Record of the enclosing segment; `null` in an unsampled trace, which records nothing. */
-	parent: TraceRecord | null;
+	/** Record of this segment; `null` in an unsampled trace. */
+	record: TraceRecord | null;
+	parent?: SegmentContext;
+	closed: boolean;
 }
 
 /**
@@ -186,7 +189,7 @@ export class Tracer extends Scope {
 	private enabled: boolean;
 	/** Reports the trace id of the segment running in the caller's async chain, for the Logger. */
 	private readonly traceIdProvider = (): string | null =>
-		this.enabled ? (this.context.getStore()?.trace.traceId ?? null) : null;
+		this.enabled ? (this.getActiveContext()?.trace.traceId ?? null) : null;
 	private samplingRate: number;
 	private tracesFilePath: string;
 	/**
@@ -244,11 +247,22 @@ export class Tracer extends Scope {
 		// at all. Rolling per subsegment (the previous behavior) would randomly
 		// drop children from a sampled trace, or promote a subsegment of an
 		// unsampled trace into its own orphan root trace.
-		const parentContext = this.context.getStore();
+		const parentContext = this.getActiveContext();
 		const isTopLevel = parentContext === undefined;
 		const trace = parentContext?.trace ?? this.beginTrace(this.shouldSample());
+		const runSegment = (record: TraceRecord | null, segment: ISegment): Promise<T> => {
+			const context: SegmentContext = { trace, record, parent: parentContext, closed: false };
+			return this.context.run(context, async () => {
+				try {
+					return await fn(segment);
+				} finally {
+					context.closed = true;
+					if (isTopLevel) trace.closed = true;
+				}
+			});
+		};
 		if (!trace.sampled) {
-			return this.context.run({ trace, parent: null }, () => fn(NO_OP_SEGMENT));
+			return runSegment(null, NO_OP_SEGMENT);
 		}
 
 		const segment = new MockSegment();
@@ -267,12 +281,12 @@ export class Tracer extends Scope {
 		};
 
 		// If there's a parent segment in this async chain, add this as a child
-		if (parentContext?.parent) {
-			parentContext.parent.children.push(record);
+		if (parentContext?.record) {
+			parentContext.record.children.push(record);
 		}
 
 		try {
-			const result = await this.context.run({ trace, parent: record }, () => fn(segment));
+			const result = await runSegment(record, segment);
 			const endTime = Date.now();
 
 			this.finalizeRecord(record, endTime, segment);
@@ -316,7 +330,7 @@ export class Tracer extends Scope {
 		if (!this.enabled) return;
 		// Inside a segment: the running trace. Outside: held for the next trace.
 		if (!acceptAnnotation(key, value)) return;
-		const target = this.context.getStore()?.trace.rootAnnotations ?? this.rootAnnotations;
+		const target = this.getActiveContext()?.trace.rootAnnotations ?? this.rootAnnotations;
 		target[key] = value;
 	}
 
@@ -329,7 +343,7 @@ export class Tracer extends Scope {
 	addMetadata(key: string, value: unknown): void {
 		if (!this.enabled) return;
 		// Inside a segment: the running trace. Outside: held for the next trace.
-		const target = this.context.getStore()?.trace.rootMetadata ?? this.rootMetadata;
+		const target = this.getActiveContext()?.trace.rootMetadata ?? this.rootMetadata;
 		target[key] = value;
 	}
 
@@ -342,7 +356,7 @@ export class Tracer extends Scope {
 	 */
 	getTraceId(): string | null {
 		if (!this.enabled) return null;
-		const active = this.context.getStore();
+		const active = this.getActiveContext();
 		if (active) return active.trace.traceId;
 		if (!this.currentTraceId) {
 			this.currentTraceId = newTraceId();
@@ -351,6 +365,14 @@ export class Tracer extends Scope {
 	}
 
 	// ── Private helpers ─────────────────────────────────────────────────────
+
+	private getActiveContext(): SegmentContext | undefined {
+		let context = this.context.getStore();
+		// Deferred work keeps its async store even after the segment or root has ended.
+		if (context?.trace.closed) return undefined;
+		while (context?.closed) context = context.parent;
+		return context;
+	}
 
 	private shouldSample(): boolean {
 		return Math.random() < this.samplingRate;
@@ -367,6 +389,7 @@ export class Tracer extends Scope {
 			sampled,
 			rootAnnotations: this.rootAnnotations,
 			rootMetadata: this.rootMetadata,
+			closed: false,
 		};
 		this.currentTraceId = null;
 		this.rootAnnotations = {};
