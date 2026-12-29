@@ -42,19 +42,19 @@ const skipPublish = process.argv.includes('--skip-publish');
 // Seconds each template took on the CI runners, the mean of Linux and Windows.
 // Only used to balance the shards: a template missing here weighs 1 and still runs.
 const WEIGHTS = {
-	cron: 125,
-	nextjs: 117,
-	default: 104,
-	react: 84,
-	agent: 80,
-	demo: 80,
-	auth: 76,
-	'auth-oidc': 75,
+	cron: 119,
+	nextjs: 109,
+	default: 100,
+	react: 80,
+	demo: 76,
+	agent: 75,
+	auth: 75,
 	bare: 74,
-	sql: 66,
-	backend: 63,
-	observability: 63,
-	'api-only': 62,
+	'auth-oidc': 69,
+	'api-only': 64,
+	sql: 64,
+	observability: 60,
+	backend: 57,
 };
 
 /** The templates of the `--shard <i>/<n>` this run was given, or all of them. */
