@@ -172,6 +172,7 @@ export interface RetrieveOptions {
 	 * the search: `null`, `{}`, a key without a condition object, an operator other than `equals`,
 	 * or an `equals` that is missing, not a string or empty is rejected with
 	 * `KnowledgeBaseErrors.ValidationError` before any search runs, on both runtimes.
+	 * So is a key longer than 100 characters, Bedrock's limit for a filter key.
 	 */
 	filter?: MetadataFilter;
 }

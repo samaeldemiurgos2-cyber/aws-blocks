@@ -215,7 +215,9 @@ To set your own keys, put a [Bedrock metadata file](https://docs.aws.amazon.com/
 
 Locally, only string attributes are read: a number, boolean, or list attribute is missing from `metadata`, and a filter on it matches nothing.
 
-A document that has no value for a filtered key never matches. To search everything, omit `filter`. Any other value must narrow the search, so `retrieve()` throws `ValidationError` before searching, locally and on AWS, when `filter` is `null` or `{}`, when a key has no condition object, when a condition uses an operator other than `equals`, or when `equals` is missing, not a string, or empty.
+A document that has no value for a filtered key never matches. To search everything, omit `filter`. Any other value must narrow the search, so `retrieve()` throws `ValidationError` before searching, locally and on AWS, when `filter` is `null` or `{}`, when a key has no condition object, when a condition uses an operator other than `equals`, when `equals` is missing, not a string, or empty, or when a key is longer than 100 characters (Bedrock's limit for a filter key).
+
+The query itself must have a non-whitespace character and at most 20,000 characters, Bedrock's limit for the query text; `retrieve()` throws `ValidationError` otherwise, locally and on AWS. The check counts by Unicode code point, so it never rejects a query Bedrock accepts. When the query comes from user input (a pasted document, for example), shorten it before calling `retrieve()`.
 
 ## Use as an Agent tool
 
@@ -299,7 +301,8 @@ In local dev mode, KnowledgeBase reads documents from the source folder, splits 
 - Scoring uses TF-IDF (keyword-based) rather than real embeddings. Scores are relative within the mock and won't match production Bedrock scores exactly.
 - The TF-IDF tokenizer is Unicode-aware: accents are normalized (so `resume` matches `résumé`) and CJK text is matched via character bigrams.
 - Chunking is approximated locally: `'fixed'` uses word-count windows of `chunkSize` words that overlap by `chunkSize × chunkOverlap / 100` words, `'none'` keeps each document whole, and `'semantic'` (and `'hierarchical'`) split on paragraph boundaries.
-- `maxResults` and metadata filtering (`equals`, AND) behave as on AWS, including the `ValidationError` for a malformed filter, except for an unknown filter key: Bedrock can reject it with `InvalidFilterException`; the mock matches nothing and returns `[]`.
+- `maxResults` and metadata filtering (`equals`, AND) behave as on AWS, including the `ValidationError` for a malformed filter or a filter key over 100 characters, except for an unknown filter key: Bedrock can reject it with `InvalidFilterException`; the mock matches nothing and returns `[]`.
+- A query over 20,000 characters throws `ValidationError`, as on AWS.
 - `source` must be a relative path inside the project directory — absolute paths and paths that escape the project (via `..`) are rejected with `InvalidSourceConfigException`.
 
 Wipe cached data with `rm -rf .cdk-blocks/local/data .bb-data`.

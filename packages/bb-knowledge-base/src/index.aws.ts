@@ -30,7 +30,7 @@ import { blocksError, KnowledgeBaseErrors } from './errors.js';
 import { createAgentTool } from './agent-tool.js';
 import { normalizeMaxResults, normalizeSourceFormat, relativeSourceKey } from './normalize.js';
 import { QuietResetRetryStrategy } from './retry.js';
-import { validateRetrieveFilter } from './validation.js';
+import { validateRetrieveFilter, validateRetrieveQuery } from './validation.js';
 import { BB_NAME, BB_VERSION } from './version.js';
 import { Logger } from '@aws-cdk-blocks/bb-logger';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
@@ -338,6 +338,8 @@ export class KnowledgeBase extends Scope {
 	 * @param {RetrieveOptions} options - Optional retrieval parameters (maxResults, filter).
 	 * @returns Chunks ranked by relevance score (highest first). Empty array if no matches.
 	 * @throws {KnowledgeBaseValidationError} If query is empty or whitespace-only, or `maxResults` is a non-integer.
+	 * @throws {KnowledgeBaseValidationError} If query is longer than 20,000 characters (Bedrock's limit), or a
+	 *   `filter` key is longer than 100 characters. Checked before any search, on both runtimes.
 	 * @throws {KnowledgeBaseValidationError} If `filter` is given but is not a valid `MetadataFilter`:
 	 *   `null`, `{}`, a key with no condition object, an unsupported operator, or an `equals` that is
 	 *   missing, not a string or empty. Checked before Bedrock is called. Omit `filter` (or pass
@@ -355,9 +357,8 @@ export class KnowledgeBase extends Scope {
 	 * ```
 	 */
 	async retrieve(query: string, options?: RetrieveOptions): Promise<RetrieveResult[]> {
-		if (typeof query !== 'string' || !query.trim()) {
-			throw blocksError(KnowledgeBaseErrors.ValidationError, 'Query must be a non-empty string.');
-		}
+		// Same check, at the same point, on both runtimes: non-empty and at most 20,000 characters.
+		validateRetrieveQuery(query);
 
 		// 1–100 results stays well within Lambda's 6 MB response payload.
 		const maxResults = normalizeMaxResults(options?.maxResults);
@@ -419,7 +420,8 @@ export class KnowledgeBase extends Scope {
 	 *   `options.maxResults` is not an integer. When the tool runs, an error thrown by `filter`
 	 *   fails the call (no unscoped search), and so does a `filter` result other than `undefined`
 	 *   that isn't a non-empty filter with a non-empty string `equals` per key (`null`, `{}`,
-	 *   `{ tenant: { equals: undefined } }`); `retrieve()` errors propagate.
+	 *   `{ tenant: { equals: undefined } }`) or that has a key longer than 100 characters; `retrieve()`
+	 *   errors propagate.
 	 *
 	 * @example
 	 * ```typescript

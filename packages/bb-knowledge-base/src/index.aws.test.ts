@@ -493,10 +493,12 @@ describe('error classification — ValidationException', () => {
 	});
 
 	test('query-length ValidationException does NOT map to InvalidFilter', async () => {
+		// Covers only how a length error from Bedrock is mapped: the local check now rejects an
+		// over-long query before the SDK call, so a short query stands in for one Bedrock refused.
 		const cleanup = setKbEnv('TEST', 'ERR2');
 		const queryErr = new Error(
 			"1 validation error detected: Value at 'retrievalQuery.text' failed to satisfy " +
-				'constraint: Member must have length less than or equal to 1000',
+				'constraint: Member must have length less than or equal to 20000',
 		);
 		queryErr.name = 'ValidationException';
 		mockRuntimeSend(() => { throw queryErr; });
@@ -504,7 +506,7 @@ describe('error classification — ValidationException', () => {
 		try {
 			const kb = new KnowledgeBase({ id: 'test' }, 'err2', { source: './knowledge' });
 			await assert.rejects(
-				() => kb.retrieve('a'.repeat(1001)),
+				() => kb.retrieve('test'),
 				(err: Error) => {
 					assert.notStrictEqual(
 						err.name,

@@ -524,7 +524,8 @@ export class KnowledgeBase extends BuildingBlockScope {
 	 *   `options.maxResults` is not an integer. When the tool runs, an error thrown by `filter`
 	 *   fails the call (no unscoped search), and so does a `filter` result other than `undefined`
 	 *   that isn't a non-empty filter with a non-empty string `equals` per key (`null`, `{}`,
-	 *   `{ tenant: { equals: undefined } }`); `retrieve()` errors propagate.
+	 *   `{ tenant: { equals: undefined } }`) or that has a key longer than 100 characters; `retrieve()`
+	 *   errors propagate.
 	 *
 	 * @example
 	 * ```typescript

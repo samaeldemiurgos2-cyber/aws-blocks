@@ -76,6 +76,31 @@ export function knowledgeBaseTests(getApi: () => typeof apiType) {
       });
     });
 
+    // --- Bedrock request limits: the same ValidationError locally and on AWS ---
+    describe('request limits', () => {
+      test('a query over 20,000 characters throws ValidationError', async () => {
+        const api = getApi();
+        await assert.rejects(
+          () => api.kbRetrieve('word '.repeat(4001)),
+          (err: unknown) => {
+            assert.ok(isBlocksError(err, ValidationError), `Expected ${ValidationError}, got ${err}`);
+            return true;
+          },
+        );
+      });
+
+      test('a filter key over 100 characters throws ValidationError', async () => {
+        const api = getApi();
+        await assert.rejects(
+          () => api.kbRetrieve('setup', { filter: { ['k'.repeat(101)]: { equals: 'x' } } }),
+          (err: unknown) => {
+            assert.ok(isBlocksError(err, ValidationError), `Expected ${ValidationError}, got ${err}`);
+            return true;
+          },
+        );
+      });
+    });
+
     // --- Sync: cover the wired waitUntilSynced() endpoint end-to-end ---
     // The retrieval suites gate via gateOnSync() → kbWaitUntilSynced(); this
     // exercises that same waitUntilSynced() polling path directly. (kbSynced /

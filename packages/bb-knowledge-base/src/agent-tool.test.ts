@@ -128,6 +128,8 @@ describe('asAgentTool()', () => {
 			{ folder: {} },
 			{ folder: 'tenant-a' },
 			{ folder: null },
+			// Over Bedrock's 100-character limit for a filter key.
+			{ ['k'.repeat(101)]: { equals: 'tenant-a' } },
 		];
 		for (const value of bad) {
 			const tool = kb.asAgentTool({ filter: () => value as never });

@@ -13,7 +13,7 @@ import { createAgentTool } from './agent-tool.js';
 import { blocksError, KnowledgeBaseErrors } from './errors.js';
 import { normalizeMaxResults, normalizeSourceFormat } from './normalize.js';
 import { buildIndex, search, type TfIdfIndex } from './tfidf.js';
-import { validateRetrieveFilter } from './validation.js';
+import { validateRetrieveFilter, validateRetrieveQuery } from './validation.js';
 import type {
 	ChunkingStrategy,
 	KnowledgeBaseAgentTool,
@@ -231,6 +231,8 @@ export class KnowledgeBase extends Scope {
 	 * @param options - Optional retrieval parameters (maxResults, filter).
 	 * @returns Chunks ranked by relevance score (highest first). Empty array if no matches.
 	 * @throws {KnowledgeBaseValidationError} If query is empty or whitespace-only, or `maxResults` is a non-integer.
+	 * @throws {KnowledgeBaseValidationError} If query is longer than 20,000 characters (Bedrock's limit), or a
+	 *   `filter` key is longer than 100 characters. Checked before any search, on both runtimes.
 	 * @throws {KnowledgeBaseValidationError} If `filter` is given but is not a valid `MetadataFilter`:
 	 *   `null`, `{}`, a key with no condition object, an unsupported operator, or an `equals` that is
 	 *   missing, not a string or empty. Omit `filter` (or pass `undefined`) to search everything.
@@ -248,9 +250,8 @@ export class KnowledgeBase extends Scope {
 	 * ```
 	 */
 	async retrieve(query: string, options?: RetrieveOptions): Promise<RetrieveResult[]> {
-		if (typeof query !== 'string' || !query.trim()) {
-			throw blocksError(KnowledgeBaseErrors.ValidationError, 'Query must be a non-empty string.');
-		}
+		// Same check, at the same point, on both runtimes: non-empty and at most 20,000 characters.
+		validateRetrieveQuery(query);
 
 		const maxResults = normalizeMaxResults(options?.maxResults);
 		// Same check, at the same point, as the AWS entry: only an omitted filter is unfiltered.
@@ -309,7 +310,8 @@ export class KnowledgeBase extends Scope {
 	 *   `options.maxResults` is not an integer. When the tool runs, an error thrown by `filter`
 	 *   fails the call (no unscoped search), and so does a `filter` result other than `undefined`
 	 *   that isn't a non-empty filter with a non-empty string `equals` per key (`null`, `{}`,
-	 *   `{ tenant: { equals: undefined } }`); `retrieve()` errors propagate.
+	 *   `{ tenant: { equals: undefined } }`) or that has a key longer than 100 characters; `retrieve()`
+	 *   errors propagate.
 	 *
 	 * @example
 	 * ```typescript

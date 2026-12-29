@@ -5,7 +5,13 @@ import assert from 'node:assert';
 import { describe, test } from 'node:test';
 import { isBlocksError } from '@aws-cdk-blocks/core';
 import { KnowledgeBaseErrors } from './errors.js';
-import { metadataFilterProblem, validateRetrieveFilter } from './validation.js';
+import {
+	MAX_FILTER_KEY_LENGTH,
+	MAX_QUERY_LENGTH,
+	metadataFilterProblem,
+	validateRetrieveFilter,
+	validateRetrieveQuery,
+} from './validation.js';
 
 describe('metadataFilterProblem', () => {
 	test('accepts filters whose every condition has a non-empty string equals', () => {
@@ -63,5 +69,34 @@ describe('validateRetrieveFilter', () => {
 				`expected a ValidationError for ${JSON.stringify(value)}`,
 			);
 		}
+	});
+});
+
+describe('Bedrock request limits', () => {
+	test('a filter key may have 1 to 100 characters', () => {
+		assert.strictEqual(metadataFilterProblem({ ['k'.repeat(100)]: { equals: 'x' } }), undefined);
+		assert.strictEqual(
+			metadataFilterProblem({ ['k'.repeat(101)]: { equals: 'x' } }),
+			'has a key longer than 100 characters',
+		);
+		// Counted by code point: 100 emoji are 200 UTF-16 code units but 100 characters.
+		assert.strictEqual(metadataFilterProblem({ ['\u{1F600}'.repeat(100)]: { equals: 'x' } }), undefined);
+	});
+
+	test('validateRetrieveQuery accepts up to 20,000 characters and rejects longer queries', () => {
+		const atLimit = 'q'.repeat(MAX_QUERY_LENGTH);
+		assert.strictEqual(validateRetrieveQuery(atLimit), atLimit);
+		assert.strictEqual(validateRetrieveQuery('\u{1F600}'.repeat(MAX_QUERY_LENGTH)).length, 2 * MAX_QUERY_LENGTH);
+		for (const bad of [`${atLimit}q`, 'word '.repeat(4001), '', '   ', undefined, 42]) {
+			assert.throws(
+				() => validateRetrieveQuery(bad),
+				(e: unknown) => isBlocksError(e, KnowledgeBaseErrors.ValidationError),
+			);
+		}
+	});
+
+	test('the limits are the documented Bedrock values', () => {
+		assert.strictEqual(MAX_QUERY_LENGTH, 20_000);
+		assert.strictEqual(MAX_FILTER_KEY_LENGTH, 100);
 	});
 });

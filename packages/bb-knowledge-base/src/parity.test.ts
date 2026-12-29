@@ -46,6 +46,8 @@ async function outcomeOf(fn: () => Promise<unknown>): Promise<Outcome> {
 
 interface Case {
 	label: string;
+	/** The query passed to `retrieve()`. Default: `'billing payment'`. */
+	query?: string;
 	/** Passed to `retrieve()` as-is; JS and RPC callers can send values outside `RetrieveOptions`. */
 	options: unknown;
 	/** `null` = success; otherwise the expected `KnowledgeBaseErrors` name. */
@@ -54,7 +56,46 @@ interface Case {
 	sentFilter?: unknown;
 }
 
+/** Bedrock's limits: query text at most 20,000 characters, a filter key 1 to 100 characters. */
+const QUERY_AT_LIMIT = `billing ${'x'.repeat(20_000 - 'billing '.length)}`;
+const KEY_AT_LIMIT = 'k'.repeat(100);
+
 const cases: Case[] = [
+	{ label: 'a query of exactly 20,000 characters', query: QUERY_AT_LIMIT, options: undefined, error: null },
+	{
+		label: 'a query of 20,001 characters',
+		query: `${QUERY_AT_LIMIT}x`,
+		options: undefined,
+		error: KnowledgeBaseErrors.ValidationError,
+	},
+	{
+		label: 'a 20,005-character query of repeated words',
+		query: 'word '.repeat(4001),
+		options: undefined,
+		error: KnowledgeBaseErrors.ValidationError,
+	},
+	{
+		label: 'a query of 20,000 code points outside the Basic Multilingual Plane is not over-rejected',
+		query: '\u{1F600}'.repeat(20_000),
+		options: undefined,
+		error: null,
+	},
+	{
+		label: 'a filter key of exactly 100 characters',
+		options: { filter: { [KEY_AT_LIMIT]: { equals: 'x' } } },
+		error: null,
+		sentFilter: { equals: { key: KEY_AT_LIMIT, value: 'x' } },
+	},
+	{
+		label: 'a filter key of 101 characters',
+		options: { filter: { [`${KEY_AT_LIMIT}k`]: { equals: 'x' } } },
+		error: KnowledgeBaseErrors.ValidationError,
+	},
+	{
+		label: 'a valid condition next to a 101-character key',
+		options: { filter: { folder: { equals: 'faq' }, [`${KEY_AT_LIMIT}k`]: { equals: 'x' } } },
+		error: KnowledgeBaseErrors.ValidationError,
+	},
 	{ label: 'no options', options: undefined, error: null, sentFilter: undefined },
 	{ label: 'an omitted filter', options: { maxResults: 3 }, error: null, sentFilter: undefined },
 	{ label: 'filter: undefined', options: { filter: undefined }, error: null, sentFilter: undefined },
@@ -152,7 +193,7 @@ describe('KnowledgeBase.retrieve() validates the same filter the same way on moc
 			let mockError: unknown;
 			const mockOutcome = await outcomeOf(async () => {
 				try {
-					await mockKb.retrieve('billing payment', options);
+					await mockKb.retrieve(c.query ?? 'billing payment', options);
 				} catch (e) {
 					mockError = e;
 					throw e;
@@ -163,7 +204,10 @@ describe('KnowledgeBase.retrieve() validates the same filter the same way on moc
 			const id = uniqueId();
 			const envName = `BLOCKS_APP_${id.toUpperCase()}_KB_ID`;
 			process.env[envName] = 'kb-parity';
-			const inputs: { retrievalConfiguration?: { vectorSearchConfiguration?: { filter?: unknown } } }[] = [];
+			const inputs: {
+				retrievalQuery?: { text?: string };
+				retrievalConfiguration?: { vectorSearchConfiguration?: { filter?: unknown } };
+			}[] = [];
 			const send = mock.method(
 				BedrockAgentRuntimeClient.prototype,
 				'send',
@@ -175,7 +219,7 @@ describe('KnowledgeBase.retrieve() validates the same filter the same way on moc
 			let awsOutcome: Outcome;
 			try {
 				const awsKb = new AwsKnowledgeBase(scope, id, { source: SOURCE });
-				awsOutcome = await outcomeOf(() => awsKb.retrieve('billing payment', options));
+				awsOutcome = await outcomeOf(() => awsKb.retrieve(c.query ?? 'billing payment', options));
 			} finally {
 				send.mock.restore();
 				delete process.env[envName];
@@ -188,8 +232,13 @@ describe('KnowledgeBase.retrieve() validates the same filter the same way on moc
 				assert.strictEqual(inputs.length, 1, 'a valid filter must reach Bedrock exactly once');
 				const sent = inputs[0].retrievalConfiguration?.vectorSearchConfiguration?.filter;
 				assert.deepStrictEqual(sent, c.sentFilter);
+				assert.strictEqual(
+					inputs[0].retrievalQuery?.text,
+					c.query ?? 'billing payment',
+					'the query is sent unchanged',
+				);
 			} else {
-				assert.strictEqual(inputs.length, 0, 'a rejected filter must not reach Bedrock');
+				assert.strictEqual(inputs.length, 0, 'rejected input must not reach Bedrock');
 				assert.ok(isBlocksError(mockError, c.error), `expected a branded ${c.error} error`);
 			}
 		});

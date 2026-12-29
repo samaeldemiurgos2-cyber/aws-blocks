@@ -26,7 +26,7 @@ export const KnowledgeBaseErrors = {
 	InvalidSource: 'InvalidSourceConfigException',
 	/** Invalid metadata filter keys or structure in the Bedrock query. Raised when Bedrock rejects a well-formed filter (for example an unknown key); a malformed filter shape fails earlier, on both runtimes, with `ValidationError`. */
 	InvalidFilter: 'InvalidFilterException',
-	/** Query validation error (e.g., empty or whitespace-only query string, a non-integer `maxResults`, or a `filter` that is `null`, `{}` or has a condition without a non-empty string `equals`). */
+	/** Query validation error (e.g., empty or whitespace-only query string, a query longer than 20,000 characters, a non-integer `maxResults`, a `filter` key longer than 100 characters, or a `filter` that is `null`, `{}` or has a condition without a non-empty string `equals`). */
 	ValidationError: 'KnowledgeBaseValidationError',
 	/** KnowledgeBase is server-side only and cannot be used in browser contexts. */
 	BrowserNotSupported: 'BrowserNotSupportedException',
