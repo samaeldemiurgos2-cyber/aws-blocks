@@ -23,6 +23,7 @@
   "type": "module",
   "files": [
     "dist",
+    "!dist/.tsbuildinfo",
     ".next",
     "!.next/cache",
     "app",
@@ -50,7 +51,7 @@
   "scripts": {
     "prebuild": "node ../../scripts/generate-block-catalog.mjs",
     "dev": "node ../../scripts/generate-block-catalog.mjs && tsc -p tsconfig.server.json && next dev -H 127.0.0.1 --port 4400",
-    "build": "tsc -p tsconfig.server.json && next build",
+    "build": "tsc --build tsconfig.server.json && node scripts/next-build.mjs",
     "test": "node --test 'dist/**/*.test.js'"
   },
   "dependencies": {

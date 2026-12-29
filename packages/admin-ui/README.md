@@ -42,7 +42,7 @@ The SPA never talks to AWS directly. The HTTP contract lives in `src/contract/v1
 # the gate is default-deny and is NOT inferred from NODE_ENV.
 BLOCKS_DASHBOARD_ALLOW_UNAUTHENTICATED_READS=1 npm run dev
 
-npm run build  # tsc server build + next build
+npm run build  # tsc server build + next build; skips what is already up to date
 npm test       # node --test on the compiled server modules
 ```
 

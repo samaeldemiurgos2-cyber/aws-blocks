@@ -24,7 +24,7 @@
     "create-blocks-app": "./dist/index.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc --build",
     "dev": "tsc --watch",
     "test": "node --test dist/**/*.test.js"
   },
@@ -45,6 +45,7 @@
   },
   "files": [
     "dist",
+    "!dist/.tsbuildinfo",
     "templates",
     "resources",
     "LICENSE"
