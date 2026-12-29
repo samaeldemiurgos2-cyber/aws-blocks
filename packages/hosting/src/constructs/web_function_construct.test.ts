@@ -121,6 +121,8 @@ void describe('HostingConstruct — compute.type web-function', () => {
     const [endpointId] = Object.keys(template.findResources('AWS::Lambda::WebFunctionEndpoint'));
     assert.deepStrictEqual(server.DomainName, { 'Fn::GetAtt': [endpointId, 'DomainName'] });
     assert.ok(server.OriginAccessControlId, 'server origin is OAC-signed');
+    const customOrigin = server.CustomOriginConfig as { OriginKeepaliveTimeout?: number };
+    assert.equal(customOrigin.OriginKeepaliveTimeout, undefined, "the endpoint's idle timeout is not documented");
   });
 
   void it('grants only this distribution InvokeWebFunctionEndpoint via the resource policy', () => {

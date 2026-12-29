@@ -57,6 +57,7 @@ describe('cf.origin', () => {
     assert.ok(s3.OriginAccessControlId, 'reaches the private bucket with OAC');
     const api = config.Origins.find((o: { CustomOriginConfig?: unknown }) => o.CustomOriginConfig);
     assert.ok(api.OriginPath, 'the API origin carries the stage path');
+    assert.equal(api.CustomOriginConfig.OriginKeepaliveTimeout, undefined, 'the gateway may be edge-optimized');
   });
 });
 

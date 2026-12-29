@@ -83,6 +83,12 @@ describe('cloudFrontEdgeDoor — edge → router hop follows the router listener
       const endpoint = vpcOrigins[0].Properties.VpcOriginEndpointConfig;
       assert.equal(endpoint.OriginProtocolPolicy, https ? 'https-only' : 'http-only');
       assert.equal((https ? endpoint.HTTPSPort : endpoint.HTTPPort) ?? (https ? 443 : 80), port);
+      const [dist] = Object.values(t.findResources('AWS::CloudFront::Distribution'));
+      const origins = dist.Properties.DistributionConfig.Origins as Array<{
+        VpcOriginConfig?: { OriginKeepaliveTimeout?: number };
+      }>;
+      const router = origins.find((o) => o.VpcOriginConfig);
+      assert.equal(router?.VpcOriginConfig?.OriginKeepaliveTimeout, 50, 'below the ALB idle timeout (60 s)');
 
       const ingress = Object.values(t.findResources('AWS::EC2::SecurityGroupIngress')).filter(
         (r) => r.Properties.Description === 'CloudFront VPC origin only',
@@ -99,11 +105,12 @@ describe('cloudFrontEdgeDoor — edge → router hop follows the router listener
       listenerPort(t);
       const dist = Object.values(t.findResources('AWS::CloudFront::Distribution'))[0];
       const origins = dist.Properties.DistributionConfig.Origins as Array<{
-        CustomOriginConfig?: { OriginProtocolPolicy: string };
+        CustomOriginConfig?: { OriginProtocolPolicy: string; OriginKeepaliveTimeout?: number };
       }>;
       const router = origins.find((o) => o.CustomOriginConfig);
       assert.ok(router, 'the public ALB is a custom origin');
       assert.equal(router.CustomOriginConfig?.OriginProtocolPolicy, https ? 'https-only' : 'http-only');
+      assert.equal(router.CustomOriginConfig?.OriginKeepaliveTimeout, 50, 'below the ALB idle timeout (60 s)');
       // The ALB admits the CloudFront origin-facing prefix list on the listener's port only.
       const sg = Object.values(t.findResources('AWS::EC2::SecurityGroupIngress'))
         .map((r) => r.Properties as { SourcePrefixListId?: unknown; FromPort: number; ToPort: number })
@@ -113,6 +120,29 @@ describe('cloudFrontEdgeDoor — edge → router hop follows the router listener
       assert.equal(sg[0]?.ToPort, https ? 443 : 80);
     });
   }
+
+  it("an upstream that isn't an ALB keeps CloudFront's default keep-alive", () => {
+    const stack = new Stack(new App(), 'NotAlb', { env: { account: '111111111111', region: 'us-east-1' } });
+    const input = buildDoorInput({
+      plan,
+      bucket: new Bucket(stack, 'Assets'),
+      staticDir: '.',
+      api: { url: 'https://abc123.execute-api.us-east-1.amazonaws.com/prod/cdk-blocks/api' },
+    });
+    buildFrontDoor(
+      stack,
+      cloudFrontEdgeDoor,
+      { ...input, upstream: { service: 'my-router', url: 'https://r.example.com', originHandle: { domainName: 'r.example.com', protocol: 'https' } } },
+      { wiringCheck: false },
+    );
+    const [dist] = Object.values(Template.fromStack(stack).findResources('AWS::CloudFront::Distribution'));
+    const origins = dist.Properties.DistributionConfig.Origins as Array<{
+      CustomOriginConfig?: { OriginKeepaliveTimeout?: number };
+    }>;
+    const router = origins.find((o) => o.CustomOriginConfig);
+    assert.ok(router?.CustomOriginConfig, 'the upstream is a custom origin');
+    assert.equal(router.CustomOriginConfig.OriginKeepaliveTimeout, undefined);
+  });
 });
 
 describe('cloudFrontEdgeDoor — an HTTPS router at its own domain', () => {

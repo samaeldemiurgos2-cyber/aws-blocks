@@ -800,6 +800,11 @@ Annotations.of(stack).acknowledgeWarning('@aws-cdk-blocks/hosting:PlainHttpFront
     the origin-verify secret in cleartext: the sandbox-only options table
     under [Front doors](#front-doors) gives the production, sandbox and
     `allowPlainHttp` outcomes.
+  - CloudFront keeps an idle connection to the router for up to 50 seconds. If
+    you change the ALB's idle timeout (`idle_timeout.timeout_seconds`, 60
+    seconds by default), keep it above 50: otherwise CloudFront can send a
+    request on a connection the ALB has closed, and that request can fail.
+    Synth doesn't check this.
 - The stacked door's edge has no custom domain and no skew protection.
 
 ### Switching doors on a deployed app
@@ -1257,11 +1262,12 @@ Reservations aren't applied to:
 
 ### The server origin's REST API (`compute.type: 'lambda'`)
 
-CloudFront reaches the SSR Lambda through a regional API Gateway REST API. Its
-`execute-api` URL is public, so the API is locked to the distribution. A Nuxt
-IPX image optimizer gets a REST API of its own with either compute type, so
-with `compute.type: 'web-function'` everything below, including the
-`serverOrigin` settings, applies to that image REST API.
+CloudFront reaches the SSR Lambda through a regional API Gateway REST API, and
+keeps an idle connection to it for up to 60 seconds. Its `execute-api` URL is
+public, so the API is locked to the distribution. A Nuxt IPX image optimizer
+gets a REST API of its own with either compute type, so with `compute.type:
+'web-function'` everything below, including the `serverOrigin` settings,
+applies to that image REST API.
 
 The REST API invokes the server the way it was built:
 

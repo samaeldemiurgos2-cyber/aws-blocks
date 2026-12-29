@@ -170,4 +170,6 @@ export { CLOUDFRONT_ORIGIN_FACING_PREFIX_LIST, ORIGIN_VERIFY_HEADER } from './al
 export { backendBaseUrl } from './apigw_routes.js';
 /** @internal Used by `@aws-cdk-blocks/core` `Hosting` for an in-place build. */
 export { removeUnusedAwsCliLayers } from './aws_cli_layers.js';
+/** @internal Used by `@aws-cdk-blocks/core` for the CloudFront origins it builds. */
+export { ALB_ORIGIN_KEEPALIVE, REST_API_ORIGIN_KEEPALIVE } from './origin_keepalive.js';
 export { coalesceRoutes, routeSpecificity } from '../plan/route-table.js';

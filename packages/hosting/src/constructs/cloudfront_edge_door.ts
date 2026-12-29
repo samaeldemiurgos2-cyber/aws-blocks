@@ -81,6 +81,7 @@ import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from '
 import type { Construct } from 'constructs';
 import { ASSET_BEHAVIOR_OPTIONS, assetsS3Origin, cf, inlineFunction, trimSlashes } from './cf_helpers.js';
 import { customErrorResponses, withServerErrorsNotCached } from './error_responses.js';
+import { ALB_ORIGIN_KEEPALIVE } from './origin_keepalive.js';
 import { type DoorInput, type DoorUpstream, defineFrontDoor, type FrontDoorResult } from './front_door.js';
 import { proxyRulesJs } from './proxy_rules.js';
 import { VIEWER_IP_JS } from './forwarded_headers.js';
@@ -203,12 +204,14 @@ export const cloudFrontEdgeDoor = defineFrontDoor<CloudFrontEdgeDoorInput, Cloud
       ? VpcOrigin.withApplicationLoadBalancer(handle.privateLoadBalancer, {
           protocolPolicy,
           customHeaders,
+          keepaliveTimeout: ALB_ORIGIN_KEEPALIVE,
           // Over HTTPS, the name the router's certificate covers (not the ALB's own).
           ...(https ? { domainName: handle.domainName } : {}),
         })
       : new HttpOrigin(handle.domainName, {
           protocolPolicy,
           customHeaders,
+          ...(router.service === 'alb' ? { keepaliveTimeout: ALB_ORIGIN_KEEPALIVE } : {}),
         });
     // Server routes: the origin's TTLs, clamped to a day (as the SSR cache
     // policy behind the CloudFront door), so a long origin `s-maxage` on a

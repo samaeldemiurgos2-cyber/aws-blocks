@@ -1564,6 +1564,7 @@
             },
             {
               "CustomOriginConfig": {
+                "OriginKeepaliveTimeout": 60,
                 "OriginProtocolPolicy": "https-only",
                 "OriginSSLProtocols": [
                   "TLSv1.2"

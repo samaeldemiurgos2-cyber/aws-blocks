@@ -55,7 +55,10 @@ lists these checks alongside the namespace placement errors and warnings from co
 - On demand, when a namespace is routed to it: a target group on the backend's
   shared internal Application Load Balancer, reached by API Gateway through a
   VPC link and, on the `apiFrontDoor: 'cloudfront'` tier, by the API's
-  CloudFront distribution through a VPC origin.
+  CloudFront distribution through a VPC origin. That distribution keeps an idle
+  connection to the load balancer for up to 50 seconds, so if you change the
+  load balancer's idle timeout (60 seconds by default), keep it above 50. Synth
+  doesn't check this.
 
 ## Container image and boot
 

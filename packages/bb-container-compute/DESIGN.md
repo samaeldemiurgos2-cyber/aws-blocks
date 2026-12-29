@@ -193,7 +193,10 @@ with readiness on port **8081** (503 while draining).
     The prefix list weighs ~55 of the group's 60 rules, which is why the whole
     range is a single rule.
   - The origin's read timeout is 60 s, matching the load balancer's idle timeout:
-    raising one alone doesn't lengthen a call.
+    raising one alone doesn't lengthen a call. CloudFront keeps an idle
+    connection to the load balancer for 50 s, so the load balancer's default
+    idle timeout doesn't close it first. Keep that timeout above 50 s: CloudFront
+    doesn't retry every method on a connection the load balancer closed.
   - A direct call skips the gateway, so its stage throttling and access logs
     don't apply; the distribution's web ACL does (`apiWaf` on the managed
     distribution, `Hosting`'s WAF when Hosting fronts the API). Synth warns when

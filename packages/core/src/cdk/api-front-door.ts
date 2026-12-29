@@ -23,6 +23,7 @@
  * distribution stands down (see `claimApiFrontDoor`).
  */
 
+import { REST_API_ORIGIN_KEEPALIVE } from '@aws-cdk-blocks/hosting/constructs';
 import * as cdk from 'aws-cdk-lib';
 import {
 	type AddBehaviorOptions,
@@ -185,13 +186,24 @@ export interface ApiFrontDoorOwner {
  * gateway. The URL is a CloudFormation token, so host and stage are sliced out
  * in-template via `Fn::Split` rather than in JS — string methods here would
  * operate on the unresolved placeholder text.
+ *
+ * @param options.regional whether the gateway is a `REGIONAL` endpoint (the
+ *   `cloudfront` tier), which gets a longer origin keep-alive
  */
-export function httpOriginFromEndpoint(gatewayUrl: string, customHeaders?: Record<string, string>): IOrigin {
+export function httpOriginFromEndpoint(
+	gatewayUrl: string,
+	options: { customHeaders?: Record<string, string>; regional?: boolean } = {},
+): IOrigin {
+	const { customHeaders, regional } = options;
 	const baseUrl = cdk.Fn.select(0, cdk.Fn.split(BLOCKS_RPC_PREFIX, gatewayUrl));
 	const withoutScheme = cdk.Fn.select(1, cdk.Fn.split('https://', baseUrl));
 	const hostname = cdk.Fn.select(0, cdk.Fn.split('/', withoutScheme));
 	const stage = cdk.Fn.select(1, cdk.Fn.split('/', withoutScheme));
-	return new HttpOrigin(hostname, { originPath: `/${stage}`, ...(customHeaders ? { customHeaders } : {}) });
+	return new HttpOrigin(hostname, {
+		originPath: `/${stage}`,
+		...(regional ? { keepaliveTimeout: REST_API_ORIGIN_KEEPALIVE } : {}),
+		...(customHeaders ? { customHeaders } : {}),
+	});
 }
 
 /**
@@ -351,7 +363,7 @@ class ApiFrontDoorAspect implements cdk.IAspect {
 		// the default behavior.
 		if (!this.gatewayUrl) return;
 
-		const origin = httpOriginFromEndpoint(this.gatewayUrl);
+		const origin = httpOriginFromEndpoint(this.gatewayUrl, { regional: true });
 		// Security headers for the API responses. Use the AWS-managed
 		// `SECURITY_HEADERS` policy (HSTS, X-Content-Type-Options, X-Frame-Options,
 		// X-XSS-Protection, Referrer-Policy): without it the API responses reach the

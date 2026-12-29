@@ -738,10 +738,24 @@ describe('Hosting', () => {
       const behavior = config.CacheBehaviors[direct];
       const origin = config.Origins.find((o: { Id: string }) => o.Id === behavior.TargetOriginId);
       assert.ok(origin.VpcOriginConfig, 'a VPC origin');
+      assert.strictEqual(origin.VpcOriginConfig.OriginKeepaliveTimeout, 50, 'below the load balancer idle timeout (60 s)');
       assert.strictEqual(behavior.FunctionAssociations?.[0]?.EventType, 'viewer-request');
       const vpcOrigins = Object.values(resources).filter((r) => r.Type === 'AWS::CloudFront::VpcOrigin');
       assert.strictEqual(vpcOrigins.length, 1);
       assert.strictEqual(vpcOrigins[0].Properties.VpcOriginEndpointConfig.HTTPPort, 10_123);
+    });
+
+    it('keeps connections to a regional gateway open longer, and to an edge-optimized one at the default', () => {
+      createSpaBuildOutput(tmpDir);
+      const keepalive = (id: string, tier: 'apigateway' | 'cloudfront') => {
+        const stack = new Stack(new App(), id);
+        new Hosting(stack, 'Hosting', { root: tmpDir, api: { ...MOCK_API, _apiFrontDoorTier: tier } });
+        const [dist] = Object.values(Template.fromStack(stack).findResources('AWS::CloudFront::Distribution'));
+        const gateway = dist.Properties.DistributionConfig.Origins.find((o: { CustomOriginConfig?: unknown }) => o.CustomOriginConfig);
+        return gateway.CustomOriginConfig.OriginKeepaliveTimeout;
+      };
+      assert.strictEqual(keepalive('HostingRegionalGateway', 'cloudfront'), 60);
+      assert.strictEqual(keepalive('HostingEdgeGateway', 'apigateway'), undefined);
     });
 
     it('adds no VPC origin or function without container namespaces', () => {

@@ -46,6 +46,7 @@ import * as cdk from 'aws-cdk-lib';
 import type { AddBehaviorOptions, Distribution } from 'aws-cdk-lib/aws-cloudfront';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import { Construct } from 'constructs';
+import type { ApiFrontDoorTier } from './common/index.js';
 import { API_BEHAVIOR_OPTIONS, httpOriginFromEndpoint, publicHostStamp, registerPublicHosts } from './cdk/api-front-door.js';
 import { type ApiDirectRoute, addDirectApiBehaviors } from './cdk/api-direct-routes.js';
 import { registerSharedConfig } from './cdk/config-registry.js';
@@ -239,6 +240,12 @@ export interface BlocksStackApi {
    * @internal Framework-only.
    */
   readonly _apiDirectRoutes?: readonly ApiDirectRoute[];
+  /**
+   * The backend's API front-door tier; on `cloudfront` its gateway is a
+   * `REGIONAL` endpoint. Set by `BlocksStack`/`BlocksBackend`.
+   * @internal Framework-only.
+   */
+  readonly _apiFrontDoorTier?: ApiFrontDoorTier;
 }
 
 /**
@@ -2200,7 +2207,10 @@ export class Hosting extends Construct {
     // `originPath` (see httpOriginFromEndpoint).
     // When the backend has `apiWaf`, mark these requests so its rate rule doesn't
     // count every browser user behind one CloudFront edge as a single client.
-    const apiGatewayOrigin = httpOriginFromEndpoint(apiUrl, api.apiFrontDoorMarker?.());
+    const apiGatewayOrigin = httpOriginFromEndpoint(apiUrl, {
+      customHeaders: api.apiFrontDoorMarker?.(),
+      regional: api._apiFrontDoorTier === 'cloudfront',
+    });
 
     // Attach the same security-headers / CSP policy the distribution's static,
     // SSR and image behaviors carry. Without it the API and auth responses go

@@ -32,7 +32,11 @@ function distributionWith(stack: cdk.Stack, origin: IOrigin): Distribution {
 function soleDistributionConfig(stack: cdk.Stack): {
 	DefaultCacheBehavior: Record<string, unknown>;
 	CacheBehaviors?: Array<{ PathPattern: string; TargetOriginId: string }>;
-	Origins: Array<{ DomainName: unknown; OriginPath: unknown }>;
+	Origins: Array<{
+		DomainName: unknown;
+		OriginPath: unknown;
+		CustomOriginConfig?: { OriginKeepaliveTimeout?: number };
+	}>;
 } {
 	const distributions = Template.fromStack(stack).findResources('AWS::CloudFront::Distribution');
 	assert.strictEqual(Object.keys(distributions).length, 1, 'expected exactly one distribution');
@@ -104,6 +108,7 @@ describe('scheduleApiFrontDoor', () => {
 		assert.strictEqual(config.Origins.length, 1, 'expected a single origin');
 		assert.strictEqual(config.Origins[0].DomainName, 'abc123.execute-api.us-east-1.amazonaws.com');
 		assert.strictEqual(config.Origins[0].OriginPath, '/prod', 'the gateway stage is the OriginPath');
+		assert.strictEqual(config.Origins[0].CustomOriginConfig?.OriginKeepaliveTimeout, 60, 'the gateway is regional');
 	});
 
 	test('cloudfront: attaches the managed SECURITY_HEADERS policy to the default behavior', () => {

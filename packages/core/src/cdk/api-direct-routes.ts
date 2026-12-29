@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { ALB_ORIGIN_KEEPALIVE } from '@aws-cdk-blocks/hosting/constructs';
 import * as cdk from 'aws-cdk-lib';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
@@ -186,6 +187,7 @@ export function addDirectApiBehaviors(
 				httpPort: ingress.port,
 				protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
 				readTimeout: DIRECT_ORIGIN_READ_TIMEOUT,
+				keepaliveTimeout: ALB_ORIGIN_KEEPALIVE,
 			});
 			originsByListener.set(key, origin);
 		}
