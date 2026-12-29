@@ -247,6 +247,8 @@ const CASES: Record<string, Case> = {
     headers: { Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'POST' },
   },
   'preflight on a frontend path': { method: 'OPTIONS', path: '/some/page', headers: { Origin: 'https://evil.example' } },
+  // No Origin: the deployed preflight still names the allowed methods and headers, and grants no origin.
+  'preflight on the RPC path without an origin': { method: 'OPTIONS', path: '/cdk-blocks/api' },
   'raw route with params, repeated query, cookies and status': {
     method: 'GET',
     path: '/users/42?q=a&q=b',
@@ -346,11 +348,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc success without origin": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -377,11 +374,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc refused with a text/plain body": {
     "status": 415,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -425,11 +417,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc success with an unvalidated client user agent": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -442,11 +429,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc sets two cookies, a custom header and a status": {
     "status": 201,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -463,11 +445,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc ctx.response.send overrides the return value": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -480,11 +457,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc method throws a plain error": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -497,11 +469,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc method throws an ApiError": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -514,11 +481,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc method throws a branded blocks error": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -531,11 +493,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc method sets cookies then throws": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -550,11 +507,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc method sets a live cookie then throws": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -567,11 +519,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc unknown namespace": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -584,11 +531,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc non-dispatchable export": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -601,11 +543,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc unknown method": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -618,11 +555,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc Object.prototype method": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -635,11 +567,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc invalid JSON body": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -652,11 +579,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc empty body": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -669,11 +591,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc invalid JSON-RPC request": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -686,11 +603,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc named params": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -703,11 +615,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc per-namespace path": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -720,11 +627,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc per-namespace path that mismatches the body": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -737,11 +639,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc body reaches the handler": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -754,11 +651,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc request headers reach the handler": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -771,11 +663,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc redacts secrets from its log lines": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -788,11 +675,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc url behind a loopback X-Forwarded-Host": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -805,11 +687,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc url ignores a non-loopback X-Forwarded-Host": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -822,11 +699,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc url ignores front-door-stamped headers": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -839,11 +711,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc repeated request header reaches the handler joined": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -856,11 +723,6 @@ const EXPECTED: Record<string, unknown> = {
   "rpc body split inside a multi-byte character": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -890,11 +752,6 @@ const EXPECTED: Record<string, unknown> = {
   "GET on the RPC path": {
     "status": 404,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -904,11 +761,6 @@ const EXPECTED: Record<string, unknown> = {
   "GET on a per-namespace RPC path": {
     "status": 404,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -941,6 +793,17 @@ const EXPECTED: Record<string, unknown> = {
     "cookies": [],
     "body": ""
   },
+  "preflight on the RPC path without an origin": {
+    "status": 200,
+    "headers": {
+      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
+      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
+      "access-control-max-age": "7200",
+      "vary": "Origin"
+    },
+    "cookies": [],
+    "body": ""
+  },
   "raw route with params, repeated query, cookies and status": {
     "status": 201,
     "headers": {
@@ -965,11 +828,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route text body": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "text/plain; charset=utf-8",
       "expires": "0",
@@ -982,11 +840,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route throws": {
     "status": 500,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -999,11 +852,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route sets a cookie then throws": {
     "status": 500,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1018,11 +866,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route sets a content type then throws an ApiError": {
     "status": 418,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "text/plain",
       "expires": "0",
@@ -1035,11 +878,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route POST body": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1052,11 +890,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route url with an unnormalized query": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1069,11 +902,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route url behind a loopback X-Forwarded-Host": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1086,11 +914,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route url ignores a non-loopback X-Forwarded-Host": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1103,11 +926,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route url ignores front-door-stamped headers": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1120,11 +938,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route POST body over the RPC size limit": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1137,11 +950,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route wildcard": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1154,11 +962,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route three-segment POST": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1171,11 +974,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route empty 204": {
     "status": 204,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1188,11 +986,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route out-of-range status": {
     "status": 500,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -1202,11 +995,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route with the wrong method falls through to the frontend": {
     "status": 404,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -1216,11 +1004,6 @@ const EXPECTED: Record<string, unknown> = {
   "unknown path falls through to the frontend": {
     "status": 404,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -1230,11 +1013,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route param with malformed percent-encoding": {
     "status": 400,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -1244,11 +1022,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route wildcard with malformed percent-encoding": {
     "status": 400,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -1258,11 +1031,6 @@ const EXPECTED: Record<string, unknown> = {
   "RPC namespace with malformed percent-encoding": {
     "status": 400,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -1272,11 +1040,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route param with a trailing bare percent": {
     "status": 400,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "content-type": "application/json",
       "vary": "Origin"
     },
@@ -1286,11 +1049,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route param with a non-UTF-8 escape reaches the handler": {
     "status": 201,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1307,11 +1065,6 @@ const EXPECTED: Record<string, unknown> = {
   "raw route param with a truncated UTF-8 escape reaches the handler": {
     "status": 201,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
       "content-type": "application/json",
       "expires": "0",
@@ -1328,11 +1081,6 @@ const EXPECTED: Record<string, unknown> = {
   "runtime config endpoint": {
     "status": 200,
     "headers": {
-      "access-control-allow-credentials": "true",
-      "access-control-allow-headers": "Content-Type, Authorization, x-blocks-user-agent",
-      "access-control-allow-methods": "GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS",
-      "access-control-allow-origin": "http://localhost:<port>",
-      "access-control-max-age": "7200",
       "cache-control": "no-store",
       "content-type": "application/json",
       "vary": "Origin"

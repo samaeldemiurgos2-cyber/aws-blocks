@@ -52,6 +52,13 @@ describe('buildDevCorsHeaders — dev server header set', () => {
     );
   });
 
+  it('sends no Access-Control-Allow-* header without an Origin, like the deployed API', () => {
+    // A request with no Origin is not a CORS request: the deployed handler
+    // (buildCorsHeaders in cors.ts) answers it with Vary: Origin only.
+    assert.deepStrictEqual(buildDevCorsHeaders(''), { Vary: 'Origin' });
+    assert.deepStrictEqual(buildDevCorsHeaders('', { host: '0.0.0.0', port: 3000 }, 'localhost:3000'), { Vary: 'Origin' });
+  });
+
   it('allows the same headers as the Lambda path so a browser client works in both', () => {
     assert.strictEqual(
       buildDevCorsHeaders('http://localhost:3000')['Access-Control-Allow-Headers'],

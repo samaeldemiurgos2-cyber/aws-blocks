@@ -281,24 +281,37 @@ export function resolveDevCorsOrigin(origin: string, bound?: DevServerAddress, r
 }
 
 /**
+ * The headers a preflight answer names the allowed methods and headers with,
+ * the same as the deployed handler's preflight (`dispatch.ts`) sends.
+ */
+export const DEV_PREFLIGHT_HEADERS: Readonly<Record<string, string>> = {
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS',
+  'Access-Control-Allow-Headers': `Content-Type, Authorization, ${CLIENT_USER_AGENT_HEADER}`,
+  'Access-Control-Max-Age': CORS_MAX_AGE,
+};
+
+/**
  * Build the CORS response headers the dev server sets on every request.
  *
  * Mirrors the Lambda path's cache posture — same {@link CORS_MAX_AGE} and the
  * same `Vary: Origin` — so the reflected `Access-Control-Allow-Origin` can't be
  * served across origins by a shared cache, and so the two sites can't drift.
+ *
+ * A request without an `Origin` is not a CORS request, so it gets `Vary: Origin`
+ * only, as from the deployed API (`buildCorsHeaders` in `cors.ts`); a preflight
+ * adds {@link DEV_PREFLIGHT_HEADERS} whatever its origin.
  */
 export function buildDevCorsHeaders(
   requestOrigin: string,
   bound?: DevServerAddress,
   requestHost?: string,
 ): Record<string, string> {
+  if (!requestOrigin) return { 'Vary': 'Origin' };
   return {
     'Access-Control-Allow-Origin': resolveDevCorsOrigin(requestOrigin, bound, requestHost),
     'Vary': 'Origin',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, PATCH, HEAD, OPTIONS',
-    'Access-Control-Allow-Headers': `Content-Type, Authorization, ${CLIENT_USER_AGENT_HEADER}`,
+    ...DEV_PREFLIGHT_HEADERS,
     'Access-Control-Allow-Credentials': 'true',
-    'Access-Control-Max-Age': CORS_MAX_AGE,
   };
 }
 
@@ -1459,6 +1472,7 @@ export async function startDevServer(options: DevServerOptions) {
     }
 
     if (method === 'OPTIONS') {
+      for (const [name, value] of Object.entries(DEV_PREFLIGHT_HEADERS)) res.setHeader(name, value);
       res.writeHead(200);
       res.end();
       return;

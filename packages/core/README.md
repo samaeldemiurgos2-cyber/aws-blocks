@@ -864,7 +864,7 @@ With the sandbox preset, the localhost pattern from `defaults.allowedOrigins` is
 
 ### Local development (`npm run dev`)
 
-The dev server automatically allows `localhost` / `127.0.0.1` origins. No configuration needed.
+The dev server automatically allows `localhost` / `127.0.0.1` origins. No configuration needed. Like the deployed API, it sends no `Access-Control-Allow-*` headers on a request without an `Origin` header (a same-origin `GET`, `curl`, a server-side call), only `Vary: Origin`; a preflight always lists the allowed methods and headers.
 
 ### Sandbox deployments
 
