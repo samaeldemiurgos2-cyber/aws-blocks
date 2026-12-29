@@ -642,6 +642,9 @@ export class CdnConstruct extends Construct {
       // every path.
       const integration = new LambdaIntegration(ssrFn, {
         proxy: true,
+        // One invoke permission for this API, not two per method: the two routes
+        // below already cover every method and path.
+        scopePermissionToMethod: false,
         ...(props.serverStreaming !== false ? { responseTransferMode: ResponseTransferMode.STREAM } : {}),
       });
       // Wire root + {proxy+} manually. CDK's addProxy({ anyMethod: true })
@@ -713,7 +716,7 @@ export class CdnConstruct extends Construct {
         rotation,
       ).value;
       const ipxApi = createOriginRestApi('ImageRestApi', ipxVerify);
-      const ipxIntegration = new LambdaIntegration(ipxFn, { proxy: true });
+      const ipxIntegration = new LambdaIntegration(ipxFn, { proxy: true, scopePermissionToMethod: false });
       // e.g. baseURL '/_ipx' → resource path segments ['_ipx'] + '{proxy+}'.
       const segments = ipxBaseUrl.split('/').filter(Boolean);
       const addIpxRoutes = (api: RestApi): void => {

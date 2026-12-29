@@ -152,6 +152,20 @@ export function coverBlocksRoot(root: Construct): void {
 }
 
 /**
+ * The stacks that hold the scopes covered for `root`: its own, and the ones
+ * `Hosting` added to or created.
+ */
+export function coveredStacks(root: Construct): ReadonlySet<cdk.Stack> {
+	return new Set([cdk.Stack.of(root), ...coverageOf(root).lateStacks]);
+}
+
+/** Whether `node` is in `root`'s subtree or in another scope covered for it. */
+export function isCoveredByRoot(root: Construct, node: IConstruct): boolean {
+	const { scopes } = coverageOf(root);
+	return node.node.scopes.some((scope) => scope === root || scopes.has(scope));
+}
+
+/**
  * Register `visitor` for every IAM role CDK Blocks creates for `root` — including
  * roles added after this call and the prepare-time ones. Visitors run at synth,
  * in registration order.

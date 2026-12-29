@@ -53,6 +53,7 @@ import { registerSharedConfig } from './cdk/config-registry.js';
 import { resolveAppIdentity, tagAppResources } from './cdk/app-identity.js';
 import { isSandboxContext } from './cdk/stack-metadata.js';
 import { coverHosting, snapshotForHosting } from './cdk/blocks-roles.js';
+import { orderLambdaPermissions } from './cdk/lambda-permission-order.js';
 import { findBackendRoot, getBlocksRoot, isBlocksBackendRoot } from './cdk/root-registry.js';
 import { BLOCKS_SANDBOX_SERVED_DIR, BLOCKS_BUILD_ID_CONFIG_KEY } from './common/constants.js';
 import { BLOCKS_AUTH_PREFIX, BLOCKS_RPC_PREFIX, LEGACY_BLOCKS_NAMESPACE } from './constants.js';
@@ -2042,6 +2043,7 @@ export class Hosting extends Construct {
     // duplicate aws-cdk-lib copies (hosting's vs core's).
     const edgeFunctions = [...hosting.computeFunctions.values()].filter((fn) => 'edgeArn' in fn);
     const helperStacks = coverHosting(this, boundaryOwner, childrenBefore, edgeFunctions);
+    if (!boundaryOwner) orderLambdaPermissions(this);
     // On a shared app platform, Hosting's resources — here and in the separate
     // us-east-1 stacks — are the app's own: tag them `app=<id>` like the backend's,
     // so the platform's tag-scoped execution policy and boundary see them as its.

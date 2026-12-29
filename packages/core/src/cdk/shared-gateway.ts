@@ -125,9 +125,9 @@ export interface SharedGateway {
  * exactly that path, so the literal resource has no `{proxy+}` subtree.
  * `{namespace}` is a literal path segment, validated against API Gateway's
  * path-part characters, not an API Gateway `{param}`; ANY covers POST plus the
- * OPTIONS preflight. Each such function gets a single API-scoped invoke
- * permission however many namespaces it hosts, so its 20 KB resource policy
- * doesn't grow with the namespace count.
+ * OPTIONS preflight. Each function gets a single API-scoped invoke
+ * permission however many routes or namespaces reach it, so its 20 KB resource
+ * policy doesn't grow with their count.
  *
  * CORS is not configured on the gateway: OPTIONS reaches the Lambda, which
  * reflects allowed origins from `CORS_ALLOWED_ORIGINS`.
@@ -200,7 +200,14 @@ export function createSharedGateway(scope: Construct, props: SharedGatewayProps)
 		restApi.deploymentStage.node.addDependency(apiGatewayAccount);
 	}
 
+	// API-scoped invoke permission: one Lambda::Permission per function for this
+	// API, instead of CDK's default two per method (stage + test-invoke), so the
+	// function's resource policy stays flat however many routes reach it. The
+	// catch-alls already send every method and path of the stage to this function.
+	// The permission also covers every other stage of this API, and those don't
+	// get this stage's throttling, access logs or web ACL.
 	const defaultIntegration = new apigateway.LambdaIntegration(defaultHandler, {
+		scopePermissionToMethod: false,
 		timeout: cdk.Duration.seconds(API_GATEWAY_INTEGRATION_TIMEOUT_SECONDS),
 	});
 
@@ -276,10 +283,8 @@ export function createSharedGateway(scope: Construct, props: SharedGatewayProps)
 			continue;
 		}
 		// One integration per compute, reused across all of its namespace resources.
-		// API-scoped invoke permission: one Lambda::Permission per function for this
-		// API, instead of CDK's default two per method (stage + test-invoke), so the
-		// function's resource policy stays flat however many namespaces it hosts.
-		// Safe because the only routes integrating this function are the ones below.
+		// API-scoped invoke permission, as above. Safe because the only routes
+		// integrating this function are the ones below.
 		const integration = new apigateway.LambdaIntegration(ingress.fn, {
 			scopePermissionToMethod: false,
 			timeout: cdk.Duration.seconds(API_GATEWAY_INTEGRATION_TIMEOUT_SECONDS),

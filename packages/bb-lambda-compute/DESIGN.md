@@ -51,8 +51,11 @@ returns `fn`, and the stack-level **shared REST API** (built by core in
     function. A **non-default** `LambdaCompute` that hosts namespaces gets its
     own integration plus a literal `/cdk-blocks/api/{namespace}` (ANY) resource
     for each namespace it hosts, keyed by the namespace's **export** name (what
-    the client calls), and a single API-scoped invoke permission however many
-    namespaces that is; a compute hosting no namespace gets no resource.
+    the client calls); a compute hosting no namespace gets no resource.
+  - **Invoke permissions** — each function gets one API-scoped permission,
+    however many methods or namespaces reach it. Core chains the permissions of
+    one function with `DependsOn` (`lambda-permission-order.ts`), because Lambda
+    rejects parallel changes to one function's policy with a 409.
   - **Throttling** — the stage's method throttle comes from `defaults.throttling`
     (sandbox 200/400, production 1000/2000).
   - **Access logging** — when `defaults.accessLogging` is true (opt-in; off in

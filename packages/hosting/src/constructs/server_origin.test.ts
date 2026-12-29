@@ -226,6 +226,40 @@ void describe('server origin lock-down', () => {
     });
   });
 
+  void it('gives the image function one invoke permission, for the image API only', () => {
+    const { resources } = synth({ ipx: true });
+    const imageFn = logicalId(resources, 'AWS::Lambda::Function', 'ImageFn');
+    const permissions = Object.values(resources).filter(
+      (r) => r.Type === 'AWS::Lambda::Permission' && JSON.stringify(r.Properties?.FunctionName).includes(imageFn),
+    );
+    assert.deepStrictEqual(
+      permissions.map((p) => p.Properties),
+      [
+        {
+          Action: 'lambda:InvokeFunction',
+          FunctionName: { 'Fn::GetAtt': [imageFn, 'Arn'] },
+          Principal: 'apigateway.amazonaws.com',
+          SourceArn: {
+            'Fn::Join': [
+              '',
+              [
+                'arn:',
+                { Ref: 'AWS::Partition' },
+                ':execute-api:',
+                { Ref: 'AWS::Region' },
+                ':',
+                { Ref: 'AWS::AccountId' },
+                ':',
+                { Ref: logicalId(resources, 'AWS::ApiGateway::RestApi', 'ImageRestApi') },
+                '/*/*/*',
+              ],
+            ],
+          },
+        },
+      ],
+    );
+  });
+
   void describe('stage access logging', () => {
     void it('is off by default (no account-level CloudWatch role is provisioned)', () => {
       const { template } = synth();

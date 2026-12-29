@@ -338,14 +338,14 @@ describe('createSharedGateway — multi-compute fan-out', () => {
 	});
 
 	test('gives each routed function one API-scoped invoke permission, however many namespaces it hosts', () => {
-		const { stack, defaultCompute, ordersCompute, ordersFnId } = fanOut('FanOutPermission');
+		const { stack, defaultCompute, ordersCompute, defaultFnId, ordersFnId } = fanOut('FanOutPermission');
 		const backendModule = {
 			orders: namespaceOn(stack, ordersCompute, 'orders'),
 			invoices: namespaceOn(stack, ordersCompute, 'invoices'),
 			refunds: namespaceOn(stack, ordersCompute, 'refunds'),
 		};
 
-		createSharedGateway(stack, {
+		const { restApi } = createSharedGateway(stack, {
 			namespaceRoutes: resolveNamespaceRoutes(backendModule, defaultCompute, getComputes(stack)),
 			defaultCompute,
 			defaults: BlocksPresets.production,
@@ -353,16 +353,42 @@ describe('createSharedGateway — multi-compute fan-out', () => {
 
 		// CDK's default is two statements (stage + test-invoke) per method, which would
 		// grow the function's 20 KB resource policy with every namespace.
-		const ordersPermissions = Object.values(Template.fromStack(stack).findResources('AWS::Lambda::Permission')).filter(
-			(p) => JSON.stringify(p.Properties.FunctionName).includes(ordersFnId),
-		);
-		assert.strictEqual(ordersPermissions.length, 1, 'one API-scoped permission, not one per method');
+		const permissions = Object.values(Template.fromStack(stack).findResources('AWS::Lambda::Permission'));
+		const apiId = stack.getLogicalId(restApi.node.defaultChild as cdk.CfnElement);
+		for (const fnId of [defaultFnId, ordersFnId]) {
+			assert.deepStrictEqual(
+				permissions.map((p) => p.Properties).filter((p) => JSON.stringify(p.FunctionName).includes(fnId)),
+				[
+					{
+						Action: 'lambda:InvokeFunction',
+						FunctionName: { 'Fn::GetAtt': [fnId, 'Arn'] },
+						Principal: 'apigateway.amazonaws.com',
+						SourceArn: {
+							'Fn::Join': [
+								'',
+								[
+									'arn:',
+									{ Ref: 'AWS::Partition' },
+									':execute-api:',
+									{ Ref: 'AWS::Region' },
+									':',
+									{ Ref: 'AWS::AccountId' },
+									':',
+									{ Ref: apiId },
+									'/*/*/*',
+								],
+							],
+						},
+					},
+				],
+				'one permission, for this API only, not one per method',
+			);
+		}
 		// …and all three namespaces are still routed to that function.
-		const fnIds = [stack.getLogicalId(defaultCompute.fn.node.defaultChild as cdk.CfnElement), ordersFnId];
+		const fnIds = [defaultFnId, ordersFnId];
 		for (const name of ['orders', 'invoices', 'refunds']) {
 			assert.strictEqual(methodTargetFnId(stack, `/cdk-blocks/api/${name}`, 'ANY', fnIds), ordersFnId, name);
 		}
-		assert.match(JSON.stringify(ordersPermissions[0].Properties.SourceArn), /\/\*\/\*\/\*/);
 	});
 
 	test('a compute hosting no namespace contributes no resources', () => {

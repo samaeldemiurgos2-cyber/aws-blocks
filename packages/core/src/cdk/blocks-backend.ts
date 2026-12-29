@@ -36,6 +36,7 @@ import {
 	recordFrameworkChildren,
 	snapshotChildren,
 } from './blocks-roles.js';
+import { orderLambdaPermissions } from './lambda-permission-order.js';
 import { applyBlocksPermissionsBoundary, warnOnMixedBoundaries } from './permissions-boundary.js';
 import { enableRolePolicyPacking } from './role-policy-packing.js';
 import { addServicePrincipalTrustCheck } from './service-principal-trust.js';
@@ -296,6 +297,7 @@ export function setupBlocksInfra(scope: Construct, props: BlocksBackendProps, id
 	// The same set is checked for service-principal trusts that carry no
 	// aws:SourceAccount / aws:SourceArn condition (Lambda execution roles excepted).
 	coverBlocksRoot(scope);
+	orderLambdaPermissions(scope);
 	applyBlocksPermissionsBoundary(scope);
 	addServicePrincipalTrustCheck(scope);
 	// Opt-in app identity on a shared app platform (`defaults.appIdentity`): the `app`
