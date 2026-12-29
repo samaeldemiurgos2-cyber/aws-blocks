@@ -33,6 +33,13 @@ describe('addPurposeTag', () => {
 		assert.match(out, /\ncdk\.Tags\.of\(blocksStack\)\.add\('blocks:purpose', 'e2e-windows'\);\n$/);
 	});
 
+	it('also tags a stack export without a type annotation', () => {
+		const file = tmpFile('index.cdk.ts');
+		writeFileSync(file, "import * as cdk from 'aws-cdk-lib';\nexport const blocksStack = {};\n");
+		addPurposeTag(file, 'e2e-windows');
+		assert.match(readFileSync(file, 'utf-8'), /cdk\.Tags\.of\(blocksStack\)\.add\(/);
+	});
+
 	it('throws when the entry does not export blocksStack', () => {
 		const file = tmpFile('index.cdk.ts');
 		writeFileSync(file, "import * as cdk from 'aws-cdk-lib';\nconst stack = 1;\n");

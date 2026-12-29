@@ -15,7 +15,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
  * Create the CDK Blocks backend on the given CDK stack.
  * Called from amplify/blocks.ts with the stack Amplify provides.
  */
-export async function createBlocksBackend(stack: Stack, sandboxMode: boolean) {
+export async function createBlocksBackend(stack: Stack, sandboxMode: boolean): Promise<BlocksBackend> {
   // Propagate sandbox mode via CDK context so Building Blocks (e.g. Database)
   // can detect it and disable deletion protection / set DESTROY removal policy.
   if (sandboxMode) {

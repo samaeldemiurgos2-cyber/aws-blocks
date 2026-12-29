@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 export const WINDOWS_E2E_PURPOSE = 'e2e-windows';
 
 const CDK_IMPORT = /^import \* as cdk from 'aws-cdk-lib';$/m;
-const STACK_EXPORT = /^export const blocksStack = /m;
+const STACK_EXPORT = /^export const blocksStack(?:: BlocksStack)? = /m;
 
 /**
  * Append `cdk.Tags.of(blocksStack).add('blocks:purpose', purpose)` to a

@@ -173,7 +173,7 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
   // Paths are scoped to the signed-in user, so one user can't read or
   // overwrite another user's files, and only the content types in
   // ALLOWED_UPLOAD_TYPES get an upload handle.
-  async getUploadSlot(path: string, contentType: string) {
+  async getUploadSlot(path: string, contentType: string): ReturnType<FileBucket['createUploadHandle']> {
     const user = await auth.requireAuth(context);
     if (!ALLOWED_UPLOAD_TYPES.has(contentType)) {
       throw new ApiError(`Unsupported content type: ${contentType}`, 400, { name: 'UnsupportedContentTypeException' });
@@ -181,7 +181,7 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
     return files.createUploadHandle(userPath(user.username, path), { contentType });
   },
 
-  async getFileHandle(path: string) {
+  async getFileHandle(path: string): ReturnType<FileBucket['getFileHandle']> {
     const user = await auth.requireAuth(context);
     return files.getFileHandle(userPath(user.username, path));
   },
