@@ -8,7 +8,7 @@ import { join, dirname, basename, resolve, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execSync, type ExecSyncOptions } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { minimatch } from 'minimatch';
 import { trackCommand } from './telemetry.js';
 import {
@@ -369,13 +369,15 @@ function pnpmWorkspaceTarget(appDir: string, nearest: { root: string; yaml: stri
 }
 
 /** How the app installs: its package manager, and the folder the install runs in. */
-interface InstallTarget {
-  packageManager: PackageManager;
+type InstallTarget = {
   /** The app's folder, or the workspace root that lists it: workspaces link only from there. */
   root: string;
+} & ({
+  packageManager: 'pnpm';
   /** pnpm only: the app's `cdk-blocks/` folder relative to `root`, which `pnpm-workspace.yaml` there lists. */
-  pnpmMember?: string;
-}
+  pnpmMember: string;
+  backendName: string;
+} | { packageManager: Exclude<PackageManager, 'pnpm'> });
 
 /**
  * The app's {@link InstallTarget}, decided before anything is written. The package manager comes from
@@ -394,23 +396,25 @@ async function resolveInstallTarget(appDir: string): Promise<InstallTarget> {
   const packageManager = await detectPackageManager([appDir, ...roots]);
   if (packageManager === 'pnpm') {
     const { root, member } = pnpmWorkspaceTarget(appDir, nearestPnpm);
-    return { packageManager, root, pnpmMember: member };
+    // Use the member path to distinguish even apps with the same directory name.
+    const label = basename(appDir).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 40);
+    const suffix = createHash('sha256').update(member).digest('hex').slice(0, 12);
+    return { packageManager, root, pnpmMember: member, backendName: `cdk-blocks-${label || 'app'}-${suffix}` };
   }
   return { packageManager, root: enclosingWorkspaceRoot(appDir, packageJsonRoot) ?? appDir };
 }
 
 /**
- * The app's dependency on its `cdk-blocks/` workspace package, for pnpm: pnpm links a workspace
- * package into the app's `node_modules` only when the app depends on it, which the frontend's
- * `import ... from 'cdk-blocks'` needs. npm, Yarn Classic and Bun link every workspace at the root.
+ * Alias the app's own, uniquely named backend as `cdk-blocks`. Unlike a relative workspace
+ * dependency, a named alias is also included in pnpm 9 and 10's filter graph.
  */
-function pnpmWorkspaceDependency(packageManager: PackageManager): Record<string, string> {
-  return packageManager === 'pnpm' ? { 'cdk-blocks': 'workspace:*' } : {};
+function pnpmWorkspaceDependency(install: InstallTarget): Record<string, string> {
+  return install.packageManager === 'pnpm' ? { 'cdk-blocks': `workspace:${install.backendName}@*` } : {};
 }
 
 /** The `MODIFY` lines of the change summary for the files that make `cdk-blocks/` a workspace package. */
 function printPackageJsonChanges(appDir: string, install: InstallTarget): void {
-  if (!install.pnpmMember) {
+  if (install.packageManager !== 'pnpm') {
     console.log('  MODIFY  package.json          (adds workspace, deps, scripts)');
     return;
   }
@@ -419,9 +423,13 @@ function printPackageJsonChanges(appDir: string, install: InstallTarget): void {
   console.log(`  MODIFY  ${file.padEnd(20)}  (lists ${install.pnpmMember}; created if missing)`);
 }
 
-/** Lists the app's `cdk-blocks/` folder in the pnpm workspace file, which pnpm reads instead of `package.json#workspaces`. */
+/** Names the generated backend and lists its folder in `pnpm-workspace.yaml`. */
 async function linkPnpmWorkspace(appDir: string, install: InstallTarget): Promise<void> {
-  if (!install.pnpmMember) return;
+  if (install.packageManager !== 'pnpm') return;
+  const manifest = join(appDir, 'cdk-blocks', 'package.json');
+  const pkg = JSON.parse(await readFile(manifest, 'utf-8'));
+  pkg.name = install.backendName;
+  await writeFile(manifest, `${JSON.stringify(pkg, null, 2)}\n`);
   const edit = await ensurePnpmWorkspaceMember(install.root, install.pnpmMember);
   const file = install.root === appDir ? 'pnpm-workspace.yaml' : join(install.root, 'pnpm-workspace.yaml');
   if (edit === 'create') console.log(`  ✓ Created ${file} (lists ${install.pnpmMember})`);
@@ -584,7 +592,7 @@ async function addBlocksWorkspace(targetDir: string, options: {
 }): Promise<Record<string, string>> {
   const { scripts, blocksConfig, gitignoreEntries, skipInstall, install } = options;
   const { packageManager } = install;
-  const deps = { ...options.deps, ...pnpmWorkspaceDependency(packageManager) };
+  const deps = { ...options.deps, ...pnpmWorkspaceDependency(install) };
   const devDeps = { ...options.devDeps };
 
   // From the published CLI, resolve `@aws-cdk-blocks/*` placeholders before any
@@ -967,7 +975,7 @@ async function createFreshProject(targetDir: string, templateName: string, skipI
     stampBlocksVersions(pkg.dependencies, stampedVersions);
     stampBlocksVersions(pkg.devDependencies, stampedVersions);
   }
-  pkg.dependencies = { ...pkg.dependencies, ...pnpmWorkspaceDependency(packageManager) };
+  pkg.dependencies = { ...pkg.dependencies, ...pnpmWorkspaceDependency(install) };
   
   await writeFile(pkgPath, JSON.stringify(pkg, null, 2));
   
