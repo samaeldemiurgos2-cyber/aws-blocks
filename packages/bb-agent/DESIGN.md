@@ -21,7 +21,7 @@ managed) — not the shared AWS CDK Blocks request handler — and streams chunk
 | **AgentCore Runtime** | Hosts the streaming loop (co-bundled backend + `serve()`) | Always (AWS) |
 
 ```
-stream()/resume() → InvokeAgentRuntime (returns immediately)
+stream()/resume() → InvokeAgentRuntime (returns once the runtime acknowledges the turn)
                 ↓
      AgentCore Runtime container (agentcore-entry.ts): starts the turn as a BACKGROUND
      async task and returns an ack immediately
@@ -39,6 +39,24 @@ reports `HealthyBusy` while a background task is in flight, so AgentCore keeps t
 completes. The browser subscribes to the Realtime channel by `channelId` and receives chunks as the
 loop runs, so a turn is bounded by the AgentCore session (8h), not by the request handler's
 per-invocation limit or API Gateway's ~29s cap.
+
+**Waiting for the acknowledgement (AWS only).** The runtime can start a turn before its acknowledgement
+arrives, and it does not deduplicate turns by `dispatchId`, so sending a turn again can run it twice.
+`dispatchTurn` (`agent.aws.ts`) therefore does two things:
+
+- **It resends only after a throttle.** AWS documents a `ThrottlingException` (HTTP 429) as a denied
+  request, so that turn did not start. The `retryOnlyThrottles` middleware sits inside the SDK's retry
+  loop (`finalizeRequest` step, low priority) and sees the failure of each attempt. It passes a throttle
+  on, which the SDK retries as usual, and wraps any other failure in an error the SDK does not retry.
+  `dispatchTurn` unwraps it.
+- **It waits at most 150 seconds for the answer.** AgentCore gives a new session 120 seconds to initialize
+  and then answers with an error of its own. The limit is above that, so that error can arrive first; the
+  extra 30 seconds are a margin, not a measurement. The time the SDK needs to get credentials is not
+  covered.
+
+When the time is over, the request gets no answer, or the answer is a 408 or 5xx, the turn may or may not
+be running. The call then throws `StreamFailed` with a message that says the outcome is unknown. Any other
+answer is thrown as the AWS SDK error.
 
 **Compute model.** All AgentCore provisioning is kept self-contained in `AgentCoreRuntime`
 (`agentcore-runtime.cdk.ts`) — the co-bundle, the `Runtime`, the shared role's AgentCore trust +

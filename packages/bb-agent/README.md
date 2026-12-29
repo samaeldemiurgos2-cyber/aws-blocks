@@ -121,7 +121,7 @@ import { AgentErrors, isBlocksError } from 'aws-cdk-blocks';
 | `AgentErrors.PersistenceRequired` | `PersistenceRequiredException` | `createConversationId()`, `listConversations()`, `getConversation()` or `deleteConversation()` is called on an `inferenceOnly` agent, or `stream()` or `resume()` is called without `options.userId` on an agent with persistence. |
 | `AgentErrors.InvalidModelConfig` | `InvalidModelConfigException` | The model, agent or tool configuration is invalid. See the cases under this table. |
 | `AgentErrors.ModelUnavailable` | `ModelUnavailableException` | All model candidates failed health checks, or Bedrock refused to invoke the model for an account-level reason (see [Bedrock model access](./MODELS.md#bedrock-model-access)). The message says what to do; check logs for details. |
-| `AgentErrors.StreamFailed` | `StreamFailedException` | Agent encountered an error during execution. The `error` chunk, the persisted `metadata.error`, and this error's message carry a branded Building Block error's message, or `Internal error` for any other failure (e.g. a Bedrock or AWS SDK error); the original error is logged server-side. |
+| `AgentErrors.StreamFailed` | `StreamFailedException` | Agent encountered an error during execution. The `error` chunk, the persisted `metadata.error`, and this error's message carry a branded Building Block error's message, or `Internal error` for any other failure (e.g. a Bedrock or AWS SDK error); the original error is logged server-side. Also thrown by `stream()` and `resume()` on AWS when the runtime doesn't acknowledge the turn. See [Turns without an acknowledgement](#turns-without-an-acknowledgement). |
 | `AgentErrors.InterruptRequired` | `InterruptRequiredException` | Agent paused for approval: `complete()` rejects with an `InterruptError`, whose `interrupts` property lists the pending interrupts. Also thrown by `resume()` with an empty `responses` array or without `options.conversationId`. |
 | `AgentErrors.BrowserNotSupported` | `BrowserNotSupportedException` | Agent instantiated in the browser (server-side only). |
 | `AgentErrors.ConversationNotFound` | `ConversationNotFoundException` | `stream()`/`resume()` with a `conversationId` the `userId` doesn't own (or that was never created). See [Authorization](#authorization). |
@@ -149,6 +149,16 @@ A `bedrock` model without a `modelId` and a model with an unknown `provider` fai
 - On an `inferenceOnly` agent with `sessionScope: 'shared'`: `stream()` with a `conversationId` that isn't 1 to 256 characters of lowercase letters, digits, `-` and `_`. That mode uses the `conversationId` itself as the session id, and those are the characters and the length a session id may have on AWS. Checked before the turn is dispatched, locally and on AWS alike.
 - `stream()`, `resume()` or `getChannel()` is called with a `userId` that can't be encoded into a channel key (an unpaired surrogate), or with a `channelId` and `userId` that don't form a valid Realtime channel name (an empty, `.` or `..` segment, or a leading or trailing `/`).
 - `chat.subscribe()` of `createChat` is called without a `channelId` before a conversation exists.
+
+### Turns without an acknowledgement
+
+On AWS, `stream()` and `resume()` wait up to 150 seconds for the AgentCore Runtime to acknowledge the turn. They throw `AgentErrors.StreamFailed` when that time is over, when the request fails first, for example because the connection is lost, or when AgentCore answers with HTTP 408 or 5xx. The outcome is unknown: the turn may already be running, so sending it again can run it twice. An `AsyncJob` handler that lets this error escape is retried like any other failed job, so catch it there if a second run would do harm.
+
+The limit covers the wait for the runtime's answer to the request. It doesn't end a call that is still waiting for the AWS SDK to get credentials.
+
+An API request ends before this limit, after about 28 seconds, and its outcome is just as unknown.
+
+Only throttled requests (`ThrottlingException`) are sent again automatically. If those retries run out, `stream()` and `resume()` throw that error. Other errors AgentCore answers with, such as `AccessDeniedException` or `RetryableConflictException`, are thrown at once as the AWS SDK error. A server-side `catch` sees the AWS name of these errors; over the RPC wire they reach the client as a `500` without a name.
 
 ## Authorization
 

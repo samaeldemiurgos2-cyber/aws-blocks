@@ -6,11 +6,11 @@ import { getConfig, getSdkIdentifiers, installClientUserAgent } from '@aws-cdk-b
 import type { ScopeParent } from '@aws-cdk-blocks/core';
 import type { FileBucket } from '@aws-cdk-blocks/bb-file-bucket';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
-import { BedrockAgentCoreClient, InvokeAgentRuntimeCommand } from '@aws-sdk/client-bedrock-agentcore';
+import { BedrockAgentCoreClient, BedrockAgentCoreServiceException, InvokeAgentRuntimeCommand } from '@aws-sdk/client-bedrock-agentcore';
 import type { SnapshotStorage } from '@strands-agents/sdk';
 import { S3Storage } from '@strands-agents/sdk/session/s3-storage';
 import type { S3StorageConfig } from '@strands-agents/sdk/session/s3-storage';
-import { AgentBase, type AgentTurnPayload } from './agent.js';
+import { AgentBase, errorCauseShape, type AgentTurnPayload } from './agent.js';
 import { AgentErrors, blocksAgentError } from './errors.js';
 import type { AgentConfig, DefaultToolContext } from './types.js';
 import { BedrockModels } from './models.js';
@@ -85,6 +85,52 @@ export function createDeployedSnapshotStorage(
 	return new S3StorageImpl({ bucket: getSdkIdentifiers(bucket).bucketName, region: process.env.AWS_REGION });
 }
 
+/**
+ * How long `dispatchTurn` waits for the runtime's answer to the request.
+ *
+ * It does not bound the time the SDK needs to get credentials: the SDK checks the abort signal only after
+ * that, and then does not send the request.
+ *
+ * It has to exceed the 120 seconds AgentCore gives a new session to initialize, after which the service
+ * answers with an error of its own:
+ * https://repost.aws/knowledge-center/bedrock-troubleshoot-runtime
+ */
+const ACK_TIMEOUT_MS = 150_000;
+
+/** The failure of a turn that must not be sent again, in a shape the SDK's retry does not recognize. */
+class SentOnce extends Error {
+	/** The SDK corrects its clock from this response. Without a `$metadata` it does not also retry. */
+	readonly $response?: BedrockAgentCoreServiceException['$response'];
+
+	constructor(readonly failure: unknown) {
+		super('The turn is not sent again');
+		if (failure instanceof BedrockAgentCoreServiceException) this.$response = failure.$response;
+	}
+}
+
+/**
+ * Let the SDK send a turn again only after a throttle, which AWS documents as a denied request. After any
+ * other failure the runtime may already have the turn, and it does not deduplicate turns:
+ * https://docs.aws.amazon.com/bedrock-agentcore/latest/APIReference/API_InvokeAgentRuntime.html
+ */
+function retryOnlyThrottles(client: BedrockAgentCoreClient): void {
+	client.middlewareStack.add(
+		(next) => async (args) => {
+			try {
+				return await next(args);
+			} catch (error) {
+				const throttled =
+					error instanceof BedrockAgentCoreServiceException &&
+					error.$metadata.httpStatusCode === 429 &&
+					error.name === 'ThrottlingException';
+				throw throttled ? error : new SentOnce(error);
+			}
+		},
+		// Low priority puts it inside the SDK's retry loop, so it sees the failure of each attempt.
+		{ name: 'retryOnlyThrottles', step: 'finalizeRequest', priority: 'low' },
+	);
+}
+
 export class Agent<TContext = DefaultToolContext> extends AgentBase<TContext> {
 	private _agentCore?: BedrockAgentCoreClient;
 
@@ -118,6 +164,7 @@ export class Agent<TContext = DefaultToolContext> extends AgentBase<TContext> {
 				customUserAgent: this.buildUserAgentChain(),
 			});
 			installClientUserAgent(this._agentCore);
+			retryOnlyThrottles(this._agentCore);
 		}
 		const body = {
 			prompt: payload.message,
@@ -128,14 +175,38 @@ export class Agent<TContext = DefaultToolContext> extends AgentBase<TContext> {
 			context: payload.context,
 			dispatchId: payload.dispatchId,
 		};
-		await this._agentCore.send(
-			new InvokeAgentRuntimeCommand({
-				agentRuntimeArn: runtimeArn,
-				runtimeSessionId: runtimeSessionIdFor(payload, payload.conversationId ? this.sessionIdFor(payload.conversationId, payload.userId) : undefined),
-				contentType: 'application/json',
-				accept: 'application/json',
-				payload: new TextEncoder().encode(JSON.stringify(body)),
-			}),
-		);
+		const ackTimeout = new AbortController();
+		const timer = setTimeout(() => ackTimeout.abort(), ACK_TIMEOUT_MS);
+		try {
+			await this._agentCore.send(
+				new InvokeAgentRuntimeCommand({
+					agentRuntimeArn: runtimeArn,
+					runtimeSessionId: runtimeSessionIdFor(payload, payload.conversationId ? this.sessionIdFor(payload.conversationId, payload.userId) : undefined),
+					contentType: 'application/json',
+					accept: 'application/json',
+					payload: new TextEncoder().encode(JSON.stringify(body)),
+				}),
+				{ abortSignal: ackTimeout.signal },
+			);
+		} catch (error) {
+			const timedOut = ackTimeout.signal.aborted;
+			if (!timedOut && !(error instanceof SentOnce)) throw error;
+			const failure = error instanceof SentOnce ? error.failure : error;
+			const status = failure instanceof BedrockAgentCoreServiceException ? failure.$metadata.httpStatusCode : undefined;
+			if (!timedOut && status !== undefined && status < 500 && status !== 408) throw failure;
+			this.log.warn('AgentCore did not acknowledge the turn', {
+				...errorCauseShape(failure),
+				error: failure instanceof Error ? failure.message : String(failure),
+			});
+			let reason = 'The request to the AgentCore Runtime failed before the turn was acknowledged.';
+			if (timedOut) reason = `The AgentCore Runtime did not acknowledge the turn within ${ACK_TIMEOUT_MS / 1000} seconds.`;
+			else if (status !== undefined) reason = `AgentCore answered the turn with HTTP ${status}.`;
+			throw blocksAgentError(
+				AgentErrors.StreamFailed,
+				`${reason} The outcome is unknown: the turn may already be running, so sending it again can run it twice.`,
+			);
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 }

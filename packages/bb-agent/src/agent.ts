@@ -931,6 +931,11 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	 * error) — rejects this `stream()` call itself rather than reaching the channel. Always `await`
 	 * `stream()` so a dispatch failure isn't lost.
 	 *
+	 * On AWS, `stream()` rejects with `StreamFailed` when the runtime doesn't acknowledge the turn within
+	 * 150 seconds, when the request fails before it does, or on a 408 or 5xx answer. The outcome is then
+	 * unknown: the turn may already be running, so sending it again can run it twice. The limit covers the
+	 * wait for the runtime's answer to the request, not the time the AWS SDK needs to get credentials.
+	 *
 	 * The `error` chunk (and the `StreamFailed` error `complete()` rejects with) carries the message
 	 * of a branded Building Block error, or `'Internal error'` for any other failure, so raw
 	 * Bedrock/AWS SDK text never reaches the client. The original error is logged server-side.
@@ -1102,7 +1107,8 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	 *
 	 * Like `stream()`, errors surface on two paths: loop failures arrive as an `error` chunk on the
 	 * channel once the turn is dispatched, while a failure to *dispatch* (e.g. on AWS when the AgentCore
-	 * Runtime can't be invoked) rejects this `resume()` call itself. Always `await` it.
+	 * Runtime can't be invoked) rejects this `resume()` call itself. Always `await` it. As for `stream()`,
+	 * a `StreamFailed` rejection for a missing acknowledgement leaves the outcome unknown.
 	 *
 	 * @throws ConversationNotFound when `options.conversationId` does not belong to `options.userId`,
 	 *   before any approval is persisted or the turn is dispatched. Not checked for `inferenceOnly` agents.

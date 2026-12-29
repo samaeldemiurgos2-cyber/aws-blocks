@@ -3,7 +3,10 @@
 
 import { test, describe, afterEach, type TestContext } from 'node:test';
 import assert from 'node:assert';
+import { once } from 'node:events';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { BedrockModel, ContextWindowOverflowError, type ModelStreamEvent } from '@strands-agents/sdk';
@@ -7326,5 +7329,96 @@ describe('AgentCore: a turn without a conversation never runs in another session
 		const tasks = { addAsyncTask: () => 1, completeAsyncTask: () => true };
 		handleInvocation({ invokeTurn: async (payload) => { turns.push(payload); } }, tasks, bodies[0], {});
 		assert.strictEqual(turns[0].dispatchId, bodies[0].dispatchId);
+	});
+});
+
+describe('AgentCore: a turn is sent again only after a throttle', () => {
+	const LIMIT_MS = 150_000;
+
+	/** Starts a turn and waits until the server has received it whole, without an answer. */
+	async function receivedTurn(t: TestContext) {
+		const received: ServerResponse[] = [];
+		const server = createServer((req, res) => {
+			req.resume().once('end', () => {
+				received.push(res);
+				server.emit('received');
+			});
+		});
+		server.listen(0, '127.0.0.1');
+		await once(server, 'listening');
+		const agent = new AwsAgent(new Scope('test-ac-ack'), 'ack', { systemPrompt: 'test', inferenceOnly: true });
+		const env: Record<string, string> = {
+			AWS_ENDPOINT_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+			AWS_REGION: 'us-east-1',
+			AWS_ACCESS_KEY_ID: 'AKIDTEST',
+			AWS_SECRET_ACCESS_KEY: 'secret',
+			AWS_MAX_ATTEMPTS: '3',
+			[`BB_AGENT_${agent.fullId}_RUNTIME_ARN`]: 'arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/test-runtime',
+		};
+		// With a profile set, the SDK skips the access keys above.
+		const saved = [...Object.keys(env), 'AWS_PROFILE'].map((key) => [key, process.env[key]] as const);
+		Object.assign(process.env, env);
+		delete process.env.AWS_PROFILE;
+		t.after(() => {
+			server.closeAllConnections();
+			server.close();
+			for (const [key, value] of saved) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		});
+
+		const arrived = once(server, 'received');
+		const turn = agent.stream('hi', { userId: 'u' });
+		await arrived;
+		return { turn, received, server };
+	}
+
+	/** {@link receivedTurn} on a mocked clock, one millisecond before the limit. */
+	async function turnAtTheLimit(t: TestContext) {
+		t.mock.timers.enable({ apis: ['setTimeout'] });
+		const { turn, received } = await receivedTurn(t);
+		let settled = false;
+		turn.then(() => { settled = true; }, () => { settled = true; });
+		t.mock.timers.tick(LIMIT_MS - 1);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.strictEqual(settled, false, 'still waiting just before the limit');
+		return { turn, received };
+	}
+
+	test('a turn the runtime never acknowledges fails at the limit with an unknown outcome', { timeout: 10_000 }, async (t) => {
+		const { turn, received } = await turnAtTheLimit(t);
+		t.mock.timers.tick(1);
+		await assert.rejects(turn, (err: unknown) => isBlocksError(err, AgentErrors.StreamFailed) && /outcome is unknown/.test(err.message));
+		assert.strictEqual(received.length, 1);
+	});
+
+	for (const [failure, fail] of [
+		['a lost connection', (res: ServerResponse) => { res.socket?.destroy(); }],
+		['HTTP 408', (res: ServerResponse) => { res.writeHead(408, { 'x-amzn-errortype': 'RequestTimeoutException' }).end('{}'); }],
+	] as const) {
+		test(`a turn the runtime read before ${failure} fails with an unknown outcome`, { timeout: 10_000 }, async (t) => {
+			const { turn, received } = await receivedTurn(t);
+			fail(received[0]);
+			await assert.rejects(turn, (err: unknown) => isBlocksError(err, AgentErrors.StreamFailed) && /outcome is unknown/.test(err.message));
+			assert.strictEqual(received.length, 1);
+		});
+	}
+
+	test('a throttled turn is sent again and starts', { timeout: 10_000 }, async (t) => {
+		const { turn, received, server } = await receivedTurn(t);
+		const retried = once(server, 'received');
+		received[0].writeHead(429, { 'content-type': 'application/json', 'x-amzn-errortype': 'ThrottlingException' }).end('{}');
+		await retried;
+		received[1].end('{}');
+		assert.ok((await turn).channelId);
+		assert.strictEqual(received.length, 2);
+	});
+
+	test('a turn acknowledged just before the limit starts', { timeout: 10_000 }, async (t) => {
+		const { turn, received } = await turnAtTheLimit(t);
+		received[0].end('{}');
+		assert.ok((await turn).channelId);
+		assert.strictEqual(received.length, 1);
 	});
 });

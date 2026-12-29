@@ -231,7 +231,7 @@ describe('Agent forwards the native client user-agent on the AgentCore request',
 			try {
 				await run();
 			} catch (err) {
-				if (!(err instanceof Error) || err.message !== '__captured__') throw err;
+				if (captured === undefined) throw err;
 			}
 		};
 		try {
