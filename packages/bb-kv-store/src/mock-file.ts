@@ -163,7 +163,11 @@ function replaceFile(path: string, text: string): void {
 		}
 		renameSync(temp, target);
 	} catch (error) {
-		rmSync(temp, { force: true });
+		try {
+			rmSync(temp);
+		} catch {
+			// The caller needs the error of the write or the rename, not this one.
+		}
 		throw error;
 	}
 }

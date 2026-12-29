@@ -106,9 +106,9 @@ The method stubs are consistent with construction: `retrieve()`, `asAgentTool()`
 
 **Rationale:** The Bedrock `Retrieve` quota counts requests per second for the whole account, so parallel searches can exceed it.
 
-- **Not `standard` retry.** Under sustained overload its retries exceed the quota as well and use up the client's retry budget. More attempts do not help: 100 parallel calls against a quota of 10 per second fail about two times in three.
+- **Not `standard` retry.** Under sustained overload its retries exceed the quota as well and use up the client's retry budget. More attempts do not help: in a model of the service, 100 parallel calls against a quota of 10 per second fail about two times in three.
 - **Not plain `adaptive` retry.** Its rate limiter stays on for the life of the process after one throttle and lets about one call through at a time, so five parallel calls take seconds even an hour later.
-- **Four attempts.** After a reset, a burst above the quota is not paced until its first throttle. With three attempts, about 1% more of such calls failed than with plain `adaptive`; with four, fewer fail.
+- **Four attempts.** After a reset, a burst above the quota is not paced until its first throttle. In a model of the service, about 1% more of such calls failed with three attempts than with plain `adaptive`; with four, fewer fail.
 
 The client that `isSynced()` uses keeps plain `adaptive` retry: it polls one call at a time, which the limiter does not delay.
 

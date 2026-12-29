@@ -21,6 +21,8 @@ let savedEnv: NodeJS.ProcessEnv;
 beforeEach(() => {
 	savedEnv = { ...process.env };
 	Object.assign(process.env, ENV);
+	// A named profile makes the SDK ignore the static keys.
+	delete process.env.AWS_PROFILE;
 	mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
 });
 afterEach(() => {

@@ -9,7 +9,17 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { beforeEach, describe, test } from 'node:test';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
@@ -150,6 +160,22 @@ describe('a write replaces the file as a whole', () => {
 			await store.put('a', 'world');
 			assert.equal(statSync(path).mode & 0o777, mode);
 		}
+	});
+
+	test('a put reports why the write failed, also when the temporary file cannot be removed', async (t) => {
+		const store = new KVStore(testScope(), 'kv');
+		const fail = (message: string) => () => {
+			throw new Error(message);
+		};
+		t.after(() => {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		});
+		t.mock.method(fs, 'renameSync', fail('rename failed'));
+		const remove = t.mock.method(fs, 'rmSync', fail('remove failed'));
+		syncBuiltinESMExports();
+		await assert.rejects(store.put('a', 'hello'), /rename failed/);
+		assert.equal(remove.mock.callCount(), 1);
 	});
 });
 
