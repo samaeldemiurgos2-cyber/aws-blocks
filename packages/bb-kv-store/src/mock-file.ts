@@ -34,7 +34,20 @@
  * level. The store then starts empty. The mock does not write over a file that
  * it cannot read.
  */
-import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+	closeSync,
+	copyFileSync,
+	existsSync,
+	fchmodSync,
+	openSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
 import { isPlainObject } from './errors.js';
@@ -126,7 +139,33 @@ export function loadMockFile(
 
 /** Write the items of a store to its mock data directory, in the current format. */
 export function saveMockFile(dir: string, items: Iterable<Item>): void {
-	writeFileSync(join(dir, FILE_NAME), JSON.stringify({ version: FILE_VERSION, items: [...items] }, null, 2));
+	replaceFile(join(dir, FILE_NAME), JSON.stringify({ version: FILE_VERSION, items: [...items] }, null, 2));
+}
+
+/**
+ * Replace the text of a file by a rename, so a process killed at any point
+ * leaves the old file or the new one. The file keeps its permissions, and a
+ * symbolic link stays a link: the file that it points to is replaced.
+ */
+function replaceFile(path: string, text: string): void {
+	const mode = statSync(path, { throwIfNoEntry: false })?.mode;
+	const target = mode === undefined ? path : realpathSync(path);
+	// The dashboard lists the `*.json` files of the directory, so the name must not end in `.json`.
+	const temp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
+	// Created with the mode, so the text is never readable by more users than before. The umask can cut it.
+	const fd = openSync(temp, 'wx', mode ?? 0o666);
+	try {
+		try {
+			writeFileSync(fd, text);
+			if (mode !== undefined) fchmodSync(fd, mode);
+		} finally {
+			closeSync(fd);
+		}
+		renameSync(temp, target);
+	} catch (error) {
+		rmSync(temp, { force: true });
+		throw error;
+	}
 }
 
 /** Read and interpret a file. `undefined` when the file is not JSON or is not in a format that `read` knows. */
@@ -275,5 +314,5 @@ export function saveReleaseFile(dir: string, items: Iterable<Item>): void {
 		const value = item[RELEASE_VALUE];
 		entries[item[RELEASE_PK] as string] = RELEASE_TTL in item ? { value, ttl: item[RELEASE_TTL] } : value;
 	}
-	writeFileSync(join(dir, FILE_NAME), JSON.stringify(entries, null, 2));
+	replaceFile(join(dir, FILE_NAME), JSON.stringify(entries, null, 2));
 }
