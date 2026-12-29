@@ -102,7 +102,7 @@ export interface WaitForLiveOptions {
    * pure-static deploy (no invalidation), where only the config check gates.
    */
   invalidationComplete?: InvalidationProbe;
-  /** Overall budget in milliseconds before giving up. */
+  /** Overall budget in milliseconds, shared by the config and invalidation probes. */
   timeoutMs: number;
   /** Delay between polls in milliseconds. */
   intervalMs: number;
@@ -176,6 +176,10 @@ export async function waitForLiveBuild(options: WaitForLiveOptions): Promise<Wai
     onAttempt,
   } = options;
   const start = now();
+  // Recheck the shared budget before each request. The deliberate last probe
+  // at the deadline still needs a small positive timeout.
+  const requestTimeoutMs = (): number =>
+    Math.max(1, Math.min(PROBE_REQUEST_TIMEOUT_MS, timeoutMs - (now() - start)));
   let attempt = 0;
   // Once the invalidation reports Completed it stays completed, so remember it
   // and stop re-probing it on later attempts.
@@ -183,16 +187,10 @@ export async function waitForLiveBuild(options: WaitForLiveOptions): Promise<Wai
 
   for (;;) {
     attempt += 1;
-    const remaining = Math.max(0, timeoutMs - (now() - start));
-    // Cap the per-request budget by what's left, with a 1ms floor so the
-    // deadline probe (remaining 0) still carries a positive timeout instead of
-    // the full 10s — which would let the last probe (and the invalidation probe
-    // that reuses it) run ~20s past the overall budget.
-    const requestTimeout = Math.max(1, Math.min(PROBE_REQUEST_TIMEOUT_MS, remaining));
     let result: 'live' | 'pending' | 'unknown' | 'error' = 'error';
     let detail: string | undefined;
     try {
-      const res = await fetch(buildProbeUrl(hostingUrl, now()), requestTimeout);
+      const res = await fetch(buildProbeUrl(hostingUrl, now()), requestTimeoutMs());
       if (res.ok) {
         result = classifyConfigBody(await res.text(), expectedBuildId);
       } else {
@@ -211,7 +209,7 @@ export async function waitForLiveBuild(options: WaitForLiveOptions): Promise<Wai
     if (result === 'live' && !invalidationDone && invalidationComplete) {
       let probe: InvalidationProbeResult;
       try {
-        probe = await invalidationComplete(requestTimeout);
+        probe = await invalidationComplete(requestTimeoutMs());
       } catch (e) {
         // An unexpected throw is treated as transient (retry) — the caller's
         // probe is expected to classify terminal errors as `{ fatal }`.

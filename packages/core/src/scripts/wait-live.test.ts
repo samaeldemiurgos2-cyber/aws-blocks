@@ -266,6 +266,34 @@ describe('waitForLiveBuild', () => {
       assert.equal(invCalls, 1);
     });
 
+    for (const [configReadMs, expectedProbeTimeoutMs] of [[900, 100], [1_000, 1]]) {
+      it(`gives the invalidation ${expectedProbeTimeoutMs}ms after a ${configReadMs}ms config read`, async () => {
+        const clk = fakeClock();
+        const invalidationTimeouts: number[] = [];
+        const r = await waitForLiveBuild({
+          ...base,
+          timeoutMs: 1_000,
+          now: clk.now,
+          sleep: clk.sleep,
+          fetch: async () => ({
+            ...res(200, REAL_WITH_ID),
+            text: async () => {
+              clk.advance(configReadMs);
+              return REAL_WITH_ID;
+            },
+          }),
+          invalidationComplete: async (timeoutMs) => {
+            invalidationTimeouts.push(timeoutMs);
+            clk.advance(timeoutMs);
+            return 'pending';
+          },
+        });
+        assert.deepEqual(invalidationTimeouts, [expectedProbeTimeoutMs]);
+        assert.equal(r.reason, 'timeout');
+        assert.equal(r.elapsedMs, configReadMs + expectedProbeTimeoutMs);
+      });
+    }
+
     it('treats a pending invalidation (transient) as not-live-yet and retries', async () => {
       const clk = fakeClock();
       const fetch = seqFetch([res(200, REAL_WITH_ID)]);
