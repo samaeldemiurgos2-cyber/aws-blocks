@@ -157,7 +157,7 @@ const PUBLISHED_SITES: ReadonlyArray<{
 	{
 		site: 'browser fetch',
 		file: 'packages/core/src/client/index.ts',
-		needle: `await fetch(\`\${${PREFIX_CONST}}/config.json\`)`,
+		needle: `await fetchConfigJson(\`\${${PREFIX_CONST}}/config.json\`)`,
 		why: "the request a customer's deployed page makes to resolve its API URL",
 	},
 	{

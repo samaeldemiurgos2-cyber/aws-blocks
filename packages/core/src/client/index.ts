@@ -10,6 +10,7 @@ import { BLOCKS_SANDBOX_PREFIX } from '../constants.js';
 import { contextFetch } from './fetch-store.js';
 import { fetchWithStaleConnectionRetry } from './stale-connection.js';
 import { legacyDeployedStage } from './legacy-config.js';
+import { fetchConfigJson } from './config-fetch.js';
 
 const IS_SSR = typeof window === 'undefined';
 
@@ -32,18 +33,6 @@ type AsyncAPI<T extends ApiMethodMap<T>> = {
 };
 
 let API_URL: string | null = null;
-let apiUrlPromise: Promise<string> | null = null;
-
-async function getApiUrl(): Promise<string> {
-  if (API_URL) return API_URL;
-  if (apiUrlPromise) return apiUrlPromise;
-  apiUrlPromise = resolveApiUrl().catch((err) => {
-    // Don't cache failures — config.json may not exist yet during startup
-    apiUrlPromise = null;
-    throw err;
-  });
-  return apiUrlPromise;
-}
 
 async function resolveApiUrl(): Promise<string> {
   if (API_URL) return API_URL;
@@ -152,16 +141,17 @@ async function resolveApiUrl(): Promise<string> {
   }
   
   // 4. Browser: fetch config.json from hosting origin
-  try {
-    const response = await fetch(`${BLOCKS_SANDBOX_PREFIX}/config.json`);
-    if (response.ok) {
-      const config = await response.json();
-      const validated = validateAndCache(config.apiUrl, 'config.json fetch');
+  const config = await fetchConfigJson(`${BLOCKS_SANDBOX_PREFIX}/config.json`);
+  // Another call that shared the request already took the URL from it
+  if (API_URL) return API_URL;
+  if (config && typeof config === 'object') {
+    try {
+      const validated = validateAndCache((config as { apiUrl?: unknown }).apiUrl, 'config.json fetch');
       console.log('[AWS CDK Blocks] Using API (config.json fetch):', validated);
       return validated;
+    } catch {
+      // No usable apiUrl in the config
     }
-  } catch {
-    // Config doesn't exist
   }
   
   // Fallback — no config found
@@ -389,7 +379,7 @@ export function ApiNamespaceClient<T extends ApiMethodMap<T>>(
       if (method === API_NAMESPACE_ID) return namespaceId;
       if (typeof method === 'symbol') return undefined;
       return async (...args: any[]) => {
-        const baseUrl = urlOverride ?? await getApiUrl();
+        const baseUrl = urlOverride ?? await resolveApiUrl();
 
         let request: BlocksRequest = {
           apiNamespace: name,

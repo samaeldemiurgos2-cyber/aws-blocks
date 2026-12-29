@@ -263,6 +263,7 @@ When the URL is wrong or missing:
 - Over HTTP the config is at the dotted path `/.blocks-sandbox/config.json`. `/config.json` is not a route, locally or deployed, so a `404` there says nothing about your config.
 - `{"_placeholder":true}` is the expected body in the frontend build output (`dist/.blocks-sandbox/config.json`) and on the origin between synth and deploy: the deploy uploads the resolved config over it. A deployed origin that keeps serving it after a successful deploy is a bug: the config upload or the CloudFront invalidation did not land.
 - A missing config makes the client throw `Blocks API URL not configured` (or `... is not configured (source: ...)`).
+- When `/.blocks-sandbox/config.json` does not answer, a call asks for it a second time after 5 seconds and keeps the first request open. After 65 seconds without an answer it throws `Blocks API URL not loaded`; the next call asks again.
 - Under `apiFrontDoor: 'cloudfront'`, `config.production.json` holds the CloudFront domain + `/cdk-blocks/api`, not the `execute-api` URL.
 - `npm run docs troubleshooting` has the commands that print each target's config.
 
