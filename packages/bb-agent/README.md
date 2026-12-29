@@ -324,11 +324,15 @@ interface Conversation {
 | Field | Type | Applies to | Description |
 |-------|------|------------|-------------|
 | `strategy` | `'sliding-window' \| 'summarizing'` | all | `'sliding-window'` (the default) keeps the most recent messages and drops older ones. `'summarizing'` summarizes older messages and keeps recent ones intact. |
-| `windowSize` | `number` | `'sliding-window'` | Number of messages to keep. |
+| `windowSize` | `number` | `'sliding-window'` | Number of messages to keep after a trim (default `40`). A turn can start with up to 1.5 times this many; see below. |
 | `summaryRatio` | `number` | `'summarizing'` | Fraction of messages to summarize. |
 | `preserveRecentMessages` | `number` | `'summarizing'` | Recent messages to always preserve. |
 
 A field that is not set uses the default of the Strands [conversation manager](https://strandsagents.com/docs/user-guide/concepts/agents/conversation-management/).
+
+The sliding window trims in batches. After a turn that leaves more than 1.5 times `windowSize` messages (60 by default), the agent drops the oldest ones and keeps the last `windowSize`. The number kept can differ a little, because the history must start at a user message and every tool call must stay with its result. Between trims the start of the history does not change, so [prompt caching](./MODELS.md#prompt-caching) can reuse it. When the cache has expired before the next turn, or caching is off, the extra messages cost more than a trim on every turn would; set a smaller `windowSize` to send less.
+
+Trimming removes messages from the agent's session, which is what the model sees. `getConversation()` still returns every message. An `inferenceOnly` agent has no message table: its session is the only copy of the history, so messages trimmed from it are lost.
 
 ```typescript
 // Summarizing — summarizes older messages, preserves 5 most recent

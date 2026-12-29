@@ -10,7 +10,7 @@ import { Logger } from '@aws-cdk-blocks/bb-logger';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
 // Runtime values from `@strands-agents/sdk` are deferred to loadStrands(); only types
 // are imported here (erased at compile time). See loadStrands() / issue #153.
-import type { Agent as StrandsAgent, SnapshotStorage } from '@strands-agents/sdk';
+import type { Agent as StrandsAgent, ConversationManagerReduceOptions, LocalAgent, SnapshotStorage } from '@strands-agents/sdk';
 import type { z } from 'zod';
 import { createStrandsModel, checkModelHealth } from './model-factory.js';
 import { type messageSchema, type conversationSchema, agentStreamChunkSchema, conversationsTableOptions, messagesTableOptions } from './schemas.js';
@@ -236,10 +236,28 @@ function resolveTools<TContext>(
  * @see https://strandsagents.com/docs/user-guide/concepts/agents/conversation-management/
  */
 async function createConversationManager(config?: ConversationManagerConfig) {
-	const { SlidingWindowConversationManager, SummarizingConversationManager } = await loadStrands();
+	const { AfterInvocationEvent, ConversationManager, HookOrder, SlidingWindowConversationManager, SummarizingConversationManager } = await loadStrands();
 	if (!config || !config.strategy || config.strategy === 'sliding-window') {
-		const windowSize = config && 'windowSize' in config ? config.windowSize : undefined;
-		return new SlidingWindowConversationManager({ windowSize });
+		const windowSize = config?.windowSize ?? 40;
+		const trimAbove = windowSize + Math.ceil(windowSize / 2);
+		// Never registered with the agent: its own hook trims after every turn, which moves the start
+		// of the history each time and makes every turn miss the prompt cache.
+		const window = new SlidingWindowConversationManager({ windowSize });
+		class BatchedSlidingWindow extends ConversationManager {
+			readonly name = 'cdk-blocks:batched-sliding-window';
+			reduce(options: ConversationManagerReduceOptions) {
+				return window.reduce(options);
+			}
+			initAgent(agent: LocalAgent) {
+				super.initAgent(agent);
+				// SDK_FIRST: the trim must run before the session manager saves the snapshot, or it is lost.
+				agent.addHook(AfterInvocationEvent, () => {
+					// A turn paused on an approval ends with a user message, which resume() still needs.
+					if (agent.messages.length > trimAbove && agent.messages.at(-1)?.role === 'assistant') window.reduce({ agent, model: agent.model });
+				}, { order: HookOrder.SDK_FIRST });
+			}
+		}
+		return new BatchedSlidingWindow();
 	}
 	if (config.strategy === 'summarizing') {
 		return new SummarizingConversationManager({

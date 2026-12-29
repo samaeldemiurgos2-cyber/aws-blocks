@@ -211,7 +211,7 @@ export interface Conversation {
 
 // @public
 export type ConversationManagerConfig = {
-    strategy?: 'sliding-window'; /** Number of messages to keep */
+    strategy?: 'sliding-window';
     windowSize?: number;
 } | {
     strategy: 'summarizing'; /** Fraction of messages to summarize */

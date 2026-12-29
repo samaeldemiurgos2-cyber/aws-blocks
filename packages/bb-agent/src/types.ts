@@ -251,7 +251,23 @@ export interface AgentConfig<TContext = DefaultToolContext> {
  * - `'summarizing'` — summarizes older messages, keeps recent ones intact
  */
 export type ConversationManagerConfig =
-	| { strategy?: 'sliding-window'; /** Number of messages to keep */ windowSize?: number }
+	| {
+		strategy?: 'sliding-window';
+		/**
+		 * Number of messages to keep after a trim. Default 40.
+		 *
+		 * The agent trims in batches: only after a turn that leaves more than 1.5 times this many
+		 * messages, so a turn can start with up to 1.5 times `windowSize` messages of history. Between
+		 * trims the start of the history stays the same, which lets the model's prompt cache match.
+		 * The number kept can differ a little, because the history must start at a user message and
+		 * every tool call must stay with its result.
+		 *
+		 * A trim removes messages from the agent's session, which is what the model sees.
+		 * `getConversation()` still returns all of them, except for an `inferenceOnly` agent: it has no
+		 * message table, so its session is the only copy and trimmed messages are lost.
+		 */
+		windowSize?: number;
+	}
 	| { strategy: 'summarizing'; /** Fraction of messages to summarize */ summaryRatio?: number; /** Recent messages to always preserve */ preserveRecentMessages?: number };
 
 /** Context passed to tool handlers and interrupt functions. */

@@ -6,7 +6,7 @@ import assert from 'node:assert';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { BedrockModel, type ModelStreamEvent } from '@strands-agents/sdk';
+import { BedrockModel, ContextWindowOverflowError, type ModelStreamEvent } from '@strands-agents/sdk';
 import { Scope, getSdkIdentifiers, isBlocksError } from '@aws-cdk-blocks/core';
 import { Agent, AgentErrors, InterruptError, BedrockModels, OllamaModels } from './index.mock.js';
 import { createChat, realtimeTransport } from './index.chat.js';
@@ -3078,6 +3078,128 @@ describe('untrustedOutput', () => {
 		const result = await agent.stream('use searchDocs', { userId: 'u-1' });
 		const done = await result.complete();
 		assert.ok(!(done.text ?? '').includes('untrusted-data'), `unexpected wrapper: ${done.text}`);
+	});
+});
+
+// ── conversation window ──────────────────────────────────────────────────────
+
+describe('sliding window trimming', () => {
+	const userId = 'test-user';
+	const model = { deployed: { provider: 'canned' as const }, local: { provider: 'canned' as const } };
+	type SentMessage = { role: string; content: Array<{ toolUse?: { toolUseId: string }; toolResult?: { toolUseId: string } }> };
+
+	/** Records the messages of every model call; `limit` makes a longer call fail as a context overflow. */
+	function recordModelCalls(t: TestContext, limit = Infinity): SentMessage[][] {
+		const calls: SentMessage[][] = [];
+		const stream = CannedProvider.prototype.stream;
+		t.mock.method(CannedProvider.prototype, 'stream', async function* (this: CannedProvider, ...args: Parameters<typeof stream>) {
+			calls.push(JSON.parse(JSON.stringify(args[0])));
+			if (args[0].length > limit) throw new ContextWindowOverflowError('input is too long');
+			yield* stream.apply(this, args);
+		});
+		return calls;
+	}
+
+	/** The rules Bedrock applies to a message list: user first, roles alternate, each tool call answered in the next message. */
+	function assertValidHistory(messages: SentMessage[]) {
+		const calls = (m?: SentMessage) => (m?.content ?? []).flatMap((b) => b.toolUse?.toolUseId ?? []).sort();
+		const results = (m?: SentMessage) => (m?.content ?? []).flatMap((b) => b.toolResult?.toolUseId ?? []).sort();
+		assert.deepStrictEqual(messages.map((m) => m.role), messages.map((_, i) => (i % 2 ? 'assistant' : 'user')));
+		assert.deepStrictEqual(results(messages[0]), []);
+		for (const [i, message] of messages.entries()) assert.deepStrictEqual(results(messages[i + 1]), calls(message));
+	}
+
+	test('the history levels off, and turns between two trims share their prefix', async (t) => {
+		const calls = recordModelCalls(t);
+		const agent = new Agent(new Scope('test-window-level'), 'win', { systemPrompt: 'test', model, conversation: { windowSize: 4 } });
+		const convId = await agent.createConversationId(userId);
+		for (let i = 0; i < 9; i++) await (await agent.stream(`message ${i}`, { conversationId: convId, userId })).complete();
+
+		assert.deepStrictEqual(calls.map((c) => c.length), [1, 3, 5, 7, 5, 7, 5, 7, 5]);
+		assert.deepStrictEqual(calls[5].slice(0, 5), calls[4]);
+		assert.strictEqual((await agent.getConversation(convId, { userId })).length, 18, 'the stored history keeps every message');
+	});
+
+	test('a cut that falls inside a parallel tool call keeps calls and results together', async (t) => {
+		const calls = recordModelCalls(t);
+		const agent = new Agent(new Scope('test-window-tools'), 'win', {
+			systemPrompt: 'test',
+			model,
+			conversation: { windowSize: 6 },
+			tools: (tool) => ({
+				alpha: tool({ description: 'a', parameters: z.object({}), handler: async () => ({ ok: true }) }),
+				bravo: tool({ description: 'b', parameters: z.object({}), handler: async () => ({ ok: true }) }),
+			}),
+		});
+		const convId = await agent.createConversationId(userId);
+		for (let i = 0; i < 4; i++) await (await agent.stream('run alpha and bravo', { conversationId: convId, userId })).complete();
+
+		// Two calls per turn. The third turn leaves 12 messages; the last 6 start with a tool result.
+		assert.deepStrictEqual(calls.map((c) => c.length), [1, 3, 5, 7, 9, 11, 5, 7]);
+		for (const call of calls) assertValidHistory(call);
+	});
+
+	test('a turn paused for approval is not trimmed until it ends', async (t) => {
+		for (const [windowSize, lengths] of [[0, [1, 1, 1, 1, 3, 1]], [4, [1, 3, 5, 7, 9, 5]]] as const) {
+			const calls = recordModelCalls(t);
+			let refunds = 0;
+			const agent = new Agent(new Scope(`test-window-approval-${windowSize}`), 'win', {
+				systemPrompt: 'test',
+				model,
+				conversation: { windowSize },
+				tools: (tool) => ({ refund: tool({ description: 'r', parameters: z.object({}), needsApproval: true, handler: async () => ({ refunds: ++refunds }) }) }),
+			});
+			const convId = await agent.createConversationId(userId);
+			for (let i = 0; i < 3; i++) await (await agent.stream(`message ${i}`, { conversationId: convId, userId })).complete();
+
+			const paused = await agent.stream('run refund', { conversationId: convId, userId });
+			const interrupt = await paused.complete().then(() => assert.fail('the turn should pause'), (err: unknown) => {
+				assert.ok(err instanceof InterruptError);
+				return err.interrupts[0];
+			});
+			// A new message is rejected while the approval is open, and that run saves a snapshot too.
+			await assert.rejects((await agent.stream('are you there?', { conversationId: convId, userId })).complete());
+			await agent.resume(paused.channelId, [{ interruptId: interrupt.id, approved: true }], { conversationId: convId, userId });
+			assert.strictEqual((await paused.complete()).type, 'done');
+			assert.strictEqual(refunds, 1);
+			await (await agent.stream('message 4', { conversationId: convId, userId })).complete();
+
+			assert.deepStrictEqual(calls.map((c) => c.length), lengths);
+			for (const call of calls) assertValidHistory(call);
+			t.mock.restoreAll();
+		}
+	});
+
+	test('a longer history saved before the window applied is sent once, then trimmed', async (t) => {
+		const calls = recordModelCalls(t);
+		const untrimmed = new Agent(new Scope('test-window-existing'), 'win', { systemPrompt: 'test', model, conversation: { strategy: 'summarizing' } });
+		const convId = await untrimmed.createConversationId(userId);
+		for (let i = 0; i < 6; i++) await (await untrimmed.stream(`message ${i}`, { conversationId: convId, userId })).complete();
+
+		const agent = new Agent(new Scope('test-window-existing'), 'win', { systemPrompt: 'test', model, conversation: { windowSize: 4 } });
+		for (let i = 0; i < 2; i++) await (await agent.stream(`later message ${i}`, { conversationId: convId, userId })).complete();
+
+		assert.deepStrictEqual(calls.slice(-2).map((c) => c.length), [13, 5]);
+	});
+
+	test('a context overflow still shortens the history and retries', async (t) => {
+		const calls = recordModelCalls(t, 5);
+		const agent = new Agent(new Scope('test-window-overflow'), 'win', { systemPrompt: 'test', model, conversation: { windowSize: 4 } });
+		const convId = await agent.createConversationId(userId);
+		for (let i = 0; i < 4; i++) await (await agent.stream(`message ${i}`, { conversationId: convId, userId })).complete();
+
+		assert.deepStrictEqual(calls.map((c) => c.length), [1, 3, 5, 7, 3]);
+		assertValidHistory(calls[4]);
+	});
+
+	test('the summarizing strategy still summarizes on a context overflow', async (t) => {
+		const calls = recordModelCalls(t, 6);
+		const agent = new Agent(new Scope('test-window-summarizing'), 'win', { systemPrompt: 'test', model, conversation: { strategy: 'summarizing', preserveRecentMessages: 2 } });
+		const convId = await agent.createConversationId(userId);
+		for (let i = 0; i < 4; i++) await (await agent.stream(`message ${i}`, { conversationId: convId, userId })).complete();
+
+		// The failed call, the call that writes the summary, and the retry with the summary in place of the oldest messages.
+		assert.deepStrictEqual(calls.slice(3).map((c) => c.length), [7, 3, 6]);
 	});
 });
 
