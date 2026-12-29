@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const { spawn, spawnSync } = require('node:child_process');
 const { once } = require('node:events');
-const { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require('node:fs');
+const { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -35,7 +35,8 @@ function run(root, file, extra) {
 }
 
 test('test files and their children use private working directories before module evaluation', (t) => {
-	const root = mkdtempSync(join(tmpdir(), 'auth-test-runner-'));
+	// process.cwd() reports the resolved path, so compare against it when TMPDIR is a symlink.
+	const root = realpathSync(mkdtempSync(join(tmpdir(), 'auth-test-runner-')));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	for (const name of ['first', 'second']) {
 		writeFileSync(
