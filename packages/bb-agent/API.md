@@ -79,7 +79,6 @@ export interface AgentConfig<TContext = DefaultToolContext> {
     removalPolicy?: 'destroy' | 'retain';
     sessionScope?: 'shared' | 'user';
     streamingMode?: 'token' | 'block';
-    // (undocumented)
     systemPrompt: string;
     toolContextSchema?: z.ZodType<TContext>;
     tools?: ToolsConfig<TContext>;

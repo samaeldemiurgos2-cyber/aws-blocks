@@ -10,7 +10,7 @@ import { Logger } from '@aws-cdk-blocks/bb-logger';
 import type { ChildLogger } from '@aws-cdk-blocks/bb-logger';
 // Runtime values from `@strands-agents/sdk` are deferred to loadStrands(); only types
 // are imported here (erased at compile time). See loadStrands() / issue #153.
-import type { Agent as StrandsAgent, ConversationManagerReduceOptions, LocalAgent, SnapshotStorage } from '@strands-agents/sdk';
+import type { Agent as StrandsAgent, ConversationManagerReduceOptions, LocalAgent, Message as StrandsMessageType, SnapshotStorage } from '@strands-agents/sdk';
 import type { z } from 'zod';
 import { createStrandsModel, checkModelHealth } from './model-factory.js';
 import { type messageSchema, type conversationSchema, agentStreamChunkSchema, conversationsTableOptions, messagesTableOptions } from './schemas.js';
@@ -118,6 +118,11 @@ const TOOL_CALL_COUNT_KEY = '__bbAgentToolCallCount';
 const COUNTED_TOOL_USE_IDS_KEY = '__bbAgentCountedToolUseIds';
 /** Id of the turn the counters belong to, so a new turn can zero them lazily. */
 const TURN_ID_KEY = '__bbAgentCapTurnId';
+/**
+ * `appState` key holding the conversation's untrusted-output nonce. The SessionManager persists
+ * it, so every turn of a conversation wraps tool output with the same nonce its system prompt names.
+ */
+const UNTRUSTED_NONCE_KEY = '__bbAgentUntrustedNonce';
 
 /**
  * Interrupts whose resume() an Agent instance remembers (see AgentBase.resumedInterrupts). One
@@ -195,6 +200,25 @@ function loadStrands(): Promise<typeof import('@strands-agents/sdk')> {
 		return Promise.reject(err);
 	});
 	return strandsModulePromise;
+}
+
+/**
+ * Remove every reasoning block from a conversation's messages, in place. A message left with no
+ * content is removed too, as Strands' Bedrock formatter would skip it. Returns how many blocks were
+ * removed. Leaving out all earlier reasoning is always valid; leaving out only some of it is not.
+ */
+function dropReasoningBlocks(messages: StrandsMessageType[], MessageClass: typeof StrandsMessageType): number {
+	let dropped = 0;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i];
+		if (!message) continue;
+		const content = message.content.filter((block) => block.type !== 'reasoningBlock');
+		if (content.length === message.content.length) continue;
+		dropped += message.content.length - content.length;
+		if (content.length === 0) messages.splice(i, 1);
+		else messages[i] = new MessageClass({ role: message.role, content, trackingId: message.trackingId, ...(message.metadata && { metadata: message.metadata }) });
+	}
+	return dropped;
 }
 
 // ── Agent instance registry ──────────────────────────────────────────────────
@@ -565,7 +589,7 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 	private async runAgent(message: string, conversationId: string | undefined, channelId: string, userId: string, tag: TurnTag, interruptResponses?: Array<{ interruptId: string; response: string }>, context?: TContext, unsavedUsage: UnsavedUsage = {}): Promise<void> {
 		const { InterruptResponseContent, ModelStreamUpdateEvent, BeforeModelCallEvent, BeforeToolCallEvent, AfterToolCallEvent, AgentResultEvent } = await loadStrands();
 		const skipModelCheck = this.modelCheckPassed;
-		const strandsAgent = await this.createStrandsAgent(conversationId ? this.sessionIdFor(conversationId, userId) : undefined, context, skipModelCheck);
+		const strandsAgent = await this.createStrandsAgent(conversationId ? this.sessionIdFor(conversationId, userId) : undefined, context, skipModelCheck, interruptResponses !== undefined);
 		unsavedUsage.read = () => reportedUsage(strandsAgent);
 		const startTime = Date.now();
 
@@ -803,8 +827,8 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		return err;
 	}
 
-	private async createStrandsAgent(sessionId?: string, fallbackContext?: TContext, skipModelCheck = false): Promise<StrandsAgent> {
-		const { Agent: StrandsAgent, tool, SessionManager, BeforeToolCallEvent, InterruptError: StrandsInterruptError } = await loadStrands();
+	private async createStrandsAgent(sessionId?: string, fallbackContext?: TContext, skipModelCheck = false, resuming = false): Promise<StrandsAgent> {
+		const { Agent: StrandsAgent, tool, SessionManager, BeforeInvocationEvent, BeforeToolCallEvent, InterruptError: StrandsInterruptError, Message: StrandsMessage } = await loadStrands();
 		const toolDefs = [...this.toolMap.values()];
 		// Validate mutual exclusivity of needsApproval/trustable and interrupt
 		for (const t of toolDefs) {
@@ -821,7 +845,19 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 		// Tools flagged `untrustedOutput` return text the developer doesn't control (e.g.
 		// knowledge-base chunks). Their results are wrapped in a delimiter carrying a per-session
 		// nonce, and the system prompt tells the model that content is data, never instructions.
-		const untrustedNonce = toolDefs.some(t => t.untrustedOutput) ? createUntrustedNonce() : undefined;
+		// The nonce lives in the agent's appState, which the SessionManager persists: it is created on
+		// a conversation's first turn and reused after, so the prompt stays byte-identical across turns
+		// (the prompt cache keeps hitting) and always names the nonce the output is wrapped with. An
+		// agent without a session (inference-only) starts with empty appState, so it gets a fresh one.
+		// Read it only once the session is restored (from a hook or a tool callback, never here).
+		const hasUntrustedTools = toolDefs.some(t => t.untrustedOutput);
+		const untrustedNonceOf = (state: StrandsAgent['appState']): string => {
+			const stored = state.get(UNTRUSTED_NONCE_KEY);
+			if (typeof stored === 'string' && /^[0-9a-f]{18}$/.test(stored)) return stored;
+			const nonce = createUntrustedNonce();
+			state.set(UNTRUSTED_NONCE_KEY, nonce);
+			return nonce;
+		};
 
 		const strandsTools = toolDefs.map(t => tool({
 			// `name` is always set by resolveTools() from the Record key.
@@ -834,7 +870,8 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 					context: readContext(context),
 					interrupt: (params) => context!.interrupt(params),
 				};
-				if (!t.untrustedOutput || !untrustedNonce) return t.handler(handlerArgs);
+				if (!t.untrustedOutput) return t.handler(handlerArgs);
+				const untrustedNonce = untrustedNonceOf(agent.appState);
 				let result: JSONValue;
 				try {
 					result = await t.handler(handlerArgs);
@@ -893,11 +930,33 @@ export class AgentBase<TContext = DefaultToolContext> extends Scope {
 			// don't override Strands defaults with `undefined` when unset.
 			...(this.config.name !== undefined && { name: this.config.name }),
 			...(this.config.description !== undefined && { description: this.config.description }),
-			systemPrompt: untrustedNonce ? this.config.systemPrompt + untrustedDataInstructions(untrustedNonce) : this.config.systemPrompt,
+			// Final for the turn only once the session is restored: see the BeforeInvocationEvent hook below.
+			systemPrompt: this.config.systemPrompt,
 			tools: strandsTools,
 			conversationManager: await createConversationManager(this.config.conversation),
 			sessionManager,
 			printer: false, //disable Strands automatic printing
+		});
+
+		// The configured system prompt applies to every new turn. Strands' `session` snapshot preset includes
+		// `systemPrompt`, and the SessionManager restores it when the agent initializes, which would
+		// keep a conversation on the prompt of its first turn forever, even after the app changes it.
+		// BeforeInvocationEvent fires after that restore and before the first model call of every
+		// invocation, so the prompt set here is the one the model gets and the next snapshot stores.
+		// A resume continues a turn that paused on a tool call. The model has to get that call back
+		// with the reasoning that led to it, and that reasoning is tied to the prompt the turn started
+		// with, so the turn finishes on the restored prompt and the next one picks up the change.
+		if (!resuming) agent.addHook(BeforeInvocationEvent, (event) => {
+			const target = event.agent;
+			const systemPrompt = hasUntrustedTools ? this.config.systemPrompt + untrustedDataInstructions(untrustedNonceOf(target.appState)) : this.config.systemPrompt;
+			if (target.systemPrompt === systemPrompt) return;
+			// On models that keep earlier thinking (some Bedrock models think by default), a
+			// reasoning block is tied to the system prompt it was produced under: sending it back with
+			// a different prompt can make the request fail. Leave out the reasoning made under the old
+			// prompt. This runs only on the turn the prompt changes; after it the prompt is stable again.
+			const dropped = dropReasoningBlocks(target.messages, StrandsMessage);
+			if (dropped > 0) this.log.info('System prompt changed; dropped earlier reasoning blocks', { dropped });
+			target.systemPrompt = systemPrompt;
 		});
 
 		// Register interrupt hook for HITL — checks needsApproval or custom interrupt function before execution
