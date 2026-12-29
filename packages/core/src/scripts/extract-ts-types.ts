@@ -196,7 +196,7 @@ function withDefaultInstantiations(
 	host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) =>
 		resolve(fileName) === shimPath
 			? ts.createSourceFile(fileName, shim, languageVersion, true)
-			: getSourceFile(fileName, languageVersion, onError, shouldCreate);
+			: (program.getSourceFile(fileName) ?? getSourceFile(fileName, languageVersion, onError, shouldCreate));
 	const fileExists = host.fileExists.bind(host);
 	host.fileExists = (fileName) => resolve(fileName) === shimPath || fileExists(fileName);
 	const extended = ts.createProgram([...program.getRootFileNames(), shimPath], options, host, program);
