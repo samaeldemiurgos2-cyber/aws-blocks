@@ -32,11 +32,16 @@ async function rpc(
 const note = (page: Page, text: string) => page.getByTestId('note-item').filter({ hasText: text });
 
 // Server-initiated OIDC sign-in through the auth block's signin route: the
-// browser follows signin → stub IdP authorize (auto-approved) → callback (sets
-// the session cookie) → app. After this the page's cookie jar is authenticated,
-// so page.request calls the gated api as the signed-in user.
+// browser follows signin → stub IdP authorize → callback (sets the session
+// cookie) → app. Without `onAuthorize` the stub stops at its account picker,
+// which is a valid app: accept the preselected user. After this the page's
+// cookie jar is authenticated, so page.request calls the gated api as the
+// signed-in user.
 async function signIn(page: Page): Promise<void> {
 	await page.goto(`${BASE}/cdk-blocks/auth/signin/stub`);
+	if (new URL(page.url()).pathname.endsWith('/auth/idp/stub/authorize')) {
+		await page.getByRole('button', { name: 'Continue' }).click();
+	}
 	await expect(page.getByTestId('profile-sub')).toBeVisible({ timeout: SIGNIN });
 	await expect
 		.poll(async () => (await page.getByTestId('profile-sub').textContent())?.trim() ?? '', { timeout: SIGNIN })
