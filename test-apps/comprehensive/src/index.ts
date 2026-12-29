@@ -339,9 +339,8 @@ function createChatForConvo(conversationId: string) {
 					? channel.subscribe(handlerOrOptions)
 					: channel.subscribe(handlerOrOptions);
 			},
-			sendMessage: async (channelId, message, convId) => {
-				await api.agentStream(message, convId ?? undefined, channelId);
-			},
+			// Return the backend's result: createChat reads the turn's dispatchId from it.
+			sendMessage: (channelId, message, convId) => api.agentStream(message, convId ?? undefined, channelId),
 			resume: async (channelId, responses, convId) => {
 				await api.agentResume(channelId, responses.map(r => ({ interruptId: r.interruptId, approved: r.approved ?? false, trust: r.trust, toolName: r.toolName, input: r.input })), convId ?? undefined);
 			},

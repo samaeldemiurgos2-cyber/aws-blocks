@@ -29,9 +29,9 @@ function cannedTransport(api: typeof apiType) {
         ? channel.subscribe(handlerOrOptions)
         : channel.subscribe(handlerOrOptions);
     },
-    sendMessage: async (channelId, message, conversationId) => {
-      await api.cannedStream(message, conversationId ?? undefined, channelId);
-    },
+    // Return the backend's result: createChat reads the turn's dispatchId from it.
+    sendMessage: (channelId, message, conversationId) =>
+      api.cannedStream(message, conversationId ?? undefined, channelId),
     resume: async (channelId, responses, conversationId) => {
       await api.cannedResume(
         channelId,
@@ -127,6 +127,22 @@ export function agentTests(getApi: () => typeof apiType) {
         await done;
         assert.ok(chunks.filter((c: any) => c.type === 'text-delta').length > 0, 'should receive text-delta chunks');
         assert.ok(chunks.some((c: any) => c.type === 'done'), 'should receive done chunk');
+      });
+
+      test('every chunk and saved message of a turn carries its dispatchId', { timeout: 60_000 }, async () => {
+        const api = getApi();
+        const { conversationId } = await api.cannedCreateConversationId();
+        const { channel } = await api.cannedGetChannel(conversationId);
+        const chunks: AgentStreamChunk[] = [];
+        const sub = channel.subscribe((chunk) => { chunks.push(chunk); });
+        await sub.established;
+        const { dispatchId } = await api.cannedStream('Say hello', conversationId, conversationId);
+        assert.ok(dispatchId, 'the backend returns the id of the turn');
+        await waitUntil(() => chunks.some(c => c.type === 'done'), 55_000, 'No done chunk within 55s');
+        sub.unsubscribe();
+        assert.deepStrictEqual(chunks.filter(c => c.dispatchId !== dispatchId), []);
+        const { messages } = await api.cannedGetConversation(conversationId);
+        assert.deepStrictEqual(messages.map(m => [m.role, m.dispatchId]), [['user', dispatchId], ['assistant', dispatchId]]);
       });
 
       test('agentGetRawDescriptor returns a fresh, well-formed chunks-channel descriptor', async () => {
@@ -1057,9 +1073,8 @@ export function agentTests(getApi: () => typeof apiType) {
                 : channel.subscribe(handlerOrOptions);
               return sub;
             },
-            sendMessage: async (channelId, message, convId) => {
-              await api.agentStream(message, convId ?? undefined, channelId);
-            },
+            sendMessage: (channelId, message, convId) =>
+              api.agentStream(message, convId ?? undefined, channelId),
             resume: async (channelId, responses, convId) => {
               await api.agentResume(
                 channelId,

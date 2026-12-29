@@ -340,12 +340,12 @@ describe('needsApproval and interrupt mutual exclusivity', () => {
 // ── AgentStreamResult.toJSON() ───────────────────────────────────────────────
 
 describe('AgentStreamResult.toJSON()', () => {
-	test('serializes to { channelId, channel: null }', async () => {
+	test('serializes to { channelId, channel: null, dispatchId }', async () => {
 		const scope = new Scope('test-tojson');
 		const agent = new Agent(scope, 'tj', { systemPrompt: 'test', model: { deployed: { provider: 'canned' }, local: { provider: 'canned' } } });
 		const result = await agent.stream('hello', { userId: 'test-user' });
 		const serialized = JSON.parse(JSON.stringify(result));
-		assert.deepStrictEqual(serialized, { channelId: result.channelId, channel: null });
+		assert.deepStrictEqual(serialized, { channelId: result.channelId, channel: null, dispatchId: result.dispatchId });
 	});
 });
 
@@ -807,18 +807,20 @@ describe('complete() after the turn already ended', () => {
 		assert.strictEqual((await resumed).type, 'done', "the resumed turn's done, not the earlier interrupt");
 	});
 
-	test('final chunks carry their dispatch id; other chunk types and their routing are unchanged', TIMEOUT, async () => {
+	test('every chunk carries the dispatch id of its turn, and complete() still settles on the final one', TIMEOUT, async () => {
 		const agent = new Agent(new Scope('test-complete-stamp'), 'cs', { systemPrompt: 'test', inferenceOnly: true, model: canned, streamingMode: 'token' });
 		const channelId = crypto.randomUUID();
 		const channel = await agent.getChannel(channelId, { userId });
 		const chunks: AgentStreamChunk[] = [];
 		const sub = channel.subscribe((chunk) => { chunks.push(chunk); });
-		const done = await (await agent.stream('hello', { channelId, userId })).complete();
+		const result = await agent.stream('hello', { channelId, userId });
+		const done = await result.complete();
 		sub.unsubscribe();
-		assert.match(done.dispatchId ?? '', /^[0-9a-f-]{36}$/);
+		assert.match(result.dispatchId ?? '', /^[0-9a-f-]{36}$/);
+		assert.strictEqual(done.dispatchId, result.dispatchId);
 		assert.deepStrictEqual(chunks.filter(c => c.type !== 'text-delta'), [done], 'a browser subscriber sees the same done chunk');
 		assert.ok(chunks.some(c => c.type === 'text-delta'));
-		assert.ok(chunks.filter(c => c.type === 'text-delta').every(c => c.dispatchId === undefined));
+		assert.ok(chunks.every(c => c.dispatchId === result.dispatchId && c.resumedInterruptIds?.length === 0));
 	});
 
 	test('a final chunk without a dispatch id, from a runtime that predates it, still settles complete()', TIMEOUT, async () => {
@@ -2764,7 +2766,9 @@ describe('token usage of a turn that does not finish', () => {
 		const result = await agent.stream('hello', { conversationId, userId: 'test-user' });
 		await assert.rejects(() => result.complete());
 		const history = await agent.getConversation(conversationId, { userId: 'test-user' });
-		return history.filter((m) => m.role === 'assistant');
+		const rows = history.filter((m) => m.role === 'assistant');
+		assert.ok(rows.every((m) => m.dispatchId === result.dispatchId), 'every row names its turn');
+		return rows;
 	}
 
 	async function failedTurnMetadata(agent: Agent, beforeTurn?: () => void) {
@@ -5958,6 +5962,576 @@ describe('createChat', () => {
 		await flush();
 	});
 
+	// ── newConversation() / destroy() while a turn is starting ──────────────────
+	// sendMessage awaits createConversation(), then the subscription, then the submit, before
+	// the stream consumer runs. These tests abandon the turn at each of those steps.
+
+	/** A promise the test settles by hand. */
+	interface Deferred<T> {
+		promise: Promise<T>;
+		resolve: (value: T) => void;
+		reject: (err: Error) => void;
+	}
+	function deferred<T>(): Deferred<T> {
+		let resolve: (value: T) => void = () => {};
+		let reject: (err: Error) => void = () => {};
+		const promise = new Promise<T>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		return { promise, resolve, reject };
+	}
+
+	/**
+	 * A `realtimeTransport` whose io calls park until the test settles them, so a test can call
+	 * newConversation()/destroy() between any two steps of a turn.
+	 * - `subscriptions[i]` is the i-th `io.subscribe` call: `attach()` resolves it with a handle
+	 *   (confirmed, unless the test passes its own `established`), `fail()` rejects it, `push()`
+	 *   delivers a chunk, `disconnect()` reports a lost connection, `unsubscribes` counts the
+	 *   handle's unsubscribe calls.
+	 * - `submitted[i]` is the i-th turn sent to the backend (`message` is null for a resume):
+	 *   `accept()` / `fail()` settle that call.
+	 */
+	function handDrivenIo() {
+		const subscriptions: {
+			attach: (established?: Promise<void>) => void;
+			fail: (err: Error) => void;
+			push: (chunk: AgentStreamChunk) => void;
+			disconnect: (reason: DisconnectReason) => void;
+			unsubscribes: number;
+		}[] = [];
+		const submitted: {
+			message: string | null;
+			conversationId: string | null;
+			accept: () => void;
+			fail: (err: Error) => void;
+		}[] = [];
+		const submit = (message: string | null, conversationId: string | null) => {
+			const call = deferred<void>();
+			submitted.push({ message, conversationId, accept: () => call.resolve(), fail: call.reject });
+			return call.promise;
+		};
+		const transport = realtimeTransport({
+			subscribe: (_channelId, handlerOrOptions) => {
+				const call = deferred<{ unsubscribe(): void; established: Promise<void> }>();
+				const subscription = {
+					attach: (established: Promise<void> = Promise.resolve()) =>
+						call.resolve({
+							established,
+							unsubscribe() {
+								subscription.unsubscribes++;
+							},
+						}),
+					fail: call.reject,
+					push: typeof handlerOrOptions === 'function' ? handlerOrOptions : handlerOrOptions.onMessage,
+					disconnect: (reason: DisconnectReason) => {
+						if (typeof handlerOrOptions !== 'function') handlerOrOptions.onDisconnect?.(reason);
+					},
+					unsubscribes: 0,
+				};
+				subscriptions.push(subscription);
+				return call.promise;
+			},
+			sendMessage: (_channelId, message, conversationId) => submit(message, conversationId),
+			resume: (_channelId, _responses, conversationId) => submit(null, conversationId),
+		});
+		return { transport, subscriptions, submitted };
+	}
+
+	test('newConversation() while the first turn creates its conversation does not adopt that conversation', async () => {
+		const io = handDrivenIo();
+		const creating: Deferred<{ conversationId: string }>[] = [];
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: () => {
+					const call = deferred<{ conversationId: string }>();
+					creating.push(call);
+					return call.promise;
+				},
+				getConversation: async () => ({ messages: [] }),
+			},
+		});
+
+		const first = chat.sendMessage('first'); // createConversation() is in flight
+		chat.newConversation();
+		creating[0].resolve({ conversationId: 'conv-abandoned' });
+		await flush();
+		assert.strictEqual(chat.getConversationId(), null, 'the abandoned turn must not set the conversation');
+		assert.strictEqual(await first, true);
+
+		// The next turn creates a conversation of its own and runs on it.
+		const second = chat.sendMessage('second');
+		await flush();
+		assert.strictEqual(creating.length, 2, 'the next turn must create its own conversation');
+		creating[1].resolve({ conversationId: 'conv-new' });
+		await flush();
+		io.subscriptions[0].attach();
+		await flush();
+		io.submitted[0].accept();
+		assert.strictEqual(await second, true);
+		assert.deepStrictEqual(
+			io.submitted.map((turn) => [turn.message, turn.conversationId]),
+			[['second', 'conv-new']],
+			'only the second turn is submitted, on its own conversation',
+		);
+		assert.strictEqual(chat.getConversationId(), 'conv-new');
+
+		chat.destroy();
+		await flush();
+	});
+
+	test('newConversation() while the turn subscribes does not submit the turn', async () => {
+		const io = handDrivenIo();
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: async () => ({ conversationId: 'conv-1' }),
+				getConversation: async () => ({ messages: [] }),
+			},
+		});
+
+		const first = chat.sendMessage('first');
+		await flush(); // parked on io.subscribe
+		assert.strictEqual(io.subscriptions.length, 1);
+		chat.newConversation(); // unsubscribes the turn's stream
+		io.subscriptions[0].attach(); // the subscription is confirmed late
+		await flush();
+
+		assert.strictEqual(io.subscriptions[0].unsubscribes, 1, 'the late subscription is closed, once');
+		assert.deepStrictEqual(io.submitted, [], 'a turn whose stream was unsubscribed must not be submitted');
+		assert.strictEqual(await first, true);
+		assert.deepStrictEqual(chat.getMessages(), []);
+	});
+
+	test('a send right after newConversation() is accepted when the abandoned turn had not started consuming', async () => {
+		const io = handDrivenIo();
+		const loading: boolean[] = [];
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: async () => ({ conversationId: `conv-${io.subscriptions.length + 1}` }),
+				getConversation: async () => ({ messages: [] }),
+			},
+			onLoadingChange: (l) => loading.push(l),
+		});
+
+		void chat.sendMessage('first');
+		await flush(); // parked on io.subscribe: the stream consumer has not started
+		chat.newConversation();
+		let accepted: boolean | undefined;
+		const second = chat.sendMessage('second').then((result) => {
+			accepted = result;
+		});
+		await flush();
+		assert.notStrictEqual(accepted, false, 'the send after newConversation() must not be dropped');
+
+		// The abandoned turn's subscription is confirmed late: it must leave the new turn alone.
+		io.subscriptions[0].attach();
+		await flush();
+		assert.strictEqual(chat.isLoading(), true, 'the abandoned turn must not clear the new turn loading');
+
+		io.subscriptions[1].attach();
+		await flush();
+		io.submitted[0].accept();
+		await second;
+		assert.strictEqual(accepted, true);
+		assert.deepStrictEqual(
+			io.submitted.map((turn) => turn.message),
+			['second'],
+			'only the second turn is submitted',
+		);
+		io.subscriptions[1].push({ type: 'done', text: 'answer' });
+		await flush();
+		assert.strictEqual(chat.isLoading(), false, 'the second turn ends on its done chunk');
+		assert.deepStrictEqual(loading, [true, false, true, false]);
+	});
+
+	test('newConversation() clears loading when the abandoned turn never settles', async () => {
+		const io = handDrivenIo();
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: async () => ({ conversationId: 'conv-1' }),
+				getConversation: async () => ({ messages: [] }),
+			},
+		});
+
+		void chat.sendMessage('first');
+		await flush(); // parked on io.subscribe, which this test never settles
+		chat.newConversation();
+		await flush();
+		assert.strictEqual(chat.isLoading(), false, 'loading must not stay true for an abandoned turn');
+	});
+
+	test('a turn resumed from onInterrupt keeps loading when the interrupted turn ends', async () => {
+		const io = handDrivenIo();
+		const loading: boolean[] = [];
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: async () => ({ conversationId: 'conv-1' }),
+				getConversation: async () => ({ messages: [] }),
+			},
+			onLoadingChange: (l) => loading.push(l),
+			// Answer at once, while the interrupted turn's stream consumer is still closing.
+			onInterrupt: (interrupts) => {
+				void chat.sendMessage({
+					interruptResponses: interrupts.map((i) => ({ interruptId: i.interruptId, approved: true })),
+				});
+			},
+		});
+
+		const first = chat.sendMessage('first');
+		await flush();
+		io.subscriptions[0].attach();
+		await flush();
+		io.submitted[0].accept();
+		await first;
+		io.subscriptions[0].push({ type: 'interrupt', interrupts: [{ id: 'i1', name: 'approve:x' }] });
+		await flush(); // the first turn's consumer has ended; the resume is parked on io.subscribe
+
+		assert.strictEqual(io.subscriptions.length, 2, 'the resume opened its own subscription');
+		assert.strictEqual(chat.isLoading(), true, 'the ended turn must not clear the resumed turn loading');
+		assert.deepStrictEqual(loading, [true, false, true]);
+
+		chat.destroy();
+		await flush();
+	});
+
+	test('destroy() while the turn creates its conversation opens no subscription and submits nothing', async () => {
+		const io = handDrivenIo();
+		const creating = deferred<{ conversationId: string }>();
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: () => creating.promise,
+				getConversation: async () => ({ messages: [] }),
+			},
+		});
+
+		const sent = chat.sendMessage('first'); // createConversation() is in flight
+		chat.destroy();
+		creating.resolve({ conversationId: 'conv-1' });
+		await flush();
+
+		assert.strictEqual(io.subscriptions.length, 0, 'a destroyed chat must not open a subscription');
+		assert.deepStrictEqual(io.submitted, [], 'a destroyed chat must not submit the turn');
+		assert.strictEqual(await sent, true);
+	});
+
+	test('destroy() while the turn subscribes closes the late subscription and submits nothing', async () => {
+		const io = handDrivenIo();
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: async () => ({ conversationId: 'conv-1' }),
+				getConversation: async () => ({ messages: [] }),
+			},
+		});
+
+		const sent = chat.sendMessage('first');
+		await flush(); // parked on io.subscribe
+		chat.destroy();
+		io.subscriptions[0].attach(); // the subscription is confirmed late
+		await flush();
+
+		assert.strictEqual(io.subscriptions[0].unsubscribes, 1, 'the late subscription is closed, once');
+		assert.deepStrictEqual(io.submitted, [], 'a destroyed chat must not submit the turn');
+		assert.strictEqual(await sent, true);
+	});
+
+	// bb-realtime does not settle `established` when a subscription is unsubscribed before the
+	// server confirms it, so the abandoned turn cannot wait for that promise to stop.
+	const abandonCalls: ('newConversation' | 'destroy')[] = ['newConversation', 'destroy'];
+	for (const abandon of abandonCalls) {
+		test(`${abandon}() settles a send whose subscription is never confirmed, and closes it once`, async () => {
+			const io = handDrivenIo();
+			const calls: string[] = [];
+			const chat = createChat({
+				transport: io.transport,
+				api: {
+					createConversation: async () => ({ conversationId: 'conv-1' }),
+					getConversation: async () => ({ messages: [] }),
+				},
+				onMessagesChange: () => calls.push('onMessagesChange'),
+				onLoadingChange: () => calls.push('onLoadingChange'),
+				onError: () => calls.push('onError'),
+			});
+
+			const sent = chat.sendMessage('first');
+			await flush();
+			io.subscriptions[0].attach(new Promise<void>(() => {})); // the handle arrives, its confirmation never does
+			await flush();
+			if (abandon === 'newConversation') chat.newConversation();
+			else chat.destroy();
+			const state = { messages: chat.getMessages(), loading: chat.isLoading(), conversationId: chat.getConversationId() };
+			calls.length = 0; // only callbacks fired by the abandoned turn count
+
+			// A bounded wait: a send that never settles fails this assertion instead of hanging the run.
+			const outcome = await Promise.race([sent, flush().then((): 'pending' => 'pending')]);
+			assert.strictEqual(outcome, true, 'the abandoned send must settle');
+			assert.deepStrictEqual(io.submitted, [], 'the abandoned turn must not be submitted');
+			assert.strictEqual(io.subscriptions[0].unsubscribes, 1, 'its subscription is closed exactly once');
+			assert.deepStrictEqual(calls, [], 'the abandoned turn fires no callbacks');
+			assert.deepStrictEqual(
+				{ messages: chat.getMessages(), loading: chat.isLoading(), conversationId: chat.getConversationId() },
+				state,
+				'the abandoned turn changes no state',
+			);
+		});
+	}
+
+	test('chunks the abandoned turn had buffered do not reach the next turn', async () => {
+		const io = handDrivenIo();
+		const chunks: AgentStreamChunk[] = [];
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: async () => ({ conversationId: `conv-${io.subscriptions.length + 1}` }),
+				getConversation: async () => ({ messages: [] }),
+			},
+			onChunk: (chunk) => chunks.push(chunk),
+		});
+
+		const first = chat.sendMessage('first');
+		await flush();
+		io.subscriptions[0].attach();
+		await flush();
+		io.submitted[0].accept();
+		await first;
+		await flush(); // the first turn's consumer is waiting for chunks
+
+		// Two chunks arrive, and the user starts over before the consumer has handled them.
+		io.subscriptions[0].push({ type: 'text-delta', text: 'stale ' });
+		io.subscriptions[0].push({ type: 'text-delta', text: 'answer' });
+		chat.newConversation();
+		void chat.sendMessage('second');
+		await flush();
+
+		assert.deepStrictEqual(chunks, [], 'the abandoned turn chunks must not be reported');
+		assert.deepStrictEqual(
+			chat.getMessages().map((m) => [m.role, m.content]),
+			[
+				['user', 'second'],
+				['assistant', ''],
+			],
+			'the abandoned turn text must not land in the next turn',
+		);
+
+		chat.destroy();
+		await flush();
+	});
+
+	test('a send accepted while an earlier turn still waits for its subscription supersedes that turn', async (t) => {
+		t.mock.timers.enable({ apis: ['setTimeout'] });
+		const io = handDrivenIo();
+		const chat = createChat({
+			transport: io.transport,
+			api: {
+				createConversation: async () => ({ conversationId: 'conv-1' }),
+				getConversation: async () => ({ messages: [] }),
+			},
+		});
+
+		const first = chat.sendMessage('first');
+		await flush();
+		io.subscriptions[0].attach(new Promise<void>(() => {})); // never confirmed
+		await flush();
+		// The connection drops and stays silent: the failsafe ends the first turn's loading.
+		io.subscriptions[0].disconnect('timeout');
+		t.mock.timers.tick(660_001);
+		assert.strictEqual(chat.isLoading(), false, 'the failsafe cleared loading');
+
+		const second = chat.sendMessage('second');
+		const outcome = await Promise.race([first, flush().then((): 'pending' => 'pending')]);
+		assert.strictEqual(outcome, true, 'the superseded send must settle');
+		assert.strictEqual(io.subscriptions[0].unsubscribes, 1, 'its subscription is closed exactly once');
+		assert.strictEqual(io.subscriptions.length, 2, 'the second turn opened its own subscription');
+
+		io.subscriptions[1].attach();
+		await flush();
+		io.submitted[0].accept();
+		assert.strictEqual(await second, true);
+		assert.deepStrictEqual(
+			io.submitted.map((turn) => turn.message),
+			['second'],
+			'only the second turn is submitted',
+		);
+		assert.strictEqual(chat.isLoading(), true, 'the second turn is in flight');
+
+		chat.destroy();
+		await flush();
+	});
+
+	// newConversation() can run on any microtask between a step settling and the turn acting on
+	// its result, for example from the caller's own promise chain. The transport here is a plain
+	// ChatTransport, so no transport-internal hop hides the gap.
+	const turnSteps: ('createConversation' | 'established' | 'run')[] = ['createConversation', 'established', 'run'];
+	for (const settled of turnSteps) {
+		test(`after newConversation() the turn calls nothing more, on whichever microtask it lands once ${settled} settles`, async () => {
+			for (let depth = 0; depth <= 8; depth++) {
+				const events: string[] = [];
+				const creating = deferred<{ conversationId: string }>();
+				const established = deferred<void>();
+				const running = deferred<{ channelId: string }>();
+				const chat = createChat({
+					transport: {
+						subscribe(): ChunkStream {
+							events.push('subscribe');
+							const closed = deferred<void>();
+							return {
+								established: established.promise,
+								unsubscribe: () => closed.resolve(),
+								// The consumer asks for the iterator when it starts; it ends on unsubscribe.
+								[Symbol.asyncIterator]() {
+									events.push('consume');
+									return {
+										next: async (): Promise<IteratorResult<AgentStreamChunk>> => {
+											await closed.promise;
+											return { value: undefined, done: true };
+										},
+									};
+								},
+							};
+						},
+						run() {
+							events.push('run');
+							return running.promise;
+						},
+					},
+					api: {
+						createConversation: () => creating.promise,
+						getConversation: async () => ({ messages: [] }),
+					},
+				});
+
+				// Advance the turn to the step under test.
+				void chat.sendMessage('first');
+				if (settled !== 'createConversation') {
+					creating.resolve({ conversationId: 'conv-1' });
+					await flush();
+				}
+				if (settled === 'run') {
+					established.resolve();
+					await flush();
+				}
+
+				// Settle the step, then call newConversation() `depth` microtasks later.
+				let abandon = () => {
+					events.push('newConversation');
+					chat.newConversation();
+				};
+				for (let i = 0; i < depth; i++) {
+					const next = abandon;
+					abandon = () => queueMicrotask(next);
+				}
+				if (settled === 'createConversation') creating.resolve({ conversationId: 'conv-1' });
+				else if (settled === 'established') established.resolve();
+				else running.resolve({ channelId: 'conv-1' });
+				abandon();
+				await flush();
+
+				assert.deepStrictEqual(
+					events.slice(events.indexOf('newConversation') + 1),
+					[],
+					`newConversation() ${depth} microtask(s) after ${settled} settled: the turn went on`,
+				);
+				chat.destroy();
+				await flush();
+			}
+		});
+	}
+
+	// newConversation() / destroy() called from a callback that sendMessage itself fires, before
+	// the turn's first await.
+	const sendCallbacks: ('onMessagesChange' | 'onLoadingChange')[] = ['onMessagesChange', 'onLoadingChange'];
+	for (const callback of sendCallbacks) {
+		for (const abandon of abandonCalls) {
+			test(`${abandon}() from the ${callback} that sendMessage fires stops the send before any call`, async () => {
+				const io = handDrivenIo();
+				let created = 0;
+				let pending = true; // abandon once, on the first notification of the send
+				let abandoned = false;
+				const after: string[] = []; // callbacks fired once newConversation()/destroy() has returned
+				const notified = (name: 'onMessagesChange' | 'onLoadingChange', fromSend: boolean) => {
+					if (abandoned) after.push(name);
+					if (!pending || name !== callback || !fromSend) return;
+					pending = false;
+					if (abandon === 'newConversation') chat.newConversation();
+					else chat.destroy();
+					abandoned = true;
+				};
+				const chat = createChat({
+					transport: io.transport,
+					api: {
+						createConversation: async () => {
+							created++;
+							return { conversationId: 'conv-1' };
+						},
+						getConversation: async () => ({ messages: [] }),
+					},
+					onMessagesChange: () => notified('onMessagesChange', true),
+					onLoadingChange: (isLoading) => notified('onLoadingChange', isLoading),
+				});
+
+				const outcome = await Promise.race([chat.sendMessage('first'), flush().then((): 'pending' => 'pending')]);
+				await flush();
+
+				assert.strictEqual(outcome, true, 'the send must settle');
+				assert.strictEqual(created, 0, 'no conversation is created');
+				assert.strictEqual(io.subscriptions.length, 0, 'no subscription is opened');
+				assert.deepStrictEqual(io.submitted, [], 'no turn is submitted');
+				assert.deepStrictEqual(after, [], `no callback fires once ${abandon}() has returned`);
+				if (abandon === 'newConversation') {
+					assert.deepStrictEqual(chat.getMessages(), [], 'the chat is the fresh one');
+					assert.strictEqual(chat.isLoading(), false, 'the fresh chat is not loading');
+				}
+			});
+		}
+	}
+
+	const startSteps: ('createConversation' | 'subscribe' | 'submit')[] = ['createConversation', 'subscribe', 'submit'];
+	for (const step of startSteps) {
+		test(`a ${step} failure after destroy() fires no callbacks`, async () => {
+			const io = handDrivenIo();
+			const creating = deferred<{ conversationId: string }>();
+			const calls: string[] = [];
+			const chat = createChat({
+				transport: io.transport,
+				api: {
+					createConversation: () => creating.promise,
+					getConversation: async () => ({ messages: [] }),
+				},
+				onMessagesChange: () => calls.push('onMessagesChange'),
+				onLoadingChange: () => calls.push('onLoadingChange'),
+				onError: () => calls.push('onError'),
+			});
+
+			// Advance the turn to `step`, destroy the chat, then fail that step.
+			const sent = chat.sendMessage('first');
+			if (step !== 'createConversation') {
+				creating.resolve({ conversationId: 'conv-1' });
+				await flush();
+			}
+			if (step === 'submit') {
+				io.subscriptions[0].attach();
+				await flush();
+			}
+			chat.destroy();
+			calls.length = 0; // only callbacks fired after destroy() count
+
+			const failure = new Error(`${step} failed`);
+			if (step === 'createConversation') creating.reject(failure);
+			else if (step === 'subscribe') io.subscriptions[0].fail(failure);
+			else io.submitted[0].fail(failure);
+			await flush();
+
+			assert.deepStrictEqual(calls, [], 'no callback may fire after destroy()');
+			assert.strictEqual(await sent, true);
+		});
+	}
+
 	// ── Mid-turn reconnect re-sync + bounded failsafe (ported from useChat) ──────
 	// These mirror the useChat reconnect spec (search 'reconnect re-syncs' above),
 	// adapted to createChat's ChunkStream/AsyncIterable model via reconnectCapture.
@@ -7001,6 +7575,583 @@ describe('createChat loadConversation + metadata narrowing', () => {
 	});
 });
 
+// ── loadConversation superseded while its requests are in flight ─────────────
+
+/** Requests keyed by name whose promises the test settles by hand, to pick the arrival order. */
+function manualRequests() {
+	const pending = new Map<string, { promise: Promise<unknown>; resolve: (value: unknown) => void }>();
+	const entry = (key: string) => {
+		let e = pending.get(key);
+		if (!e) {
+			let resolve!: (value: unknown) => void;
+			const promise = new Promise<unknown>((r) => { resolve = r; });
+			e = { promise, resolve };
+			pending.set(key, e);
+		}
+		return e;
+	};
+	return {
+		wait: (key: string) => entry(key).promise,
+		/** Settle the request, then let its continuation run. */
+		resolve: async (key: string, value: unknown) => { entry(key).resolve(value); await flush(); },
+		/** Fail the request, then let its continuation run. */
+		reject: async (key: string, err: Error) => { entry(key).resolve(Promise.reject(err)); await flush(); },
+	};
+}
+
+type LoadedHistory = { messages: { role: string; content: string; metadata?: unknown }[] };
+type LoadedInterrupts = { interrupts: Array<{ id: string; name: string }> };
+const historyOf = (text: string): LoadedHistory => ({ messages: [{ role: 'assistant', content: text }] });
+
+describe('createChat loadConversation superseded while in flight', () => {
+	function setup() {
+		const requests = manualRequests();
+		const interrupts: string[] = [];
+		let messageChanges = 0;
+		const transport: ChatTransport = {
+			subscribe: () => { throw new Error('loadConversation must not subscribe'); },
+			run: async () => ({ channelId: 'unused' }),
+		};
+		const chat = createChat({
+			transport,
+			api: {
+				createConversation: async () => ({ conversationId: 'unused' }),
+				getConversation: async (id) => (await requests.wait(`history:${id}`)) as LoadedHistory,
+				getPendingInterrupts: async (id) => (await requests.wait(`interrupts:${id}`)) as LoadedInterrupts,
+			},
+			onMessagesChange: () => { messageChanges++; },
+			onInterrupt: (list) => { for (const i of list) interrupts.push(i.interruptId); },
+		});
+		return { chat, requests, interrupts, changes: () => messageChanges };
+	}
+
+	test('history of an earlier load that arrives after a later load is discarded', async () => {
+		const { chat, requests, interrupts } = setup();
+		const loadA = chat.loadConversation('A');
+		const loadB = chat.loadConversation('B');
+
+		await requests.resolve('history:B', historyOf('from B'));
+		await requests.resolve('interrupts:B', { interrupts: [] });
+		// A's responses arrive last.
+		await requests.resolve('history:A', historyOf('from A'));
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await Promise.all([loadA, loadB]);
+
+		assert.strictEqual(chat.getConversationId(), 'B');
+		assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B'], "B must not show A's history");
+		assert.deepStrictEqual(interrupts, [], "A's pending interrupt must not be offered while B is open");
+	});
+
+	test('pending interrupt of an earlier load that arrives after a later load is discarded', async () => {
+		const { chat, requests, interrupts } = setup();
+		const loadA = chat.loadConversation('A');
+		await requests.resolve('history:A', historyOf('from A'));
+		// A is now waiting for its pending interrupts; B is opened meanwhile.
+		const loadB = chat.loadConversation('B');
+		await requests.resolve('history:B', historyOf('from B'));
+		await requests.resolve('interrupts:B', { interrupts: [] });
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await Promise.all([loadA, loadB]);
+
+		assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+		assert.deepStrictEqual(interrupts, [], "A's pending interrupt must not be offered while B is open");
+	});
+
+	test('newConversation() during a load discards the load', async () => {
+		const { chat, requests, interrupts } = setup();
+		const loadA = chat.loadConversation('A');
+		chat.newConversation();
+
+		await requests.resolve('history:A', historyOf('from A'));
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await loadA;
+
+		assert.strictEqual(chat.getConversationId(), null);
+		assert.deepStrictEqual(chat.getMessages(), [], 'the new conversation must stay empty');
+		assert.deepStrictEqual(interrupts, []);
+	});
+
+	test('destroy() during a load discards the load', async () => {
+		const { chat, requests, interrupts, changes } = setup();
+		const loadA = chat.loadConversation('A');
+		chat.destroy();
+
+		await requests.resolve('history:A', historyOf('from A'));
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await loadA;
+
+		assert.strictEqual(changes(), 0, 'no onMessagesChange after destroy()');
+		assert.deepStrictEqual(chat.getMessages(), []);
+		assert.deepStrictEqual(interrupts, [], 'no onInterrupt after destroy()');
+	});
+});
+
+describe('useChat loadConversation superseded while in flight', () => {
+	type Sub = { unsubscribe(): void; established: Promise<void> };
+
+	function setup() {
+		const requests = manualRequests();
+		const interrupts: string[] = [];
+		const open = new Set<string>();
+		let messageChanges = 0;
+		/** A subscription whose open/closed state is recorded in `open`. */
+		const subscription = (channelId: string): Sub => {
+			open.add(channelId);
+			return { unsubscribe: () => { open.delete(channelId); }, established: Promise.resolve() };
+		};
+		const chat = useChat({
+			api: {
+				sendMessage: async () => {},
+				createConversation: async () => ({ conversationId: 'unused' }),
+				getConversation: async (id) => (await requests.wait(`history:${id}`)) as LoadedHistory,
+				getPendingInterrupts: async (id) => (await requests.wait(`interrupts:${id}`)) as LoadedInterrupts,
+			},
+			subscribe: async (channelId) => (await requests.wait(`subscribe:${channelId}`)) as Sub,
+			onMessagesChange: () => { messageChanges++; },
+			onInterrupt: (list) => { for (const i of list) interrupts.push(i.id); },
+		});
+		return { chat, requests, interrupts, open, subscription, changes: () => messageChanges };
+	}
+
+	test('an earlier load that completes after a later load is discarded and its subscription closed', async () => {
+		const { chat, requests, interrupts, open, subscription } = setup();
+		const loadA = chat.loadConversation('A');
+		const loadB = chat.loadConversation('B');
+
+		await requests.resolve('subscribe:B', subscription('B'));
+		await requests.resolve('history:B', historyOf('from B'));
+		await requests.resolve('interrupts:B', { interrupts: [] });
+		// A's responses arrive last.
+		await requests.resolve('subscribe:A', subscription('A'));
+		await requests.resolve('history:A', historyOf('from A'));
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await Promise.all([loadA, loadB]);
+
+		assert.strictEqual(chat.getConversationId(), 'B');
+		assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B'], "B must not show A's history");
+		assert.deepStrictEqual(interrupts, [], "A's pending interrupt must not be offered while B is open");
+		assert.deepStrictEqual([...open], ['B'], "only B's subscription stays open");
+
+		chat.destroy();
+		assert.deepStrictEqual([...open], [], 'destroy() closes every subscription');
+	});
+
+	test('pending interrupt of an earlier load that arrives after a later load is discarded', async () => {
+		const { chat, requests, interrupts, open, subscription } = setup();
+		const loadA = chat.loadConversation('A');
+		await requests.resolve('subscribe:A', subscription('A'));
+		await requests.resolve('history:A', historyOf('from A'));
+		// A is now waiting for its pending interrupts; B is opened meanwhile.
+		const loadB = chat.loadConversation('B');
+		await requests.resolve('subscribe:B', subscription('B'));
+		await requests.resolve('history:B', historyOf('from B'));
+		await requests.resolve('interrupts:B', { interrupts: [] });
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await Promise.all([loadA, loadB]);
+
+		assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+		assert.deepStrictEqual(interrupts, [], "A's pending interrupt must not be offered while B is open");
+		assert.deepStrictEqual([...open], ['B']);
+		chat.destroy();
+	});
+
+	test('destroy() while a load is subscribing closes that subscription', async () => {
+		const { chat, requests, interrupts, open, subscription, changes } = setup();
+		const loadA = chat.loadConversation('A');
+		chat.destroy();
+
+		await requests.resolve('subscribe:A', subscription('A'));
+		await requests.resolve('history:A', historyOf('from A'));
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await loadA;
+
+		assert.deepStrictEqual([...open], [], 'no subscription stays open after destroy()');
+		assert.strictEqual(changes(), 0, 'no onMessagesChange after destroy()');
+		assert.deepStrictEqual(interrupts, [], 'no onInterrupt after destroy()');
+	});
+
+	/** A `subscribe` that returns its handle at once and leaves `established` for the test to settle. */
+	function setupPendingConfirmation() {
+		const subs: Array<{
+			channelId: string;
+			unsubscribed: number;
+			onMessage?: (chunk: AgentStreamChunk) => void;
+			confirm(): void;
+			refuse(err: Error): void;
+		}> = [];
+		const historyRequests: string[] = [];
+		const chunks: AgentStreamChunk[] = [];
+		const chat = useChat({
+			api: {
+				sendMessage: async () => {},
+				createConversation: async () => ({ conversationId: 'unused' }),
+				getConversation: async (id) => { historyRequests.push(id); return historyOf(`from ${id}`); },
+			},
+			subscribe: async (channelId, handlerOrOptions) => {
+				let confirm!: () => void;
+				let refuse!: (err: Error) => void;
+				const established = new Promise<void>((resolve, reject) => { confirm = resolve; refuse = reject; });
+				const sub = {
+					channelId,
+					unsubscribed: 0,
+					onMessage: hasSubscribeOptions(handlerOrOptions) ? handlerOrOptions.onMessage : handlerOrOptions,
+					confirm,
+					refuse,
+				};
+				subs.push(sub);
+				return { unsubscribe: () => { sub.unsubscribed++; }, established };
+			},
+			onChunk: (chunk) => { chunks.push(chunk); },
+		});
+		return { chat, subs, historyRequests, chunks };
+	}
+
+	test('destroy() closes a subscription that is still waiting for confirmation', async () => {
+		const { chat, subs, historyRequests } = setupPendingConfirmation();
+		const loadA = chat.loadConversation('A');
+		await flush();
+		chat.destroy();
+		assert.strictEqual(subs[0]?.unsubscribed, 1, 'closed by destroy(), before any confirmation');
+
+		subs[0]?.confirm();
+		await loadA;
+		assert.strictEqual(subs[0]?.unsubscribed, 1, 'closed exactly once');
+		assert.deepStrictEqual(historyRequests, [], 'the destroyed load must not go on to read history');
+		assert.deepStrictEqual(chat.getMessages(), []);
+	});
+
+	test('a later load closes the subscription an earlier load is still waiting on', async () => {
+		const { chat, subs, historyRequests, chunks } = setupPendingConfirmation();
+		const loadA = chat.loadConversation('A');
+		await flush();
+		const loadB = chat.loadConversation('B');
+		assert.strictEqual(subs[0]?.unsubscribed, 1, "A's subscription is closed as soon as B is opened");
+		await flush();
+		subs[1]?.confirm();
+		await loadB;
+
+		// A chunk A's closed subscription had buffered, then its confirmation failing.
+		subs[0]?.onMessage?.({ type: 'text-delta', text: 'late chunk from A' });
+		subs[0]?.refuse(new Error('closed'));
+		await loadA;
+
+		assert.deepStrictEqual(chunks, [], "A's chunk must not reach the chat while B is open");
+		assert.strictEqual(subs.length, 2, 'the superseded load must not retry its subscription');
+		assert.strictEqual(subs[0]?.unsubscribed, 1, 'closed exactly once');
+		assert.strictEqual(subs[1]?.unsubscribed, 0, "B's subscription stays open");
+		assert.deepStrictEqual(historyRequests, ['B']);
+		assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+		chat.destroy();
+		assert.strictEqual(subs[1]?.unsubscribed, 1);
+	});
+
+	test('destroy() closes a retried subscription that is still waiting for confirmation', async (t) => {
+		t.mock.method(console, 'warn', () => {});
+		const { chat, subs, historyRequests } = setupPendingConfirmation();
+		const loadA = chat.loadConversation('A');
+		await flush();
+		subs[0]?.refuse(new Error('stale token'));
+		await flush();
+		assert.strictEqual(subs.length, 2, 'the load retries with a second subscription');
+		chat.destroy();
+		assert.strictEqual(subs[1]?.unsubscribed, 1, 'the retry is closed by destroy(), before any confirmation');
+
+		subs[1]?.refuse(new Error('closed'));
+		await loadA;
+		assert.strictEqual(subs[0]?.unsubscribed, 1);
+		assert.strictEqual(subs[1]?.unsubscribed, 1, 'closed exactly once');
+		assert.deepStrictEqual(historyRequests, []);
+	});
+
+	// A closed subscription's `established` may never settle: the superseded load must
+	// not wait for it. These tests never confirm or refuse the closed subscription.
+	test('destroy() ends a load whose subscription confirmation never settles', async () => {
+		const { chat, subs, historyRequests } = setupPendingConfirmation();
+		const loadA = chat.loadConversation('A');
+		await flush();
+		chat.destroy();
+
+		assert.strictEqual(await resolvesSoon(loadA), true, 'the destroyed load must resolve, not hang');
+		assert.strictEqual(subs.length, 1, 'no retry');
+		assert.strictEqual(subs[0]?.unsubscribed, 1, 'closed exactly once');
+		assert.deepStrictEqual(historyRequests, []);
+		assert.deepStrictEqual(chat.getMessages(), []);
+	});
+
+	test('a later load ends an earlier load whose subscription confirmation never settles', async () => {
+		const { chat, subs, historyRequests } = setupPendingConfirmation();
+		const loadA = chat.loadConversation('A');
+		await flush();
+		const loadB = chat.loadConversation('B');
+
+		assert.strictEqual(await resolvesSoon(loadA), true, 'the superseded load must resolve, not hang');
+		subs[1]?.confirm();
+		await loadB;
+
+		assert.strictEqual(subs.length, 2, 'the superseded load must not retry its subscription');
+		assert.strictEqual(subs[0]?.unsubscribed, 1, 'closed exactly once');
+		assert.strictEqual(subs[1]?.unsubscribed, 0, "B's subscription stays open");
+		assert.strictEqual(chat.getConversationId(), 'B');
+		assert.deepStrictEqual(historyRequests, ['B']);
+		assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+		chat.destroy();
+	});
+
+	test('destroy() ends a load whose retried subscription confirmation never settles', async (t) => {
+		t.mock.method(console, 'warn', () => {});
+		const { chat, subs, historyRequests } = setupPendingConfirmation();
+		const loadA = chat.loadConversation('A');
+		await flush();
+		subs[0]?.refuse(new Error('stale token'));
+		await flush();
+		chat.destroy();
+
+		assert.strictEqual(await resolvesSoon(loadA), true, 'the destroyed load must resolve, not hang');
+		assert.strictEqual(subs.length, 2, 'one retry, none after destroy()');
+		assert.strictEqual(subs[0]?.unsubscribed, 1);
+		assert.strictEqual(subs[1]?.unsubscribed, 1, 'closed exactly once');
+		assert.deepStrictEqual(historyRequests, []);
+		assert.deepStrictEqual(chat.getMessages(), []);
+	});
+
+	test('a later load ends an earlier load whose retried subscription confirmation never settles', async (t) => {
+		t.mock.method(console, 'warn', () => {});
+		const { chat, subs, historyRequests } = setupPendingConfirmation();
+		const loadA = chat.loadConversation('A');
+		await flush();
+		subs[0]?.refuse(new Error('stale token'));
+		await flush();
+		const loadB = chat.loadConversation('B');
+
+		assert.strictEqual(await resolvesSoon(loadA), true, 'the superseded load must resolve, not hang');
+		subs[2]?.confirm();
+		await loadB;
+
+		assert.deepStrictEqual(subs.map((s) => s.channelId), ['A', 'A', 'B']);
+		assert.deepStrictEqual(subs.map((s) => s.unsubscribed), [1, 1, 0], "A's two subscriptions closed once each, B's open");
+		assert.deepStrictEqual(historyRequests, ['B']);
+		assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+		chat.destroy();
+	});
+
+	// destroy() landing on any microtask between a subscription being confirmed (or
+	// refused) and the load taking its next step must still close every subscription the
+	// load opened, exactly once. Each depth is one more microtask hop before destroy().
+	const microtaskDepths = [0, 1, 2, 3, 4, 5, 6, 8, 12];
+	function afterMicrotasks(depth: number, fn: () => void) {
+		if (depth === 0) fn();
+		else queueMicrotask(() => afterMicrotasks(depth - 1, fn));
+	}
+
+	for (const depth of microtaskDepths) {
+		test(`destroy() ${depth} microtasks after the confirmation closes the subscription`, async () => {
+			const { chat, subs } = setupPendingConfirmation();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			subs[0]?.confirm();
+			afterMicrotasks(depth, () => chat.destroy());
+			await loadA;
+			await flush(); // at the larger depths destroy() runs after the load has finished
+
+			assert.deepStrictEqual(subs.map((s) => s.unsubscribed), [1], 'closed exactly once');
+		});
+
+		test(`destroy() ${depth} microtasks after the retry's confirmation closes both subscriptions`, async (t) => {
+			t.mock.method(console, 'warn', () => {});
+			const { chat, subs } = setupPendingConfirmation();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			subs[0]?.refuse(new Error('stale token'));
+			await flush();
+			subs[1]?.confirm();
+			afterMicrotasks(depth, () => chat.destroy());
+			await loadA;
+			await flush(); // at the larger depths destroy() runs after the load has finished
+
+			assert.deepStrictEqual(subs.map((s) => s.unsubscribed), [1, 1], 'each closed exactly once');
+		});
+
+		test(`destroy() ${depth} microtasks after a refused confirmation closes every subscription`, async (t) => {
+			t.mock.method(console, 'warn', () => {});
+			const { chat, subs } = setupPendingConfirmation();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			subs[0]?.refuse(new Error('stale token'));
+			afterMicrotasks(depth, () => chat.destroy());
+			assert.strictEqual(await resolvesSoon(loadA), true, 'the destroyed load must resolve, not hang');
+
+			// Whether or not the retry had started when destroy() ran, nothing stays open.
+			assert.ok(subs.every((s) => s.unsubscribed === 1), `each closed exactly once: ${subs.map((s) => s.unsubscribed)}`);
+			assert.deepStrictEqual(chat.getMessages(), []);
+		});
+	}
+
+	test('destroy() while a load is reading history discards the history', async () => {
+		const { chat, requests, interrupts, open, subscription, changes } = setup();
+		const loadA = chat.loadConversation('A');
+		await requests.resolve('subscribe:A', subscription('A'));
+		chat.destroy();
+
+		await requests.resolve('history:A', historyOf('from A'));
+		await requests.resolve('interrupts:A', { interrupts: [{ id: 'int-A', name: 'approve:delete' }] });
+		await loadA;
+
+		assert.deepStrictEqual([...open], []);
+		assert.strictEqual(changes(), 0, 'no onMessagesChange after destroy()');
+		assert.deepStrictEqual(chat.getMessages(), []);
+		assert.deepStrictEqual(interrupts, [], 'no onInterrupt after destroy()');
+	});
+});
+
+
+/**
+ * Whether the promise has resolved once the pending microtasks ran (false = still
+ * pending). A cancelled load finishes in microtasks, so no clock is involved.
+ */
+function resolvesSoon(promise: Promise<void>): Promise<boolean> {
+	return Promise.race([promise.then(() => true), flush().then(() => false)]);
+}
+
+// A superseded load must finish quietly whatever its own requests do afterwards: fail,
+// or never answer. A load that is still the current one keeps reporting its failures.
+for (const surface of ['createChat', 'useChat'] as const) {
+	describe(`${surface} loadConversation superseded: late failures and unanswered requests`, () => {
+		function setup() {
+			const requests = manualRequests();
+			const interrupts: string[] = [];
+			const api = {
+				createConversation: async () => ({ conversationId: 'unused' }),
+				getConversation: async (id: string) => (await requests.wait(`history:${id}`)) as LoadedHistory,
+				getPendingInterrupts: async (id: string) => (await requests.wait(`interrupts:${id}`)) as LoadedInterrupts,
+			};
+			if (surface === 'createChat') {
+				const chat = createChat({
+					transport: {
+						subscribe: () => { throw new Error('loadConversation must not subscribe'); },
+						run: async () => ({ channelId: 'unused' }),
+					},
+					api,
+					onInterrupt: (list) => { for (const i of list) interrupts.push(i.interruptId); },
+				});
+				return { chat, requests, interrupts };
+			}
+			const chat = useChat({
+				api: { ...api, sendMessage: async () => {} },
+				subscribe: async () => ({ unsubscribe() {}, established: Promise.resolve() }),
+				onInterrupt: (list) => { for (const i of list) interrupts.push(i.id); },
+			});
+			return { chat, requests, interrupts };
+		}
+
+		test('history request of a superseded load failing late does not reject it', async () => {
+			const { chat, requests, interrupts } = setup();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			const loadB = chat.loadConversation('B');
+			await flush();
+			await requests.resolve('history:B', historyOf('from B'));
+			await requests.resolve('interrupts:B', { interrupts: [] });
+			await loadB;
+
+			await requests.reject('history:A', new Error('A history failed'));
+			await loadA; // must resolve: the caller has already left A
+			assert.strictEqual(chat.getConversationId(), 'B');
+			assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+			assert.deepStrictEqual(interrupts, []);
+			chat.destroy();
+		});
+
+		test('pending-interrupts request of a superseded load failing late does not reject it', async () => {
+			const { chat, requests, interrupts } = setup();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			await requests.resolve('history:A', historyOf('from A'));
+			const loadB = chat.loadConversation('B');
+			await flush();
+			await requests.resolve('history:B', historyOf('from B'));
+			await requests.resolve('interrupts:B', { interrupts: [] });
+			await loadB;
+
+			await requests.reject('interrupts:A', new Error('A interrupts failed'));
+			await loadA;
+			assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+			assert.deepStrictEqual(interrupts, []);
+			chat.destroy();
+		});
+
+		test('a superseded load whose history request never answers still resolves', async () => {
+			const { chat, requests } = setup();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			const loadB = chat.loadConversation('B');
+			assert.strictEqual(await resolvesSoon(loadA), true, 'the superseded load must resolve, not hang');
+
+			await requests.resolve('history:B', historyOf('from B'));
+			await requests.resolve('interrupts:B', { interrupts: [] });
+			await loadB;
+			assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from B']);
+			chat.destroy();
+		});
+
+		test('a destroyed load whose pending-interrupts request never answers still resolves', async () => {
+			const { chat, requests, interrupts } = setup();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			await requests.resolve('history:A', historyOf('from A'));
+			chat.destroy();
+
+			assert.strictEqual(await resolvesSoon(loadA), true, 'the destroyed load must resolve, not hang');
+			assert.deepStrictEqual(interrupts, []);
+		});
+
+		test('a current load still rejects when its history request fails', async () => {
+			const { chat, requests } = setup();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			const rejected = assert.rejects(loadA, /A history failed/);
+			await requests.reject('history:A', new Error('A history failed'));
+			await rejected;
+			assert.deepStrictEqual(chat.getMessages(), []);
+			chat.destroy();
+		});
+
+		test('a current load still rejects when its pending-interrupts request fails', async () => {
+			const { chat, requests } = setup();
+			const loadA = chat.loadConversation('A');
+			await flush();
+			await requests.resolve('history:A', historyOf('from A'));
+			const rejected = assert.rejects(loadA, /A interrupts failed/);
+			await requests.reject('interrupts:A', new Error('A interrupts failed'));
+			await rejected;
+			assert.deepStrictEqual(chat.getMessages().map((m) => m.content), ['from A'], 'the loaded history stays');
+			chat.destroy();
+		});
+	});
+}
+
+describe('useChat loadConversation superseded while subscribe() is unanswered', () => {
+	test('the load resolves, and the subscription is closed when it arrives', async () => {
+		const requests = manualRequests();
+		let unsubscribed = 0;
+		const chat = useChat({
+			api: {
+				sendMessage: async () => {},
+				createConversation: async () => ({ conversationId: 'unused' }),
+				getConversation: async () => historyOf('unused'),
+			},
+			subscribe: async () => (await requests.wait('subscribe')) as { unsubscribe(): void; established: Promise<void> },
+		});
+		const loadA = chat.loadConversation('A');
+		await flush();
+		chat.destroy();
+		assert.strictEqual(await resolvesSoon(loadA), true, 'the destroyed load must resolve, not hang');
+
+		// The subscription arrives after all, with a confirmation that never settles.
+		await requests.resolve('subscribe', { unsubscribe: () => { unsubscribed++; }, established: new Promise<void>(() => {}) });
+		assert.strictEqual(unsubscribed, 1, 'closed exactly once');
+		assert.deepStrictEqual(chat.getMessages(), []);
+	});
+});
 
 // ── invokeTurn error redaction ──────────────────────────────────────────────
 //

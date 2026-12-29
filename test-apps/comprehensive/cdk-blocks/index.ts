@@ -2843,7 +2843,8 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
     const user = await auth.getCurrentUser(context);
     const userId = user?.userSub ?? 'anonymous';
     const result = await agent.stream(message, conversationId ? { conversationId, channelId, userId } : { channelId, userId });
-    return { channelId: result.channelId };
+    // The chat client tells this turn's chunks and messages from other turns' by its dispatchId.
+    return { channelId: result.channelId, dispatchId: result.dispatchId };
   },
 
   async agentGetChannel(channelId: string) {
@@ -2918,7 +2919,7 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
   async cannedStream(message: string, conversationId?: string, channelId?: string) {
     // cannedAgent declares a toolContextSchema, so context is required and type-checked.
     const result = await cannedAgent.stream(message, { conversationId, channelId, userId: 'test-user', context: { userId: 'test-user' } });
-    return { channelId: result.channelId };
+    return { channelId: result.channelId, dispatchId: result.dispatchId };
   },
   async cannedCreateConversationId() {
     const conversationId = await cannedAgent.createConversationId('test-user');

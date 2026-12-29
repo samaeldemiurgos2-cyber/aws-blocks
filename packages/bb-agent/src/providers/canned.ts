@@ -280,7 +280,13 @@ function getToolInput(toolName: string, toolSpecs?: { name: string; inputSchema?
 	return JSON.stringify({ ...base, ...examples });
 }
 
-let toolCallCounter = 0;
+/**
+ * Unique across restarts too: an interrupt's id is built from it, and a counter would give a persisted
+ * conversation the same interrupt id twice.
+ */
+function newToolUseId(): string {
+	return `canned-tool-${crypto.randomUUID()}`;
+}
 
 export class CannedProvider extends Model<CannedConfig> {
 	private config: CannedConfig;
@@ -359,7 +365,7 @@ export class CannedProvider extends Model<CannedConfig> {
 	private async *emitParallelToolCalls(toolNames: string[], toolSpecs?: { name: string; inputSchema?: any }[]): AsyncIterable<ModelStreamEvent> {
 		yield { type: 'modelMessageStartEvent', role: 'assistant' };
 		for (const toolName of toolNames) {
-			const toolUseId = `canned-tool-${++toolCallCounter}`;
+			const toolUseId = newToolUseId();
 			yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name: toolName, toolUseId } };
 			yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: getToolInput(toolName, toolSpecs, this.hints) } };
 			yield { type: 'modelContentBlockStopEvent' };
@@ -370,7 +376,7 @@ export class CannedProvider extends Model<CannedConfig> {
 
 	/** Emit a tool call as ModelStreamEvents. Strands executes the tool and calls stream() again with the result. */
 	private async *emitToolCall(toolName: string, toolSpecs?: { name: string; inputSchema?: any }[]): AsyncIterable<ModelStreamEvent> {
-		const toolUseId = `canned-tool-${++toolCallCounter}`;
+		const toolUseId = newToolUseId();
 		yield { type: 'modelMessageStartEvent', role: 'assistant' };
 		yield { type: 'modelContentBlockStartEvent', start: { type: 'toolUseStart', name: toolName, toolUseId } };
 		yield { type: 'modelContentBlockDeltaEvent', delta: { type: 'toolUseInputDelta', input: getToolInput(toolName, toolSpecs, this.hints) } };

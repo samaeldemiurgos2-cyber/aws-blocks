@@ -41,7 +41,7 @@ const agent = new Agent(scope, id, config)
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `stream(message, options?)` | `Promise<AgentStreamResult>` | Submit a message. Returns immediately with `{ channelId, channel, complete }`. |
+| `stream(message, options?)` | `Promise<AgentStreamResult>` | Submit a message. Returns immediately with `{ channelId, dispatchId, channel, complete }`. |
 | `resume(channelId, responses, options?)` | `Promise<void>` | Resume an interrupted agent with user responses. Chunks publish to the same channel. |
 | `createConversationId(userId)` | `Promise<string>` | Generate a new conversation ID (UUID). |
 | `getConversation(id, { userId, limit? })` | `Promise<Message[]>` | Get messages in a conversation, oldest first. `{ limit }` returns only the most recent N, still oldest first; a `limit` of 0 or less returns `[]`, and a `limit` that isn't an integer throws `AgentErrors.InvalidUsage`. Empty unless `userId` owns the conversation. |
@@ -90,6 +90,7 @@ const channel = await agent.getChannel(conversationId, { userId }); // too late!
 | Property/Method | Type | Description |
 |--------|------|-------------|
 | `channelId` | `string` | Realtime channel where chunks are published. |
+| `dispatchId` | `string` (optional in the type, always set by `stream()`) | Id of the turn. Its chunks and the messages it saves carry it. Return it to a `createChat` client (see [Reconnect recovery](#reconnect-recovery)). |
 | `channel` | `Promise<RealtimeChannel>` | Realtime channel handle — `await` it, then call `.subscribe(handler)`. |
 | `complete()` | `Promise<AgentStreamChunk>` | Wait for the done chunk (full text + token usage). Rejects on an `error` chunk, and with an `InterruptError` on an `interrupt`. Can be called after the turn has finished. No timeout; see [Headless Usage](#headless-usage-no-ui). |
 
@@ -106,7 +107,7 @@ Each chunk published to the Realtime channel has a `type` and type-specific fiel
 | `error` | `error: string`, `errorName?: string` | Agent encountered an error. `errorName` is set when the failure was classified — e.g. `ModelUnavailableException` when Bedrock refuses to invoke the model for this account. |
 | `interrupt` | `interrupts: Array<{ id, name, reason }>` | Agent paused for approval. See [Tool Approval](#tool-approval-human-in-the-loop). |
 
-`done`, `error` and `interrupt` chunks also carry an opaque `dispatchId?: string` naming the `stream()` or `resume()` call they end. `complete()` uses it to ignore another call's final chunk on the same channel. You don't need it to route chunks.
+Every chunk also carries an opaque `dispatchId?: string` naming the `stream()` or `resume()` call that published it, and `resumedInterruptIds?: string[]`, the interrupts that a `resume()` answered (empty for a `stream()`). The turns of a conversation share a channel, so `complete()` and `createChat` use them to ignore a late chunk of another turn. If you consume the channel yourself, do the same: compare with the `dispatchId` that `stream()` returned.
 
 ## Errors
 
@@ -191,8 +192,8 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
   },
   async ask(message: string, conversationId: string) {
     const user = await auth.requireAuth(context);
-    const result = await assistant.stream(message, { conversationId, userId: user.userSub });
-    return { channelId: result.channelId };
+    const { channelId, dispatchId } = await assistant.stream(message, { conversationId, userId: user.userSub });
+    return { channelId, dispatchId };
   },
 }));
 ```
@@ -299,6 +300,8 @@ Each `Message` returned by `getConversation()` carries a `metadata` object. The 
 | `latencyMs` | `number` | `assistant` — turn latency. |
 | `error` | `string` | any row where the turn errored. |
 | `errorName` | `string` | a row where the turn errored and the failure was classified — the `AgentErrors` name (for example `ModelUnavailableException`). |
+
+A `Message` also has `dispatchId?: string`, the `stream()` or `resume()` call whose turn wrote it, and `resumedInterruptIds?: string[]`, the interrupts that a `resume()` answered (empty for a `stream()`). `approval` messages have neither, because `resume()` saves them before its turn runs. Messages saved by an earlier version of the block have neither.
 
 #### Tool-approval (HITL) row sequence
 
@@ -733,7 +736,9 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
   },
   async agentStream(message: string, conversationId?: string, channelId?: string) {
     const user = await auth.requireAuth(context);
-    await agent.stream(message, { conversationId, channelId, userId: user.userSub });
+    const turn = await agent.stream(message, { conversationId, channelId, userId: user.userSub });
+    // The client tells this turn from the others by its dispatchId.
+    return { channelId: turn.channelId, dispatchId: turn.dispatchId };
   },
   // InterruptResponse[] (its `approved` is optional) lets the client's responses pass through unchanged.
   async agentResume(channelId: string, responses: InterruptResponse[], conversationId?: string) {
@@ -774,7 +779,7 @@ const transport = realtimeTransport({
       ? channel.subscribe(handlerOrOptions)
       : channel.subscribe(handlerOrOptions);
   },
-  // Start a new turn.
+  // Start a new turn. Return what the backend returned: it carries the turn's dispatchId.
   sendMessage: (channelId, message, conversationId) =>
     api.agentStream(message, conversationId ?? undefined, channelId),
   // Resume a paused turn with the user's interrupt responses.
@@ -827,16 +832,25 @@ export function sendGreeting() {
 | Method of `chat` | Returns | Description |
 |--------|---------|-------------|
 | `sendMessage(input)` | `Promise<boolean>` | Starts a turn (`input` is a string) or resumes a paused one (`{ interruptResponses }`), and consumes its chunks. Resolves `false` when a turn is already in flight and the input was dropped. |
-| `run(input)` | `Promise<{ channelId }>` | Starts or resumes a turn without consuming its chunks. |
+| `run(input)` | `Promise<{ channelId, dispatchId? }>` | Starts or resumes a turn without consuming its chunks. |
 | `subscribe({ channelId?, observer? })` | `ChunkStream` | An async iterable of live chunks; `channelId` defaults to the current conversation. A late subscriber only receives future chunks. |
-| `loadConversation(conversationId)` | `Promise<void>` | Switches to an existing conversation and loads its history and pending interrupts. It does not subscribe to the channel. |
+| `loadConversation(conversationId)` | `Promise<void>` | Switches to an existing conversation and loads its history and pending interrupts. It does not subscribe to the channel. See the rules under this table. |
 | `newConversation()` | `void` | Starts a fresh conversation; the next turn creates it. |
 | `getMessages()` | `ChatMessage[]` | The messages to render. |
 | `isLoading()` | `boolean` | Whether a turn is in flight. |
 | `getConversationId()` | `string \| null` | The current conversation id; `null` until the first turn. |
-| `destroy()` | `void` | Tears down the controller and its active turn subscription. Create a new controller to chat again. |
+| `destroy()` | `void` | Tears down the controller and its active turn subscription. No callback fires afterwards. Create a new controller to chat again. |
+
+`loadConversation()`, `newConversation()` and `destroy()` can be called at any time, also from a callback. Whatever the chat was still doing for the conversation it leaves is dropped:
+
+- **A turn in flight is abandoned.** `isLoading()` is `false` at once, and its chunks, errors and interrupts are no longer reported. If it was not submitted yet it is not submitted, and its `sendMessage()` call resolves `true`. A turn the backend already accepted is not cancelled: it is saved to its conversation.
+- **A load in flight is abandoned.** Its history and interrupts are not applied, and its promise resolves at once.
+- **While a conversation loads**, `getMessages()` still returns the messages shown before, until the history arrives. A message you send before that starts a turn in the new conversation, and stays in view after its history.
+- **Loading the conversation that is already open** reloads it. A turn in flight in it keeps running.
 
 For fan-out, attach observers to a known channel and await `stream.established` before starting the turn with `run()`. When the channel ID isn't known until the turn starts, use `sendMessage()` on the sending client: it establishes the subscription before dispatch. Subscribing after `run()` returns can miss even the final chunk.
+
+With `realtimeTransport`, if you unsubscribe before the transport receives the subscription handle, it detaches the handle when it arrives and `stream.established` rejects with `AbortError`. If the lookup itself fails, you get its original error. Once the handle is installed, `established` follows the channel's confirmation promise. Unsubscribing closes the iterator independently of that promise.
 
 ### Reconnect recovery
 
@@ -846,6 +860,15 @@ With `realtimeTransport`, `createChat` recovers from a Realtime WebSocket discon
 - `loading` stays `true` while the turn is still running.
 - `onError` fires at most once per turn.
 - If no chunk arrives for 11 minutes after a reconnect, `loading` is cleared and `onError` reports a timeout, also when no channel comes back.
+
+The turns of a conversation share a channel and a history, so the client has to tell the current turn's chunks and messages from an earlier turn's. For that:
+
+- **Return the `dispatchId` of `agent.stream()`** from your backend method, and return the method's result from the `sendMessage` callback of `realtimeTransport`, as the samples above do. `resume()` returns nothing: the client recognizes a resumed turn by the interrupts it answers.
+- **Pass the messages of `agent.getConversation()` on unchanged.** They carry the same ids. If you map them, keep `dispatchId` and `resumedInterruptIds`.
+
+An app that does neither keeps working. The client then goes by the text of the messages, and can take a late chunk or an outdated read of an earlier turn for the current turn's.
+
+**Make tools with side effects idempotent.** If a `resume()` call fails but its turn did start (a gateway timeout, for example) and the user approves again, the approved tool can run twice.
 
 See [DESIGN.md](./DESIGN.md#reconnect-recovery-createchat--usechat) for the internals.
 
@@ -926,11 +949,11 @@ Like `createChat`, `useChat` is a factory, not a React hook (call it once), subs
 | | `useChat` | `createChat` |
 |---|---|---|
 | Channel wiring | A `subscribe(channelId, sub)` callback that you write. `sub` is an options object (`onMessage`, `onReconnect`, `onDisconnect`, `refresh`). Forward it to `channel.subscribe()` unchanged, as the `subscribe` callback of `realtimeTransport` does: passing only a handler disables reconnect recovery. | `transport` |
-| Backend calls | `api.sendMessage(conversationId, message, channelId)` and the optional `api.resume(channelId, responses, conversationId)` | `sendMessage` and `resume` of `realtimeTransport` |
+| Backend calls | `api.sendMessage(conversationId, message, channelId)`, which returns the result of `agent.stream()`, and the optional `api.resume(channelId, responses, conversationId)` | `sendMessage` and `resume` of `realtimeTransport` |
 | Answering an interrupt | `chat.respondToInterrupt(responses)`. Throws when `api.resume` is not set. | `chat.sendMessage({ interruptResponses })` |
 | Interrupts passed to `onInterrupt` | `{ id, name, reason }`. The same interrupt can be passed more than once (by `loadConversation()` and after a reconnect), so dedupe by `id`. | `{ interruptId, name, reason }` |
 | `run()`, `subscribe()`, `newConversation()` | Not available. | Available. |
-| `loadConversation(id)` | Subscribes to the conversation's channel, then loads its history, so the chunks of a turn in flight arrive. | Loads the history and the pending interrupts; it does not subscribe. |
+| `loadConversation(id)` | Subscribes to the conversation's channel, then loads its history, so the chunks of a turn in flight arrive. The [rules for a turn or load in flight](#client-api--createchat-recommended) are the same. | Loads the history and the pending interrupts; it does not subscribe. |
 | `eslint-plugin-react-hooks` | The `use` prefix makes it flag a call inside `if (!chatRef.current)` as a conditional hook. Silence it with `// eslint-disable-next-line react-hooks/rules-of-hooks`. | Not flagged. |
 
 ## What it provisions (AWS)

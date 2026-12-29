@@ -74,7 +74,7 @@ replace, not reuse.)
 
 ```
   CLIENT (browser) — compute-agnostic          BACKEND (Agent BB) — current runtime
-  createChat({ transport, api })               stream() → dispatch turn → { channelId }
+  createChat({ transport, api })               stream() → dispatch turn → { channelId, dispatchId }
     └─ sendMessage(msg)                         getChannel() → Realtime channel handle
          fuses subscribe + run                  resume() → dispatch resume turn
          (no subscribe-before-send race)        runAgent() (private) → publishes chunks
@@ -93,6 +93,48 @@ replace, not reuse.)
   single-consumer push queue (`ChunkQueue`), and maps `run` onto the app's
   `stream`/`resume` RPCs (which dispatch the turn to the AgentCore Runtime). A new runtime supplies a
   different transport here; nothing else on the client changes.
+
+### Chat sessions: who owns the client state
+
+`createChat` and the deprecated `useChat` run on one engine, `ChatSession` (`chat-session.ts`).
+Every step of a chat is asynchronous, and the user can open another conversation during any of
+them, so the question is what a step may touch when it finishes late. The answer is ownership:
+
+- **A session per open conversation.** It owns the messages, the conversation and channel ids, the
+  current turn and the subscriptions. The controller (`OpenSession`) holds only the current session.
+  `newConversation()`, `loadConversation()` and `destroy()` close it, and the first two open another.
+  A continuation holds the session it was started for, so a late result is written to a session
+  nobody shows. The app's callbacks leave through one gate, `ChatSession.emit`, which does nothing
+  once the session is closed.
+- **A turn per send.** `Turn` owns the assistant message, `loading`, the failsafe timer and the
+  once-per-turn error latch. A resume sent from `onInterrupt` starts while the paused turn is still
+  finishing: what the paused turn does then changes only itself.
+- **A lifetime for each of them** (`lifetime.ts`). `close()` is synchronous. It unsubscribes,
+  including a subscription that is not confirmed yet, clears timers and settles the operations in
+  progress. A resource that arrives after `close()` is released on arrival.
+
+**Why the operations are generators.** An operation (`start`, `loadSteps`, `resyncSteps`...) makes each
+external call as a step: `yield* step(() => api.getConversation(id))`. Its lifetime starts the call and
+later resumes the operation, and does neither when it is closed. That check and the code after it run
+in one synchronous job. With `await` they cannot: the promise settles at least one microtask before
+the code after the `await` runs, `newConversation()` can run in between, and every `await` needs a
+liveness check of its own that a later change can forget. A step whose promise never settles, such as
+`established` of a subscription that was closed before the server confirmed it, does not hold anything
+back: `close()` settles the operation. An abandoned operation is not unwound (no `finally` runs), so
+everything it must release is registered with its lifetime.
+
+**What an app sees while a conversation loads.** `getMessages()` keeps returning the messages shown
+before, and `onMessagesChange` is not called, so the UI does not flash empty. `loading` belongs to the
+turn, so leaving a conversation with a turn in flight clears it at once.
+
+**Loading the conversation that is already open** reuses its session, so a turn in flight in it keeps
+its `loading`. When the history arrives, the turn's own messages are kept after it, without the rows
+that are already saved; also when the turn ended while the history was read, which can be behind. If
+the history already holds the turn's outcome, only the history is shown and the turn ends; if it holds
+the turn's interrupt, the turn pauses. That matters for `useChat`, which subscribes again on a reload:
+the turn's final chunk is lost when it is published in between. The failsafe is armed before it
+subscribes, for a read that is behind and for a subscription that fails. A message sent before the
+first load finishes is kept in the same way.
 
 The server methods (`stream()`/`getChannel()`/`resume()` and the private
 `runAgent()`) are the Realtime path itself and remain the app's backend contract.
@@ -154,7 +196,7 @@ Two storage backends, same FileBucket BB:
 
 That matters on AWS, where a server-side subscription can miss the final chunk in three ways that `complete()` can't detect. The deployed `$default` handler confirms a subscription right after writing it, before the `channel-index` GSI that `publish()` queries shows it. API Gateway closes a socket that is idle for 10 minutes (a long silent tool call) and any socket after 2 hours, and the server-side subscription doesn't reconnect. The subscription can also be refused (no token secret, no `wsUrl`). In each case the next read of the record settles the wait.
 
-**Each final chunk carries its dispatch id.** `publishTerminal` writes `dispatchId` into the `done`/`error`/`interrupt` chunk it records and publishes; the field is optional in the chunk schema and type. `complete()` ignores a live final chunk stamped with another dispatch's id. This matters because the record is readable before the publish finishes. A caller can read a paused turn's interrupt, call `resume()`, and subscribe for the resumed dispatch while that interrupt is still being published. Without the stamp, the late interrupt would settle, and be memoized as, the resumed wait. Browser consumers route by `type` as before and can ignore the field.
+**Each final chunk carries its dispatch id**, like every other chunk of the turn (see [Turn identity](#turn-identity)), in the record as well as on the channel; the field is optional in the chunk schema and type. `complete()` ignores a live final chunk stamped with another dispatch's id. This matters because the record is readable before the publish finishes. A caller can read a paused turn's interrupt, call `resume()`, and subscribe for the resumed dispatch while that interrupt is still being published. Without the stamp, the late interrupt would settle, and be memoized as, the resumed wait. The non-final chunks carry the id too, and `complete()` ignores them as before.
 
 Mixed-version deploys: an AgentCore Runtime still on the previous version ignores the new `dispatchId` request field. It records nothing and publishes unstamped chunks. `complete()` accepts an unstamped final chunk, because it can't attribute it. During such a deploy it therefore behaves as it did before this change (live chunk only, and a late interrupt from an earlier dispatch can still be taken for the resumed one).
 
@@ -263,10 +305,10 @@ File paths are resolved against `process.cwd()` when the provider is created. Ea
 
 ## Reconnect Recovery (createChat & useChat)
 
-The same reconnect-recovery contract is implemented identically on both client surfaces:
-`createChat`/`realtimeTransport` (the **preferred** path) and the deprecated `useChat` hook.
-Both subscribe to the agent's Realtime chunks channel once per conversation
-and rely on the transport's transparent reconnect (bb-realtime). `createChat` wires it through
+Both client surfaces, `createChat`/`realtimeTransport` (the **preferred** path) and the deprecated
+`useChat` hook, recover through the same code (`ChatSession.resync`).
+`createChat` subscribes to the agent's Realtime chunks channel once per turn and `useChat` once per
+conversation, and both rely on the transport's transparent reconnect (bb-realtime). `createChat` wires it through
 `realtimeTransport`, whose `subscribe` forwards a `{ onMessage, onReconnect?, onDisconnect? }`
 options object to the overloaded `channel.subscribe`; `useChat` wires it through the app's own
 `subscribe` adapter. Because WebSocket pub/sub is not durable, the client treats the
@@ -279,34 +321,24 @@ options object to the overloaded `channel.subscribe`; `useChat` wires it through
   the app's own `subscribe` adapter must forward it. Both middlewares branch on
   `typeof arg === 'function'` first, so a callable-with-props hybrid would silently drop the extra
   callbacks and disable reconnect recovery.
-- **On reconnect (`handleReconnect`)** the client re-reads `getConversation` (recovers a final
+- **On reconnect (`resync`)** the client re-reads `getConversation` (recovers a final
   assistant message if the turn completed during the gap) and `getPendingInterrupts` (recovers a
-  missed interrupt). Two guards protect the eventually-consistent DynamoDB read: `stillSameInFlightTurn`
-  (ignore a read that resolves after a live terminal chunk already resolved the turn) and
-  `extendsStream` (refuse to overwrite the live bubble with a prior-turn row). A re-sync failure is
+  missed interrupt). A read that resolves after a live terminal chunk already resolved the turn is
+  ignored (`Turn.inFlight`), and so is a pending interrupt that another turn raised: the read can
+  still list the one the current turn answers. A re-sync failure is
   surfaced through `reportError` so the once-per-turn `onError` contract holds.
-- **A completed row read before anything streamed** (`rowContinuesTurn`). The in-flight turn's user
-  row is written after `stream()` returns, so an early read can end at the previous turn's answer.
-  The read is behind when it holds fewer user rows than the client shows, and only then is a row
-  equal to the previous answer treated as that turn's: the client keeps waiting. A current read is
-  adopted even when its answer repeats the previous one. The counts drift when a send failed before
-  its row was written (an extra bubble); an identical answer whose `done` was lost then ends on the
-  failsafe's `Timed out` error. Rows carry no turn id, so two stale reads still slip through: one two
-  or more turns behind, and one ending at a previous turn that ended on the failsafe with less text
-  than it saved.
+- **Whose row it is.** The backend writes a turn's user row inside the turn, after `stream()` returns,
+  and the read is eventually consistent, so it can end at the last row of an earlier turn. The turn's
+  own rows decide: see [Turn identity](#turn-identity). While the send is still pending, the client
+  waits for the turn's id before it reads (with the failsafe armed).
 - **A turn that failed during the gap** is recovered from the row the backend saves for it: an
   assistant row with a string `metadata.error` (`persistedTurnError`). Its `content` is empty when the
   turn threw, and holds the partial text when a runaway cap (`maxLlmCalls` / `maxToolIterations`)
-  stopped it, or the turn's text when only the save of its last row failed.
-  The client adopts any partial text under the same `extendsStream` guard, then ends the
-  turn through `failTurn()`, the same path a live `error` chunk takes: `loading` clears, the failsafe
-  is disarmed, and `onError` fires once with the recorded message (typed by `errorName`, e.g.
-  `AgentErrors.ModelUnavailable`, as for a live chunk), instead of waiting out the failsafe below.
-  The backend writes a turn's user row inside the turn, after `stream()` returns, so the read can miss
-  it and end at the previous turn's last row. Rows carry no turn id, so when the previous turn may have
-  failed (it failed, its send failed, the failsafe ended it, or a loaded conversation ends in an error
-  row) an error row is not trusted: the client waits for the terminal chunk or the failsafe, as for a
-  turn still running.
+  stopped it, or the turn's text when only the save of its last row failed. The client adopts any
+  partial text, then ends the turn through `failTurn()`, the same path a live `error` chunk takes:
+  `loading` clears, the failsafe is disarmed, and `onError` fires once with the recorded message (typed
+  by `errorName`, e.g. `AgentErrors.ModelUnavailable`, as for a live chunk), instead of waiting out the
+  failsafe below.
 - **Bounded failsafe (`RECONNECT_FAILSAFE_MS = 660_000`, ~11 min).** A last-resort timer cleared/re-armed
   by every received chunk, so it fires only after *complete silence* — never during a long tool-call
   gap or a slow post-reconnect stream. It must exceed the API Gateway 10-min idle timeout + reconnect
@@ -321,12 +353,94 @@ options object to the overloaded `channel.subscribe`; `useChat` wires it through
   hang the spinner. A spurious arm on a reason that is actually followed by `onReconnect` is harmless —
   it self-corrects, since the recovered turn re-arms on its next chunk and clears on the terminal chunk /
   re-sync.
-- **Send-path failsafe.** `sendMessage`/`respondToInterrupt` wrap the RPC in try/catch → `handleSendFailure`,
+- **Send-path failsafe.** A rejected `sendMessage`/`respondToInterrupt` RPC goes to `sendFailed`,
   which resets `loading`, drops the empty assistant placeholder, and reports the error once. A 504 may
-  still have started the turn server-side. The send is treated as failed: `handleSendFailure` nulls the
-  turn identity (`assistantId`) and clears `loading`, so the reconnect re-sync guard (`stillSameInFlightTurn`)
+  still have started the turn server-side. The send is treated as failed: `sendFailed` ends the
+  turn, so a reconnect re-sync (which acts on a turn in flight only)
   will NOT auto-adopt that started turn's persisted text into the in-flight bubble. The started turn's
   result is still persisted and is recovered the next time the app opens the conversation
   (`loadConversation`) — not automatically on the reconnect that follows the failed send.
 - **onInterrupt may re-fire on reconnect** for a still-pending interrupt (both `loadConversation` and
-  `handleReconnect` surface pending interrupts). Handlers should key/dedupe by interrupt id.
+  `resync` surface pending interrupts). Handlers should key/dedupe by interrupt id.
+
+## Turn identity
+
+The turns of a conversation share a Realtime channel and a message history. A chunk can arrive after
+its turn was over for the client: a late `text-delta` and `done` of the previous turn, delivered on the
+subscription of the next one, showed the old text as the new answer and closed the stream before the
+new turn's chunks came. A history read can be behind and end at an earlier turn. Both are attributed by
+id, in `turn-identity.ts`.
+
+**What a turn writes.** `stream()` and `resume()` mint a `dispatchId` on the server for every dispatch;
+no caller can choose it. The turn puts it on every chunk (`publishChunk`) and every row it writes, with
+`resumedInterruptIds`, the interrupts its `resume()` answered: empty for a turn of `stream()`. Both come
+from the turn's payload, not from the restored session, so a turn that fails before it starts tags its
+error too. The fields are optional: older rows and the chunks of an older agent runtime have neither,
+and a runtime from before `resumedInterruptIds` puts a `dispatchId` on final chunks only. The empty list
+tells a message's turn from a turn of such a runtime.
+
+**What the client knows.**
+
+- *A message.* `stream()` returns the `dispatchId`, and the app's method passes it on.
+- *A resume.* `resume()` returns nothing. The client knows which interrupts it answered, and nobody
+  else does, so the turn whose `resumedInterruptIds` are exactly those is its turn. The first chunk or
+  row that matches binds its `dispatchId`.
+
+An interrupt id alone does not identify a pause: Strands builds it from the model's tool-call id, which
+some providers repeat (the canned provider did after a restart, and now uses UUIDs). So a turn the
+client knew before it sent the resume is ruled out first, and rows count only when they come after the
+`interrupt` row of the turn that paused. The set of known turns is a snapshot taken when the turn is
+sent. An id first seen later may be this turn's.
+
+An `approval` row is no evidence. `resume()` saves the approvals before it dispatches the turn, so a
+dispatch that failed leaves one that belongs to no turn. That is also why it carries no `dispatchId`.
+
+**The rules** (`attribute`), for a chunk and for a row:
+
+| The turn's id | The chunk or row | Result |
+|---|---|---|
+| any | has no id: older agent runtime | taken for the turn's, as before ids existed |
+| known | has the same id / another id | the turn's / dropped |
+| not known | has the id of a turn known before the send | dropped |
+| not known, a message: the app's method returned no id | has any other id | taken for the turn's, as before |
+| not known, a resume | has another id, but not what it answers: older agent runtime | taken for the turn's, as before |
+| not known, a resume | answers exactly the same interrupts / does not | the turn's / dropped |
+
+**Before anything else.** A chunk is attributed before it reaches `onChunk`, restarts the failsafe or
+changes `loading`, and before it can end the stream. `ChatTransport.subscribe` gets a `turn` option for
+that (`TurnChunkFilter`): `realtimeTransport` holds the chunks that arrive while the send is pending, and
+once it returned delivers the turn's in order and drops the rest. `createChat` starts to consume the
+stream only then, so holding them delays nothing. A custom transport that ignores the option still
+works, because the session applies the same filter to what it receives. If such a transport ends its
+stream on another turn's `done`, the chunks after it are lost.
+
+`useChat` has one subscription for all turns, so its session holds the chunks, and only those that the
+pending id will decide about. Between turns it takes chunks of any turn that it has not seen end, so it
+still follows a turn started in another tab.
+
+**It always ends.** Held chunks are dropped when the send is rejected or the session closes. While
+chunks are held, or once the final chunk of an unknown turn was dropped during a resume that is not
+recognized yet, the failsafe is armed, so a turn that is never recognized can't leave `loading` set.
+
+**Reconnect** (`readOutcome`). With its id known, a turn is completed or failed when it has an assistant
+row, and running otherwise. When the turn has no rows in the read and the last row names another turn,
+the read is behind. A resume that is not recognized in rows that carry ids keeps waiting.
+`guessOutcome` is the fallback for a last row that can't be attributed: it has no id, or the turn has
+none. It takes the row for the turn's when it extends the streamed text; when nothing was streamed,
+unless the read holds fewer user rows than the client shows and the row equals the previous answer; and
+never when it is an error row and the previous turn may have failed.
+
+**Known limits.**
+
+- *A resume that was rejected but ran, then sent again.* A 504 can mean that the turn started. Both
+  turns then answer the same interrupts, and the client shows the one it sees first. Nothing hangs.
+  Independently of what is shown, the approved tool can run twice: the session is saved when a turn
+  ends, so a second `resume()` that starts before that restores the same pause and runs the tool again.
+- *A provider that repeats tool-call ids, a late live chunk of an older resumed turn, and a client that
+  never saw that turn.* The chunk then answers the same interrupts and is of no known turn.
+- *An app whose method returns no `dispatchId`.* A late chunk of an earlier message that this client did
+  not see end is taken for the current turn's. An outdated read is judged by the fallback, which is
+  wrong when it is two or more turns behind, or ends at a turn that ended on the failsafe with less text
+  than it saved.
+- *An older agent runtime, or rows saved by one.* The same, for the chunks and rows without an id.
+- *An `inferenceOnly` agent* keeps no rows, so a reconnect recovers nothing; the live rules apply.
