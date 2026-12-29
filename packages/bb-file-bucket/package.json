@@ -54,15 +54,17 @@
   "scripts": {
     "prebuild": "node ../../scripts/generate-version.mjs FileBucket",
     "build": "tsc --build",
-    "test": "node --test 'dist/**/*.test.js'"
+    "test": "node --test 'dist/**/!(index.cdk|index.aws).test.js' && node --conditions=cdk --test dist/index.cdk.test.js && node --conditions=aws-runtime --test dist/index.aws.test.js"
   },
   "dependencies": {
+    "@aws-cdk-blocks/bb-async-job": "^1.0.0",
     "@aws-cdk-blocks/bb-logger": "^1.0.0",
     "@aws-cdk-blocks/core": "^1.0.0",
     "@aws-sdk/client-s3": "^3.1185.0",
     "@aws-sdk/s3-request-presigner": "^3.1185.0"
   },
   "devDependencies": {
+    "@aws-cdk-blocks/bb-lambda-compute": "^1.0.0",
     "@types/node": "^20.19.43",
     "typescript": "^5.9.3"
   },

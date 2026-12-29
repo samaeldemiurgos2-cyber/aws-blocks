@@ -78,6 +78,7 @@ Return `getFileHandle()` and `createUploadHandle()` results from an API method a
 | `maxUploadBytes` | `number` | no limit | Largest upload, in bytes. When set, `putUrl()` / `createUploadHandle()` require `contentLength` and reject one above the limit, and `put()` rejects a larger body (`ValidationFailed`). Must be a positive integer (checked at synth). See [Upload constraints](#upload-constraints). |
 | `bucket` | `ExternalBucketRef` | — | Wrap an existing S3 bucket instead of creating one. See [Wrapping an Existing Bucket](#wrapping-an-existing-bucket). |
 | `logger` | `ChildLogger` | error-level logger | Logger for internal operations. |
+| `onObjectCreated` | `ObjectCreatedOptions` | none | Run a handler in the background whenever an object is created, optionally only for keys matching a `prefix` and/or `suffix`. Fires for `put()`, `restoreVersion()`, presigned and handle uploads, and writes by any other client. Delivery is at least once and unordered. Not supported with `bucket`. See [Running Code When a File Arrives](#running-code-when-a-file-arrives). |
 | `removalPolicy` | `'destroy' \| 'retain'` | stack posture (`BlocksDefaults.removalPolicy` — `DESTROY` in sandbox, `RETAIN` in production) | CDK removal behavior for the underlying S3 bucket. `'destroy'` also enables `autoDeleteObjects` so the bucket can be emptied on teardown. Ignored by the mock and browser runtimes. |
 
 All FileBucket-provisioned buckets reject requests that do not use TLS (`enforceSSL: true`). This is not configurable.
@@ -158,6 +159,18 @@ Yielded by `scan()`.
 | `lastModified` | `Date` | When this version was created. |
 | `size` | `number` | Size in bytes. |
 | `isCurrent` | `boolean` | Whether this is the current (latest) version. |
+
+### ObjectCreatedOptions
+
+Supplied via the `onObjectCreated` option.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `prefix` | `string` | Optional. Only keys starting with this prefix run the handler. |
+| `suffix` | `string` | Optional. Only keys ending with this suffix run the handler. With both set, a key must match both. |
+| `handler` | `(event: ObjectCreatedEvent, context: ObjectCreatedContext) => Promise<void>` | Called once per created object. A thrown error retries the event. |
+
+`ObjectCreatedEvent` has `path` (the key, as passed to `get()`), `size` (bytes) and `versionId` (the version the write created; set on versioned buckets, absent with `versioned: false`). `ObjectCreatedContext` has `receiveCount`: `1` on the first delivery, higher on retries.
 
 ### FileDownloadClient and FileUploadClient
 
@@ -408,6 +421,52 @@ export const api = new ApiNamespace(scope, 'api', (context) => ({
   },
 }));
 ```
+
+### Running Code When a File Arrives
+
+`onObjectCreated` runs a handler after a file lands in the bucket, including uploads that go straight from a client to S3 through `putUrl()` or `createUploadHandle()`, which the backend otherwise never sees:
+
+```typescript
+const importedRows = new KVStore(scope, 'imported-rows');
+
+const inbox = new FileBucket(scope, 'inbox', {
+  onObjectCreated: {
+    prefix: 'incoming/',
+    suffix: '.csv',
+    handler: async (event) => {
+      // Read the version that was notified, not whatever is latest now.
+      const file = await inbox.get(event.path, { versionId: event.versionId });
+      if (!file) return; // that version was permanently deleted since
+      const upload = `${event.path}@${event.versionId}`;
+      for (const [i, line] of file.body.toString().split('\n').entries()) {
+        // Per-upload keys: a duplicate event rewrites the same entries, and a
+        // late, older upload can't overwrite a newer one's rows.
+        await importedRows.put(`${upload}:${i}`, line);
+      }
+    },
+  },
+});
+
+export const api = new ApiNamespace(scope, 'api', (context) => ({
+  async getUploadUrl(name: string) {
+    const user = await auth.requireAuth(context);
+    // The handler still runs for this direct upload.
+    return inbox.putUrl(`incoming/${encodeURIComponent(user.userId)}/${encodeURIComponent(name)}`);
+  },
+}));
+```
+
+- **At least once, unordered.** The handler can run twice for one upload, and two uploads to the same key can be handled in either order. Make it idempotent, and key its outputs by path and `versionId` as above rather than by path alone.
+- **Retries.** A handler that throws is retried, up to 3 attempts in total. On AWS the event then moves to a dead-letter queue kept for 14 days.
+- **On AWS**, S3 sends an `ObjectCreated` notification to a dedicated SQS queue, which your backend's compute consumes like an `AsyncJob`, plus a dead-letter queue. Expect a few seconds between the upload and the handler. Only this bucket, in this account, can send to the queue.
+- **Filters** can contain any characters, including spaces: FileBucket URL-encodes `prefix` and `suffix` the way S3 encodes keys, which is the form S3 matches them against. The handler runs only for keys that start with `prefix` and end with `suffix` as you wrote them, locally and on AWS.
+- **Queue names** are the bucket's scope id plus `-on-object-created` (and `-dlq`), capped at 80 characters; if that name would contain characters SQS doesn't allow, such as `.`, they are replaced and a short hash is appended. If two buckets' names (scope id plus `-on-object-created`) agree on their first 80 characters, they get the same queue name and `cdk synth` fails, naming the queue; shorten one of the ids.
+- **Locally**, every matching write through the mock (`put()`, `restoreVersion()`, and uploads to the dev server's presigned URLs) runs the handler asynchronously, with the same retry count.
+- `onObjectCreated` can't be combined with `bucket` (a wrapped existing bucket). S3 keeps one notification configuration per bucket, which its owner may already manage; configure the notification there instead.
+- `event.path` is always a key FileBucket accepts. An object another client wrote under a key FileBucket rejects (for example one containing a newline) fails with `ValidationFailed` before your handler runs and ends up in the dead-letter queue.
+- **Folder markers are skipped.** A key ending in `/`, such as the empty `photos/` object the S3 console creates for "Create folder", can't be read through FileBucket. It doesn't run the handler and isn't retried; the bucket's logger records a warning.
+- **A handler that writes to its own bucket can trigger itself.** If the handler writes an object whose key matches the same `prefix` and `suffix`, that write runs the handler again, and so on without end. Write results under a key the filter doesn't match (for example read `incoming/`, write `processed/`), or to another bucket. Without a `prefix` or `suffix` every key matches, so use another bucket.
+- Deletes don't run the handler.
 
 ## Scaling and cost (AWS)
 
