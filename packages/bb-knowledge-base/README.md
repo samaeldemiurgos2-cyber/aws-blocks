@@ -171,7 +171,7 @@ import { isBlocksError, KnowledgeBaseErrors } from 'aws-cdk-blocks';
 
 | Constant | `error.name` | Thrown when |
 |---|---|---|
-| `KnowledgeBaseErrors.RetrievalFailed` | `RetrievalFailedException` | Bedrock retrieval call failed |
+| `KnowledgeBaseErrors.RetrievalFailed` | `RetrievalFailedException` | Bedrock retrieval call failed, for example because Bedrock still throttled the fourth attempt |
 | `KnowledgeBaseErrors.NotReady` | `KnowledgeBaseNotReadyException` | KB not deployed or env vars missing |
 | `KnowledgeBaseErrors.IngestionFailed` | `IngestionFailedException` | The most recent ingestion job failed. Thrown by `isSynced()` and `waitUntilSynced()` |
 | `KnowledgeBaseErrors.Timeout` | `KnowledgeBaseTimeoutException` | `waitUntilSynced()` exceeded its timeout before ingestion completed |
