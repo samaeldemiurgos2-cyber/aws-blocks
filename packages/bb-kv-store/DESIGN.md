@@ -90,7 +90,7 @@ A store with a `schema` checks each item that it reads against the schema. The `
 - `'strict'` throws `ValidationFailedException` for an item that fails validation.
 - `'off'` returns the stored item with no validation.
 
-The merge replaces an array as a whole. `defu` concatenates arrays by default, and that would duplicate every element.
+During the read merge, an array from the schema output replaces the stored array as a whole, including inside nested objects. Concatenating them would duplicate elements; keeping the stored array would discard the schema's transformations. Undeclared stored fields outside the replaced array are still preserved.
 
 ## Query, scan, and pages
 

@@ -335,8 +335,8 @@ export function remapItemTooLarge(err: unknown): unknown {
  * guard for `__proto__` and `constructor` is retained.
  */
 const mergeCoercedOverRaw = createDefu((obj, key, value) => {
-	if (Array.isArray(obj[key]) || Array.isArray(value)) {
-		obj[key] = obj[key] ?? value;
+	if (Array.isArray(obj[key]) && Array.isArray(value)) {
+		obj[key] = value;
 		return true;
 	}
 	return false;
@@ -376,12 +376,11 @@ export async function validateSchema<In, Out>(
  *
  * - `'off'`: return the raw item, no validation.
  * - `'coerce'`: apply the schema (fill defaults and narrow types, for a schema
- *   that transforms its input) **without dropping data**. The coerced output is
- *   deep-merged over the raw item, so schema output wins per key. Attributes the
- *   schema doesn't declare (from an older schema version or another writer) are
- *   preserved. Without this merge, returning the bare validator output would
- *   strip unknown keys (Zod `.strip()` default). A read-modify-write would then
- *   persist the stripped item, and stored data would be deleted with no error.
+ *   that transforms its input). The coerced output is deep-merged over the
+ *   raw item, so schema output wins per key and undeclared fields in objects
+ *   outside arrays are preserved. Arrays are not merged element by element:
+ *   the schema may reorder or remove elements, so undeclared fields within a
+ *   replaced array are not carried over.
  *   On validation failure, return the **raw** item and `warn`. This mode never
  *   throws, so rows from an older schema stay readable and the "reads return
  *   data or `null`" contract holds.

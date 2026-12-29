@@ -459,7 +459,7 @@ A `put` always validates against `schema`. A stored item can still differ from t
 | `'strict'` | the output of the schema | the read throws `ValidationFailedException` |
 | `'off'` | the stored value, with no validation | the stored value |
 
-`'coerce'` keeps stored fields that the schema does not declare, so a read followed by a `put` does not delete them. A default reaches the table only when you `put` the value back.
+`'coerce'` keeps undeclared stored fields when merging objects outside arrays. When the schema returns a replacement for an array, the stored array is not merged element by element. A read followed by a `put` can therefore delete undeclared fields inside replaced arrays. A default reaches the table only when you `put` the value back.
 
 ## Use a table that exists
 
