@@ -277,7 +277,10 @@ export class FileBucket<O extends FileBucketOptions = FileBucketOptions> extends
 			}
 			keyMarker = result.NextKeyMarker;
 			versionIdMarker = result.NextVersionIdMarker;
-		} while (keyMarker);
+			// S3 lists keys in UTF-8 binary order, so every version of `path` comes
+			// before any longer key that starts with it: once the marker names
+			// another key, no later page can hold a version of `path`.
+		} while (keyMarker === path);
 		// Newest first
 		versions.sort((a, b) => b.lastModified.getTime() - a.lastModified.getTime());
 		return versions;
