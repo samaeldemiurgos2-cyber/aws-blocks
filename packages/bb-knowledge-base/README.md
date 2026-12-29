@@ -127,7 +127,11 @@ With `'relative'`, the bucket is dropped, and for an `s3://bucket/prefix/` sourc
 
 ### Sync
 
-`cdk deploy` starts Bedrock ingestion and does not wait for it. Until the first ingestion job completes, `retrieve()` returns an empty array, even for queries that match later. Gate on `isSynced()` or `waitUntilSynced()`:
+`cdk deploy` starts Bedrock ingestion and does not wait for it. Until the first ingestion job completes, `retrieve()` returns an empty array, even for queries that match later.
+
+For a local folder source, a deploy that adds, edits or deletes a document starts a new ingestion job, and a deploy with unchanged documents starts none. Bedrock runs one ingestion job per data source at a time, so if the previous job is still running, the deploy waits for it at the `StartIngestion` resource, then starts the new job. It waits up to 45 minutes; after that **the deploy succeeds without ingesting the new documents**, and deploying the same documents again doesn't start a job either. The knowledge base's `IngestionStatus` stack output, which `cdk deploy` prints, tells you: it reads `STARTED: …`, or `NOT_STARTED: …` with the `aws bedrock-agent start-ingestion-job` command to run once no job is running. It describes the last deploy that created or updated `StartIngestion`, so running the command yourself doesn't change it. A rollback waits the same way, so it can't collide with the running job either. The deploy never waits for the job it starts. For an `s3://` source the deploy can't see your objects, so it starts a job only when the knowledge base or data source is created or replaced; after you change the objects, start a sync yourself (for example `aws bedrock-agent start-ingestion-job`).
+
+Gate on `isSynced()` or `waitUntilSynced()`:
 
 ```typescript
 // Block until the KB is synced with your latest data (e.g. right after deploy), then query

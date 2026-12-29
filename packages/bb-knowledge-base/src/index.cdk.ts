@@ -9,8 +9,15 @@ import * as bedrock from 'aws-cdk-lib/aws-bedrock';
 import * as s3vectors from 'aws-cdk-lib/aws-s3vectors';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
 import * as cr from 'aws-cdk-lib/custom-resources';
-import { BuildingBlockScope, registerConfig, synthGuard } from '@aws-cdk-blocks/core/cdk';
-import { sourceScopedConditions } from '@aws-cdk-blocks/core/cdk/internal';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import { LogGroup, type RetentionDays } from 'aws-cdk-lib/aws-logs';
+import { BuildingBlockScope, DEFAULT_NODE_RUNTIME, registerConfig, synthGuard } from '@aws-cdk-blocks/core/cdk';
+import {
+	keepProviderLogGroupsOwned,
+	markAddedChildrenBlocksOwned,
+	scopeProviderWaiterTrust,
+	sourceScopedConditions,
+} from '@aws-cdk-blocks/core/cdk/internal';
 import type { ScopeParent } from '@aws-cdk-blocks/core';
 import type { KnowledgeBaseOptions, ChunkingConfig, KnowledgeBaseAgentTool, KnowledgeBaseAgentToolOptions } from './types.js';
 import { createAgentTool } from './agent-tool.js';
@@ -28,6 +35,7 @@ export type {
 	KnowledgeBaseAgentToolOptions, KnowledgeBaseAgentTool, KnowledgeBaseAgentToolResult,
 } from './types.js';
 import { BB_NAME } from './version.js';
+import { INGESTION_MAX_WAIT_SECONDS, INGESTION_STARTER_SOURCE } from './ingestion-starter.js';
 export { KnowledgeBaseErrors } from './errors.js';
 
 // ── Env var helpers ────────────────────────────────────────────────────────
@@ -179,7 +187,7 @@ function generateMetadataSidecars(sourceDir: string): string | undefined {
  * 4. Bedrock CfnKnowledgeBase — with Amazon Titan Text Embeddings V2
  * 5. Bedrock CfnDataSource — connects the data bucket to the knowledge base
  * 6. BucketDeployment — syncs local folder contents to S3 (folder source only)
- * 7. AwsCustomResource — fires StartIngestionJob on Create/Update (fire-and-forget)
+ * 7. Custom resource — starts an ingestion job on Create/Update once none is running (doesn't wait for the job it starts)
  *
  * **Environment variables injected into the handler:**
  * - `BLOCKS_{FULLID}_KB_ID` — Bedrock Knowledge Base ID (used by the AWS runtime)
@@ -393,9 +401,14 @@ export class KnowledgeBase extends BuildingBlockScope {
 		// before files land in S3 — otherwise ingestion might miss them.
 
 		let deployment: s3deploy.BucketDeployment | undefined;
+		// Fingerprint of the uploaded content (documents plus generated sidecars).
+		// It goes into the StartIngestion call below so a content change changes
+		// that resource's properties and CloudFormation starts a new ingestion job.
+		let contentFingerprint: string | undefined;
 		if (typeof options.source === 'string' && !options.source.startsWith('s3://')) {
 			const resolvedSource = path.resolve(options.source);
 			const sources: s3deploy.ISource[] = [s3deploy.Source.asset(resolvedSource)];
+			const fingerprints = [cdk.FileSystem.fingerprint(resolvedSource)];
 
 			// Generate .metadata.json sidecars for documents missing them.
 			// Sidecars go to a temp dir layered on top so customer-provided
@@ -404,7 +417,9 @@ export class KnowledgeBase extends BuildingBlockScope {
 			const sidecarDir = generateMetadataSidecars(resolvedSource);
 			if (sidecarDir) {
 				sources.push(s3deploy.Source.asset(sidecarDir));
+				fingerprints.push(cdk.FileSystem.fingerprint(sidecarDir));
 			}
+			contentFingerprint = fingerprints.join('-');
 
 			deployment = new s3deploy.BucketDeployment(this, 'Deploy', {
 				sources,
@@ -413,54 +428,56 @@ export class KnowledgeBase extends BuildingBlockScope {
 			deployment.node.addDependency(dataSource);
 		}
 
-		// ── 7. Fire-and-forget ingestion trigger ─────────────────────────
-		// AwsCustomResource calls StartIngestionJob on Create/Update.
-		// Ingestion runs asynchronously — no deploy-time wait.
+		// ── 7. Ingestion trigger ─────────────────────────────────────────
+		// A provider-backed custom resource starts an ingestion job on Create/Update,
+		// once no previous job is running. It does not wait for the job it starts:
+		// ingestion runs asynchronously.
 
-		// Stable physical resource ID: ingestion only re-triggers when KB or DataSource
-		// changes, not on every deploy. Use BucketDeployment's prune option to detect
-		// content changes if needed.
-		const stableIngestId = `${knowledgeBase.attrKnowledgeBaseId}-${dataSource.attrDataSourceId}-ingest`;
-		const startIngestion = new cr.AwsCustomResource(this, 'StartIngestion', {
-			onCreate: {
-				service: 'BedrockAgent',
-				action: 'startIngestionJob',
-				parameters: {
-					knowledgeBaseId: knowledgeBase.attrKnowledgeBaseId,
-					dataSourceId: dataSource.attrDataSourceId,
-				},
-				physicalResourceId: cr.PhysicalResourceId.of(stableIngestId),
+		// Stable physical resource ID (`<kb>-<ds>-ingest`, set by the handler):
+		// CloudFormation sends an Update only when the call's parameters change. For a local folder the parameters carry the content
+		// fingerprint as the job description, so adding, editing or deleting a document
+		// starts a new job, and a deploy with unchanged documents leaves the template
+		// (and the index) as it is. An s3:// source has no fingerprint: its jobs start
+		// only when the KB or data source changes.
+		const ingestionParameters = {
+			knowledgeBaseId: knowledgeBase.attrKnowledgeBaseId,
+			dataSourceId: dataSource.attrDataSourceId,
+			...(contentFingerprint && { description: `CDK Blocks deploy of content ${contentFingerprint}`.substring(0, 200) }),
+		};
+		const ingestion = sharedIngestionProvider(cdk.Stack.of(this), this.defaults.logRetention);
+		ingestion.addKnowledgeBaseArn(
+			cdk.Stack.of(this).formatArn({
+				service: 'bedrock',
+				resource: 'knowledge-base',
+				resourceName: knowledgeBase.attrKnowledgeBaseId,
+				arnFormat: cdk.ArnFormat.SLASH_RESOURCE_NAME,
+			}),
+		);
+		// Waits for a running ingestion job (Bedrock runs one per data source at a
+		// time) instead of failing on it, so neither a redeploy nor its rollback can
+		// collide with the previous deploy's job (`ingestion-starter.ts`).
+		const startIngestion = new cdk.CustomResource(this, 'StartIngestion', {
+			serviceToken: ingestion.serviceToken,
+			resourceType: INGESTION_RESOURCE_TYPE,
+			properties: {
+				KnowledgeBaseId: ingestionParameters.knowledgeBaseId,
+				DataSourceId: ingestionParameters.dataSourceId,
+				...(ingestionParameters.description ? { Description: ingestionParameters.description } : {}),
+				MaxWaitSeconds: String(INGESTION_MAX_WAIT_SECONDS),
 			},
-			onUpdate: {
-				service: 'BedrockAgent',
-				action: 'startIngestionJob',
-				parameters: {
-					knowledgeBaseId: knowledgeBase.attrKnowledgeBaseId,
-					dataSourceId: dataSource.attrDataSourceId,
-				},
-				physicalResourceId: cr.PhysicalResourceId.of(stableIngestId),
-			},
-			// Stable BedrockAgent API bundled in the Lambda runtime's SDK v3 — skip the
-			// npm-install at invoke time (avoids ~15-30s cold start). The shared provider
-			// only drops back off 512MB once every AwsCustomResource in the stack opts out.
-			installLatestAwsSdk: false,
-			policy: cr.AwsCustomResourcePolicy.fromStatements([
-				new iam.PolicyStatement({
-					actions: ['bedrock:StartIngestionJob'],
-					resources: [cdk.Stack.of(this).formatArn({
-					service: 'bedrock',
-					resource: 'knowledge-base',
-					resourceName: knowledgeBase.attrKnowledgeBaseId,
-					arnFormat: cdk.ArnFormat.SLASH_RESOURCE_NAME,
-				})],
-				}),
-			]),
 		});
 
 		startIngestion.node.addDependency(dataSource);
 		if (deployment) {
 			startIngestion.node.addDependency(deployment);
 		}
+
+		// A deploy that gave up waiting succeeds without a job, and deploying the
+		// same documents again sends no Update. Show that in the stack outputs.
+		new cdk.CfnOutput(this, 'IngestionStatus', {
+			value: startIngestion.getAttString('IngestionStatus'),
+			description: 'Whether the last deploy that changed the documents started an ingestion job',
+		});
 
 		// ── 8. Handler config (read by the AWS runtime) ───────────────────
 		// Registered via registerConfig (not addEnvironment) so the runtime can
@@ -550,4 +567,79 @@ export class KnowledgeBase extends BuildingBlockScope {
 	}
 	isSynced(..._args: unknown[]): never { return synthGuard('KnowledgeBase', 'isSynced'); }
 	waitUntilSynced(..._args: unknown[]): never { return synthGuard('KnowledgeBase', 'waitUntilSynced'); }
+}
+
+/** CloudFormation type of the `StartIngestion` resource. */
+const INGESTION_RESOURCE_TYPE = 'Custom::BlocksKnowledgeBaseIngestion';
+
+const INGESTION_PROVIDER_KEY = Symbol.for('@aws-cdk-blocks/bb-knowledge-base:ingestion-provider');
+
+interface SharedIngestionProvider {
+	readonly serviceToken: string;
+	addKnowledgeBaseArn(arn: string): void;
+}
+
+/**
+ * The stack's one ingestion provider, created with its first knowledge base:
+ * an `onEvent` Lambda (no API call), an `isComplete` Lambda that may list and
+ * start ingestion jobs on the stack's knowledge bases only, and the provider's
+ * Step Functions waiter. Every Lambda logs to a log group the stack owns, with
+ * the stack's log retention.
+ */
+function sharedIngestionProvider(stack: cdk.Stack, logRetention: RetentionDays): SharedIngestionProvider {
+	const holder = stack as unknown as Record<symbol, SharedIngestionProvider | undefined>;
+	const existing = holder[INGESTION_PROVIDER_KEY];
+	if (existing) return existing;
+
+	const knowledgeBaseArns: string[] = [];
+	// Everything added to the stack below is CDK Blocks' own (marked at the end).
+	const stackChildrenBefore = new Set(stack.node.children);
+	const code = lambda.Code.fromInline(INGESTION_STARTER_SOURCE);
+	const handler = (id: string, entry: 'onEvent' | 'isComplete') =>
+		new lambda.Function(stack, id, {
+			runtime: DEFAULT_NODE_RUNTIME,
+			handler: `index.${entry}`,
+			code,
+			timeout: cdk.Duration.minutes(1),
+			logGroup: new LogGroup(stack, `${id}Logs`, {
+				retention: logRetention,
+				removalPolicy: cdk.RemovalPolicy.DESTROY,
+			}),
+		});
+	const onEvent = handler('BlocksKbIngestionOnEvent', 'onEvent');
+	const isComplete = handler('BlocksKbIngestionIsComplete', 'isComplete');
+	isComplete.addToRolePolicy(
+		new iam.PolicyStatement({
+			actions: ['bedrock:ListIngestionJobs', 'bedrock:StartIngestionJob'],
+			resources: cdk.Lazy.list({ produce: () => knowledgeBaseArns }),
+		}),
+	);
+
+	const provider = new cr.Provider(stack, 'BlocksKbIngestionProvider', {
+		onEventHandler: onEvent,
+		isCompleteHandler: isComplete,
+		queryInterval: cdk.Duration.seconds(30),
+		// Above the handler's own MaxWaitSeconds, which completes the resource
+		// (without a new job) before the provider would time it out.
+		totalTimeout: cdk.Duration.seconds(INGESTION_MAX_WAIT_SECONDS + 15 * 60),
+		// The provider's framework Lambdas: without a log group Lambda creates
+		// `/aws/lambda/<fn>` with no retention.
+		logGroup: new LogGroup(stack, 'BlocksKbIngestionProviderLogs', {
+			retention: logRetention,
+			removalPolicy: cdk.RemovalPolicy.DESTROY,
+		}),
+	});
+	scopeProviderWaiterTrust(provider);
+	// Its roles may not recreate the owned log groups after `destroy()`.
+	keepProviderLogGroupsOwned(provider, onEvent, isComplete);
+	markAddedChildrenBlocksOwned(stack, stackChildrenBefore);
+
+	const shared: SharedIngestionProvider = {
+		serviceToken: provider.serviceToken,
+		addKnowledgeBaseArn: (arn) => {
+			knowledgeBaseArns.push(arn);
+		},
+	};
+	holder[INGESTION_PROVIDER_KEY] = shared;
+	return shared;
 }

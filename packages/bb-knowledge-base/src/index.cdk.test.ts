@@ -23,7 +23,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import * as cdk from 'aws-cdk-lib';
 import type { Construct } from 'constructs';
 import { Template, Match } from 'aws-cdk-lib/assertions';
@@ -38,6 +40,7 @@ const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'test-fi
 // renames the underlying resource types.
 const VECTOR_BUCKET_TYPE = s3vectors.CfnVectorBucket.CFN_RESOURCE_TYPE_NAME;
 const VECTOR_INDEX_TYPE = s3vectors.CfnIndex.CFN_RESOURCE_TYPE_NAME;
+const INGESTION_TYPE = 'Custom::BlocksKnowledgeBaseIngestion';
 
 // Minimal BlocksStack-shaped parent — KnowledgeBase grants to
 // `this.executionRole` and reads `cdk.Stack.of(this)`, both of which resolve
@@ -317,15 +320,65 @@ test('CDK (s3:// source): DATA_SOURCE_ID config is wired to the data source id (
   );
 });
 
-test('CDK: the ingestion AwsCustomResource opts out of installing the latest AWS SDK (InstallLatestAwsSdk: false)', () => {
+// StartIngestion waits for a running ingestion job instead of failing on it: a
+// cr.Provider with an isComplete handler (Bedrock runs one job per data source
+// at a time), so neither a redeploy nor its rollback can collide with the job.
+test('CDK: StartIngestion is a waiting provider resource, not a fire-once AwsCustomResource', () => {
   const template = synth();
+  template.resourceCountIs('Custom::AWS', 0);
+  template.resourceCountIs(INGESTION_TYPE, 1);
+  template.hasResourceProperties(INGESTION_TYPE, {
+    KnowledgeBaseId: Match.anyValue(),
+    DataSourceId: Match.anyValue(),
+    MaxWaitSeconds: '2700',
+  });
+  // The provider polls through a Step Functions waiter, with its own isComplete Lambda.
+  template.resourceCountIs('AWS::StepFunctions::StateMachine', 1);
+  const handlers = Object.values(template.findResources('AWS::Lambda::Function')).filter((r) =>
+    /^index\.(onEvent|isComplete)$/.test(String(r.Properties?.Handler)),
+  );
+  assert.deepStrictEqual(handlers.map((r) => r.Properties.Handler).sort(), ['index.isComplete', 'index.onEvent']);
+  for (const fn of handlers) {
+    assert.ok(fn.Properties.LoggingConfig?.LogGroup, `${fn.Properties.Handler} logs to an owned log group`);
+  }
+});
 
-  // StartIngestion is the only Custom::AWS resource in this template, so an
-  // unscoped match is unambiguous. Enforce that rather than assume it: without
-  // the count assertion a second opted-out AwsCustomResource would let this pass
-  // even if StartIngestion itself regressed to the default.
-  template.resourceCountIs('Custom::AWS', 1);
-  template.hasResourceProperties('Custom::AWS', Match.objectLike({ InstallLatestAwsSdk: false }));
+test('CDK: a stack output per knowledge base says whether its last deploy started an ingestion job', () => {
+  const app = new cdk.App();
+  const stack = new StubBlocksStack(app, 'teststack');
+  const parent = new Scope('app');
+  new KnowledgeBase(parent, 'one', { source: FIXTURES });
+  new KnowledgeBase(parent, 'two', { source: FIXTURES });
+  const template = Template.fromStack(stack);
+  const reported = Object.values(template.findOutputs('*'))
+    .map((o) => o.Value?.['Fn::GetAtt'])
+    .filter((att) => att?.[1] === 'IngestionStatus')
+    .map((att) => att[0]);
+  assert.deepStrictEqual(reported.sort(), Object.keys(template.findResources(INGESTION_TYPE)).sort());
+});
+
+test('CDK: the ingestion starter may list and start jobs on this knowledge base only', () => {
+  const template = synth();
+  const policies = Object.values(template.findResources('AWS::IAM::Policy'));
+  const statements = policies.flatMap((p) => p.Properties.PolicyDocument.Statement as Array<Record<string, unknown>>);
+  const ingest = statements.filter((st) => JSON.stringify(st.Action).includes('bedrock:StartIngestionJob'));
+  // onEvent calls no API; only the isComplete handler lists and starts jobs.
+  assert.strictEqual(ingest.length, 1);
+  for (const st of ingest) {
+    assert.deepStrictEqual([st.Action].flat().sort(), ['bedrock:ListIngestionJobs', 'bedrock:StartIngestionJob']);
+    assert.match(JSON.stringify(st.Resource), /knowledge-base\//);
+  }
+});
+
+test('CDK: two knowledge bases in one stack share one ingestion provider', () => {
+  const app = new cdk.App();
+  const stack = new StubBlocksStack(app, 'teststack');
+  const parent = new Scope('app');
+  new KnowledgeBase(parent, 'one', { source: FIXTURES });
+  new KnowledgeBase(parent, 'two', { source: FIXTURES });
+  const template = Template.fromStack(stack);
+  template.resourceCountIs(INGESTION_TYPE, 2);
+  template.resourceCountIs('AWS::StepFunctions::StateMachine', 1);
 });
 
 test('CDK: calling a runtime method throws an actionable synth-time error (not a cryptic TypeError)', () => {
@@ -358,4 +411,45 @@ test('CDK: an unknown sourceFormat fails at synth; a supported one synthesizes',
     (err: Error) => err.name === 'KnowledgeBaseValidationError',
   );
   assert.ok(new KnowledgeBase(parent, 'good', { source: FIXTURES, sourceFormat: 'relative' }));
+});
+
+// Re-ingestion on content change: CloudFormation only sends the StartIngestion
+// custom resource an Update when its properties change, so the properties must
+// follow the documents. Identical content must keep them identical, or every
+// deploy would start a job.
+test('CDK: StartIngestion properties change when the source documents change, and only then', (t) => {
+  const source = mkdtempSync(join(tmpdir(), 'blocks-kb-reingest-'));
+  t.after(() => rmSync(source, { recursive: true, force: true }));
+  mkdirSync(join(source, 'billing'));
+  writeFileSync(join(source, 'billing', 'refunds.md'), 'Refunds take 30 days.');
+
+  const ingestionProps = (): string => {
+    const resources = Template.fromStack(buildStack({ source }).stack).findResources(INGESTION_TYPE);
+    const entries = Object.values(resources);
+    assert.strictEqual(entries.length, 1, 'StartIngestion is the only ingestion resource');
+    return JSON.stringify(entries[0].Properties);
+  };
+
+  const first = ingestionProps();
+  assert.strictEqual(ingestionProps(), first, 'unchanged documents keep StartIngestion identical');
+
+  writeFileSync(join(source, 'billing', 'refunds.md'), 'Refunds take 5 days.');
+  const edited = ingestionProps();
+  assert.notStrictEqual(edited, first, 'editing a document changes StartIngestion');
+
+  writeFileSync(join(source, 'shipping.md'), 'We ship to Canada.');
+  const added = ingestionProps();
+  assert.notStrictEqual(added, edited, 'adding a document changes StartIngestion');
+
+  rmSync(join(source, 'shipping.md'));
+  const deleted = ingestionProps();
+  assert.notStrictEqual(deleted, added, 'deleting a document changes StartIngestion');
+  assert.strictEqual(deleted, edited, 'the same documents give the same StartIngestion');
+});
+
+test('CDK: an s3:// source keeps StartIngestion free of a content fingerprint', () => {
+  const template = Template.fromStack(buildStack({ source: 's3://existing-bucket/docs/' }).stack);
+  const [resource] = Object.values(template.findResources(INGESTION_TYPE));
+  assert.ok(resource, 'StartIngestion exists');
+  assert.doesNotMatch(JSON.stringify(resource.Properties), /Description/);
 });
