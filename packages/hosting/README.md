@@ -114,6 +114,8 @@ locked origin requires on every request, so it only answers its own door.
 | `apiGateway`, `api: 'rest'` | HTTPS only, at the required custom `domain` (TLS 1.2+, post-quantum key exchange preferred) | None on the network: API Gateway invokes Lambda through the Lambda service | None |
 | `'none'` | None: S3 website endpoints are HTTP only | None: the website bucket serves the files itself | None: the bucket is public read |
 
+Each REST API a door creates (the server-origin and image-optimizer REST APIs behind CloudFront, and the `apiGateway` door with `api: 'rest'`) also accepts only TLS 1.2 or later on its own `execute-api` endpoint, which stays reachable next to CloudFront or a custom domain: `SecurityPolicy_TLS13_1_2_PQ_2025_09` (post-quantum key exchange preferred) with the `BASIC` endpoint access mode. The HTTP API door's `execute-api` endpoint accepts only TLS 1.2 already.
+
 A bring-your-own door (`{ kind: 'custom', door }`) decides all three itself.
 
 **Sandbox-only options.** Some plain-HTTP shapes synthesize only in a sandbox

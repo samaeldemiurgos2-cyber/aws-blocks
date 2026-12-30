@@ -217,6 +217,13 @@ describe('ApiGatewayRestConstruct — static plan', () => {
 		});
 	});
 
+	it('refuses TLS 1.0 and 1.1 on the execute-api endpoint (no custom domain)', () => {
+		t.hasResourceProperties('AWS::ApiGateway::RestApi', {
+			SecurityPolicy: 'SecurityPolicy_TLS13_1_2_PQ_2025_09',
+			EndpointAccessMode: 'BASIC',
+		});
+	});
+
 	it('provisions the asset-proxy Lambda with the build-id key prefix', () => {
 		t.hasResourceProperties('AWS::Lambda::Function', {
 			Environment: { Variables: { ASSET_KEY_PREFIX: 'builds/testbuild' } },
@@ -283,6 +290,14 @@ describe('ApiGatewayRestConstruct — custom domain', () => {
 
 	it('serves the domain with the TLS 1.2+ policy that prefers post-quantum key exchange', () => {
 		t.hasResourceProperties('AWS::ApiGateway::DomainName', {
+			SecurityPolicy: 'SecurityPolicy_TLS13_1_2_PQ_2025_09',
+			EndpointAccessMode: 'BASIC',
+		});
+	});
+
+	it('the REST API itself refuses TLS 1.0 and 1.1 on its execute-api endpoint too', () => {
+		t.hasResourceProperties('AWS::ApiGateway::RestApi', {
+			EndpointConfiguration: { Types: ['REGIONAL'] },
 			SecurityPolicy: 'SecurityPolicy_TLS13_1_2_PQ_2025_09',
 			EndpointAccessMode: 'BASIC',
 		});

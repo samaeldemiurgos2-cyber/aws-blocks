@@ -1122,6 +1122,24 @@ void describe('CdnConstruct', () => {
       });
     });
 
+    void it('RestApi refuses TLS 1.0 and 1.1 on its execute-api endpoint', () => {
+      const stack = createStack();
+      const bucket = new Bucket(stack, 'Bucket');
+      const policy = createSecurityHeadersPolicy(stack, 'SH', {});
+      const { fn } = createSsrFunction(stack);
+      new CdnConstruct(stack, 'Cdn', {
+        bucket,
+        manifest: ssrManifest,
+        securityHeadersPolicy: policy,
+        computeFunctions: new Map([['default', fn]]),
+      });
+      Template.fromStack(stack).hasResourceProperties('AWS::ApiGateway::RestApi', {
+        EndpointConfiguration: { Types: ['REGIONAL'] },
+        SecurityPolicy: 'SecurityPolicy_TLS13_1_2_PQ_2025_09',
+        EndpointAccessMode: 'BASIC',
+      });
+    });
+
     void it('RestApi does not provision a retained CloudWatch role / ApiGateway::Account', () => {
       // CDK's RestApi defaults `cloudWatchRole: true` with
       // `cloudWatchRoleRemovalPolicy: RETAIN`, so every destroyed SSR stack
@@ -2398,6 +2416,15 @@ void describe('CdnConstruct', () => {
       template.hasResourceProperties('AWS::ApiGateway::Resource', {
         PathPart: '_ipx',
       });
+      // Both refuse TLS 1.0 and 1.1 on their execute-api endpoint.
+      const policies = Object.values(template.findResources('AWS::ApiGateway::RestApi')).map((r) => [
+        r.Properties.SecurityPolicy,
+        r.Properties.EndpointAccessMode,
+      ]);
+      assert.deepStrictEqual(policies, [
+        ['SecurityPolicy_TLS13_1_2_PQ_2025_09', 'BASIC'],
+        ['SecurityPolicy_TLS13_1_2_PQ_2025_09', 'BASIC'],
+      ]);
       // …with a `{proxy+}` catch-all under it.
       template.hasResourceProperties('AWS::ApiGateway::Resource', {
         PathPart: '{proxy+}',

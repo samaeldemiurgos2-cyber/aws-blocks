@@ -78,6 +78,7 @@ import {
 } from './kvs_router.js';
 import { buildHostingPlan } from '../plan/hosting-plan.js';
 import { KvKeys } from './kv_keys.js';
+import { requireTls12OnRegionalRestApi } from './rest_api_tls.js';
 import type { WebFunctionConstruct } from './web_function_construct.js';
 import { type HostingServerOriginConfig, validateVerifySecretRotation } from './front_door_options.js';
 import {
@@ -597,6 +598,8 @@ export class CdnConstruct extends Construct {
         // Lambda is invoked.
         policy: originVerifyPolicy([verifySecret, ...legacyVerify]),
       });
+      // TLS 1.2+ on the `execute-api` endpoint, which stays reachable behind CloudFront.
+      requireTls12OnRegionalRestApi(api);
       // The API that still accepts the legacy value still gets requests from
       // edges that send no marker, so its web ACL waits for the next deploy.
       protectStage(api, legacyVerify.length > 0);

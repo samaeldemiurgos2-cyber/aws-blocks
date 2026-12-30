@@ -614,6 +614,7 @@
         "BinaryMediaTypes": [
           "*/*"
         ],
+        "EndpointAccessMode": "BASIC",
         "EndpointConfiguration": {
           "Types": [
             "REGIONAL"
@@ -656,10 +657,11 @@
             }
           ],
           "Version": "2012-10-17"
-        }
+        },
+        "SecurityPolicy": "SecurityPolicy_TLS13_1_2_PQ_2025_09"
       }
     },
-    "HostingCdnSsrRestApiDeploymentD26CB3A90ec3e3c244a512882019d764c4adffc2": {
+    "HostingCdnSsrRestApiDeploymentD26CB3A957a3510b64edb08ac8331e3e8150bdd1": {
       "Type": "AWS::ApiGateway::Deployment",
       "Properties": {
         "Description": "Automatically created by the RestApi construct",
@@ -680,7 +682,7 @@
       "Type": "AWS::ApiGateway::Stage",
       "Properties": {
         "DeploymentId": {
-          "Ref": "HostingCdnSsrRestApiDeploymentD26CB3A90ec3e3c244a512882019d764c4adffc2"
+          "Ref": "HostingCdnSsrRestApiDeploymentD26CB3A957a3510b64edb08ac8331e3e8150bdd1"
         },
         "RestApiId": {
           "Ref": "HostingCdnSsrRestApi1DBCCCDD"

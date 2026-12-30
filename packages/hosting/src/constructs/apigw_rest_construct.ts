@@ -80,6 +80,7 @@ import {
 import { warnInexpressibleRoutes, warnUnroutedRedirects } from './apigw_construct.js';
 import { assetProxyEnvironment } from './asset_proxy_core.js';
 import { DEFAULT_NODE_RUNTIME } from './node_runtime.js';
+import { requireTls12OnRegionalRestApi } from './rest_api_tls.js';
 
 export type ApiGatewayRestConstructProps = {
 	plan: HostingPlan;
@@ -177,6 +178,8 @@ export class ApiGatewayRestConstruct extends Construct {
 			cloudWatchRole: false,
 			binaryMediaTypes: ['*/*'],
 		});
+		// TLS 1.2+ on the `execute-api` endpoint too, which stays reachable next to a custom domain.
+		requireTls12OnRegionalRestApi(this.api);
 
 		// One API-scoped invoke permission per function (`scopePermissionToMethod:
 		// false`), not two per method: per-method permissions would grow each

@@ -35,7 +35,7 @@
   "HostingCdnSsrRestApi1DBCCCDD": "AWS::ApiGateway::RestApi",
   "HostingCdnSsrRestApiANYF12B6E5D": "AWS::ApiGateway::Method",
   "HostingCdnSsrRestApiApiPermissionApiScopedTestStackHostingComputedefaultFunction9DAEA890TestStackHostingCdnSsrRestApi42F95459135DA705": "AWS::Lambda::Permission",
-  "HostingCdnSsrRestApiDeploymentD26CB3A90ec3e3c244a512882019d764c4adffc2": "AWS::ApiGateway::Deployment",
+  "HostingCdnSsrRestApiDeploymentD26CB3A957a3510b64edb08ac8331e3e8150bdd1": "AWS::ApiGateway::Deployment",
   "HostingCdnSsrRestApiDeploymentStageprod01338099": "AWS::ApiGateway::Stage",
   "HostingCdnSsrRestApiproxyANYC0E7415D": "AWS::ApiGateway::Method",
   "HostingCdnSsrRestApiproxyFC2BD138": "AWS::ApiGateway::Resource",
