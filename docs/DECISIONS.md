@@ -79,7 +79,7 @@ The preliminary design doc (`docs/tech-design/BB-*.md`) becomes a redirect to th
 ### Alternatives Considered
 - `docs/` subfolder with progressive files (API.md, BEST_PRACTICES.md, SCALING.md) — fragments information across many files, increases hops
 - Moving design doc into the package as the README — conflates two audiences (app developers vs BB authors)
-- Keeping design docs only in `docs/tech-design/` — not available in `node_modules` for extenders
+- Keeping design docs only in `docs/tech-design/` (since removed) — not available in `node_modules` for extenders
 
 ## D-003: BB error `name` propagates over the wire
 
@@ -137,7 +137,7 @@ Use **auth-first** naming: the word `Auth` comes first in all auth-related ident
 
 ### References
 - Common interface: `packages/auth-common/src/index.ts`
-- Design docs: [`packages/auth-common/DESIGN.md`](../packages/auth-common/DESIGN.md), [`packages/bb-auth/DESIGN.md`](../packages/bb-auth/DESIGN.md). (This record originally cited `docs/tech-design/BB-auth-common.md` and `docs/tech-design/BB-auth-basic.md`; neither file was ever committed.)
+- Design docs: [`packages/auth-common/DESIGN.md`](../packages/auth-common/DESIGN.md), [`packages/bb-auth/DESIGN.md`](../packages/bb-auth/DESIGN.md). (This record originally cited `docs/tech-design/BB-auth-common.md` and `docs/tech-design/BB-auth-basic.md`; neither file was ever committed, and the directory was removed.)
 
 ## D-005: Auth state machine uses a unified form model (no redirect action type)
 
@@ -249,7 +249,7 @@ This supersedes the `bb-auth-basic` and `bb-auth-cognito` `None` defaults. It de
 **Status**: Still in force. Two paths it cites no longer exist: the `docs/tech-design/` directory was removed, so no preliminary design doc redirects to a README, and the `.skills/` directory was removed from this repository.
 
 ### Context
-D-002 established a fixed two-file rule: each BB ships `README.md` + `DESIGN.md`. The custom auth UI guide needed a third doc, `packages/auth-common/CUSTOMIZING-AUTH-UI.md`, for a reader goal that fits neither file — it's not quick-start usage (README) and not internal design (DESIGN), but a substantial customization contract. The two-file rule had no clean home for it: the content either bloats the README or is mis-filed in DESIGN.
+D-002 established a fixed two-file rule: each BB ships `README.md` + `DESIGN.md`. The custom auth UI guide needed a third doc, `packages/auth-common/CUSTOMIZING-AUTH-UI.md` (since renamed to `packages/bb-auth/CUSTOMIZING-AUTH-UI.md`), for a reader goal that fits neither file — it's not quick-start usage (README) and not internal design (DESIGN), but a substantial customization contract. The two-file rule had no clean home for it: the content either bloats the README or is mis-filed in DESIGN.
 
 ### Decision
 Generalize D-002 from a fixed two-file rule to a **progressive-disclosure model**: one always-read entry point plus as many task-scoped reference docs as the package's surface area warrants.
@@ -311,8 +311,8 @@ Blocks applies version-controlled `./migrations` to the external connection-stri
 - **Aurora DSQL support.** Out of scope — needs a separate runner (no advisory locks, one-DDL-per-transaction with no DDL/DML mixing, IAM-token auth).
 
 ### References
-- Connection/port resolution: `findConnectionString` (`packages/core/src/scripts/ensure-secrets.ts`), `toSessionPortUrl` (`packages/bb-data/src/migrations/external-migrations.ts`)
-- Code: `packages/bb-data/src/migrations/external-migrations.ts`, `packages/bb-data/src/migrations/baseline.ts`, `packages/core/src/scripts/external-migrations-step.ts`
+- Connection/port resolution: `findConnectionString` (`packages/core/src/scripts/ensure-secrets.ts`), `toSessionPortUrl` (`packages/bb-data/src/migrations/external-migrations.ts`, since removed)
+- Code (since removed): `packages/bb-data/src/migrations/external-migrations.ts`, `packages/bb-data/src/migrations/baseline.ts`, `packages/core/src/scripts/external-migrations-step.ts`
 - Supersedes the prior "external databases must manage their own schema" error in `bb-data/src/index.{cdk,mock}.ts`
 
 ### TLS verification on the external-DB paths — see D-013
@@ -429,8 +429,8 @@ earlier planning decisions and removed a released behavior:
   (`--prod` / `--provider`) — non-interactive mode is removed, so those flags are unnecessary.
 
 ### References
-- Follows [D-009](#d-009-external-databases--blocks-applied-version-controlled-schema-migrations) (external-DB migrations); the db-pull modules live in `packages/bb-data/src/db-pull/`.
-- Code: `packages/bb-data/src/db-pull/pull.ts` (`dbPullInteractive`, `dbPullDevInteractive`,
+- Follows [D-009](#d-009-external-databases--blocks-applied-version-controlled-schema-migrations) (external-DB migrations); the db-pull modules lived in `packages/bb-data/src/db-pull/` (since removed).
+- Code (since removed): `packages/bb-data/src/db-pull/pull.ts` (`dbPullInteractive`, `dbPullDevInteractive`,
   `dbPullProdInteractive`, `hasDevConnection`, `writeProductionEnv`, `ensureGitignored`,
   `runDbPullCli`).
 
@@ -539,7 +539,7 @@ is a candidate follow-up.
 ### References
 
 - PR #107 (this change). Supersedes the SSL posture of D-009's TLS note.
-- Code: `packages/bb-data/src/{types.ts, external-ssl.ts, index.aws.ts, index.mock.ts}`,
+- Code (since removed): `packages/bb-data/src/{types.ts, external-ssl.ts, index.aws.ts, index.mock.ts}`,
   `engines/pg-client-engine.ts`, `db-pull/{templates.ts, introspect.ts, pull.ts}`,
   `migrations/baseline.ts`.
 
@@ -638,7 +638,7 @@ write-back/staging machinery.
 - Builds on D-012 (PR #51, committed `stackId`).
 - Code: `packages/core/src/scripts/stack-id.ts` (`getStackName`),
   `packages/core/src/db-naming.ts`, `packages/core/src/scripts/ensure-secrets.ts`,
-  `packages/bb-data/src/db-pull/generate.ts`.
+  `packages/bb-data/src/db-pull/generate.ts` (since removed).
 
 ## D-015: `KVStore` reads default to `readValidation: 'coerce'` (not `'off'`)
 
@@ -766,7 +766,7 @@ Two asymmetries are left standing on purpose. As of this decision `create-blocks
 
 ### References
 - D-010 (clauses 1–2 unchanged; clause 3 narrowed to paths this run did not create)
-- `aws/aws-cdk-cli`, `packages/aws-cdk/lib/cli/telemetry/sink/file-sink.ts` — create-then-append file sink
+- `aws/aws-cdk-cli:packages/aws-cdk/lib/cli/telemetry/sink/file-sink.ts` — create-then-append file sink
 
 ## D-018: `--telemetry-file` is gated by consent
 

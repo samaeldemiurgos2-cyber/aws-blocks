@@ -178,7 +178,7 @@ get(..._a: unknown[]): never { return synthGuard('Thing', 'get'); }      // stub
 **→ Start here:** Read `CONTRIBUTING.md` for the full checklist, then:
 1. Read `docs/design/API-DESIGN.md` for API guidelines (G1–G18)
 2. Study an existing BB (e.g., `packages/bb-kv-store/`) for the file pattern
-3. Read `docs/reference/building-block-structure.md` for conventions
+3. Read `docs/reference/building-block-structure.md` for mock and AWS validation parity
 4. Read `docs/reference/error-model.md` for how to name, brand and throw errors
 5. Follow the **"Authoring a NEW Building Block"** section above
 
@@ -196,8 +196,8 @@ get(..._a: unknown[]): never { return synthGuard('Thing', 'get'); }      // stub
 7. Verify no regressions in related packages
 
 ### Understanding Architecture
-1. `docs/reference/ARCHITECTURE-LAYERS.md` — the four-export layer model
-2. `docs/reference/building-block-structure.md` — file conventions
+1. **"Architecture in 60 seconds"** above — the entry points and export conditions
+2. **"Authoring a NEW Building Block"** above — file conventions
 3. Root `README.md` — how conditional exports work
 
 ### Discovering Building Block Documentation

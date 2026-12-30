@@ -319,7 +319,7 @@ The spec describes the API shape. The `servers` entry is a convenience for codeg
 
 Two pieces native SDK authors need that the spec deliberately does not carry:
 
-1. **Wire-level protocol details** for non-RPC transports — WebSocket subprotocol names, message frames, auth flow for Realtime. These live in per-BB protocol docs (`packages/bb-realtime/PROTOCOL.md` and similar). Embedding them in the spec as static JSON would be docs-with-extra-steps: same content, harder to read, no machine consumer to justify the format.
+1. **Wire-level protocol details** for non-RPC transports — WebSocket message frames and auth flow for Realtime. These live in per-BB design docs (`packages/bb-realtime/DESIGN.md` and similar). Embedding them in the spec as static JSON would be docs-with-extra-steps: same content, harder to read, no machine consumer to justify the format.
 
 2. **Per-environment endpoint URLs.** The `servers` array is populated from the local sandbox config when available, but it's a single snapshot — not a multi-environment registry. Production, staging, and local URLs are managed by the platform SDK's runtime config, not baked into the spec.
 

@@ -10,7 +10,7 @@ and answers *what is deployed and how is it behaving*.
 a lock, and a JSON-RPC playground. These read the project first and AWS second, and answer *what did
 I declare, what is in it, and does it work*.
 
-The developer axis is modelled on [`aws-blocks-community-devtools`][devtools] (`packages/console`,
+The developer axis is modelled on [`aws-blocks-community-devtools`][devtools] (its `console` package,
 MIT), a local-first console by Salih Güler. This is a re-implementation against our provider
 abstraction, not a port: the reasoning below records what we adopt, what we keep, and what we
 deliberately do not inherit.
@@ -117,7 +117,7 @@ code union and reuse it (`AwsErrorCode`).
    unreachable, so an unrecognised block is silently dropped. See D2.
 10. **Zero tests** on project resolution, detection, discovery, both data readers, the write gate,
     the write paths, validation and the RPC proxy — and `vitest.config.ts`'s
-    `packages/*/src/**/*.test.ts` glob structurally cannot reach `packages/console/server/`.
+    `packages/*/src/**/*.test.ts` glob structurally cannot reach the console's `server/` directory.
 
 ## Decisions
 

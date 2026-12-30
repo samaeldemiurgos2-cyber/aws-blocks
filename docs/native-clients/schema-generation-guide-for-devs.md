@@ -614,5 +614,5 @@ Restricting the scan to the spec project's own `dependencies` would narrow it fu
 
 Two things native SDK authors need that the spec deliberately does not carry:
 
-1. **Wire-level protocol details** (WebSocket subprotocol names, message frames, auth flow) for non-RPC transports like Realtime. These live in per-BB protocol docs (e.g. `packages/bb-realtime/PROTOCOL.md`). Embedding them in the spec as static JSON would be docs-with-extra-steps — same content, harder to read.
+1. **Wire-level protocol details** (WebSocket message frames, auth flow) for non-RPC transports like Realtime. These live in per-BB design docs (e.g. `packages/bb-realtime/DESIGN.md`). Embedding them in the spec as static JSON would be docs-with-extra-steps — same content, harder to read.
 2. **Per-environment endpoint URLs.** The spec's `servers` array may contain a snapshot from the local sandbox config, but it's not a multi-environment registry. Production, staging, and local URLs are managed by the platform SDK's runtime config.

@@ -761,9 +761,6 @@ When introducing CDK Blocks into an existing AWS account:
 - **Reserve vendorize for genuine forks.** If you ship two patches that "should
   be upstream," consider opening a PR to CDK Blocks instead of staying vendored.
 
-For the underlying design rationale, see
-`docs/tech-design/10-infra-interoperability.md` (see source repo).
-
 ---
 
 ## Validation harness

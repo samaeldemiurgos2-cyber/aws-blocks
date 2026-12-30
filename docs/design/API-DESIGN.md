@@ -658,7 +658,7 @@ Every `BB-*.md` must include these sections in this order:
 > **⚠️ PRELIMINARY DESIGN** — This document is a rough starting point, not a
 > finalized specification. The API surface, mock behavior, and infrastructure
 > details must be validated against the [CDK Blocks API Design Guidelines](./API-DESIGN.md)
-> and built in accordance with the the Building Block architecture (see `docs/reference/`).
+> and built in accordance with the Building Block architecture (see the root `AGENTS.md`).
 > Expect breaking changes. Do not build against this document without confirming
 > the current state of the implementation.
 ```
