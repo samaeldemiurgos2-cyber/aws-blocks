@@ -113,6 +113,18 @@ test('keys with spaces, plus signs and non-ASCII characters reach the handler un
 	assert.ok(await bucket.get(r.calls[0].event.path));
 });
 
+test('a truncated emoji cannot overwrite the replacement character key before notification', async () => {
+	const r = recorder();
+	const bucket = new FileBucket(scope, 'unicode', { onObjectCreated: { handler: r.handler } });
+	await bucket.put('photo-\ufffd.jpg', 'original');
+	await assert.rejects(bucket.put('photo-\ud83d.jpg', 'truncated'), { name: 'ValidationFailed' });
+	assert.strictEqual((await bucket.get('photo-\ufffd.jpg'))?.body.toString(), 'original');
+
+	await bucket.put('photo-😀.jpg', 'intact');
+	await r.waitFor(2);
+	assert.ok(r.calls.some(({ event }) => event.path === 'photo-😀.jpg'));
+});
+
 test('a failing handler is retried, up to 3 attempts in total', async () => {
 	const receiveCounts: number[] = [];
 	const bucket = new FileBucket(scope, 'retry', {

@@ -181,6 +181,7 @@ const INVALID_KEYS = [
 	'../etc/passwd', 'a/../../b', '/leading', 'foo\x00bar', 'ctrl\x01char', '.', 'a/./b', 'a//b', 'a/',
 	'a\\b', 'a/%2e%2e/b', '%2E', 'a/.%2e', 'nel\u0085x', 'c1\u009fx', 'ls\u2028x', 'ps\u2029x', 'rlo\u202ex', 'iso\u2066x',
 	'a/..%2f../b', 'a/%2e%2e%2fb', 'x'.repeat(1025), '\u00e9'.repeat(600),
+	'photo-\ud83d.jpg', 'photo-\ude00.jpg',
 ];
 
 // Every public method that accepts an object key. Each is invoked with a single
@@ -749,7 +750,7 @@ describe('getUrl() validates in the same order in both runtimes', () => {
 
 describe('scan({ prefix }) validates the prefix identically', () => {
 	const VALID = [undefined, '', 'uploads/', 'uploads/user-1/', 'reports/2024-0', 'a.b/c..d', '100%done'];
-	const INVALID = ['/uploads', 'a//b', '../x', 'a/../', 'a/./', '.', '..', 'a/%2e%2e/', 'a\\b', 'a\x00', 'a\u0085', 'a\u2028', 'a\u202e'];
+	const INVALID = ['/uploads', 'a//b', '../x', 'a/../', 'a/./', '.', '..', 'a/%2e%2e/', 'a\\b', 'a\x00', 'a\u0085', 'a\u2028', 'a\u202e', 'a\ud83d/'];
 	for (const prefix of VALID) {
 		test(`accepts ${JSON.stringify(prefix)}`, async () => {
 			await collect(mockBucket().scan({ prefix }));

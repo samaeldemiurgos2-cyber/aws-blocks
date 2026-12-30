@@ -209,6 +209,7 @@ When `deleteBatch()` throws `BatchIncomplete`, earlier chunks completed and late
 Keys are validated identically in local dev and on AWS. A key that breaks any of these rules throws `ValidationFailed` (HTTP 400):
 
 - not empty, and at most 1,024 bytes once UTF-8 encoded (S3's key limit);
+- valid Unicode with no unpaired surrogates (for example, half of an emoji);
 - no leading `/`;
 - no empty segment (`a//b`) or trailing `/`;
 - no `.` or `..` segment, including one spelled with `%2e`, `%2f` or `%5c` in either case (`a/%2e%2e/b`, `a/..%2f../b`, `a/%2e%2e%2fb`) — other `%` sequences, such as `100%done.txt`, are allowed;

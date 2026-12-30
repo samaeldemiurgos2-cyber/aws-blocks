@@ -94,6 +94,10 @@ const UTF8 = new TextEncoder();
  * (`Invalid key` / `Invalid prefix`); messages never echo the input.
  */
 function assertKeyShape(value: string, label: 'key' | 'prefix', allowTrailingSlash: boolean): void {
+	// A lone surrogate becomes U+FFFD in a UTF-8 path but throws when the notification key is URL-encoded.
+	if (/\p{Surrogate}/u.test(value)) {
+		throw validationFailed(`Invalid ${label}: contains an unpaired surrogate`);
+	}
 	for (let i = 0; i < value.length; i++) {
 		const code = value.charCodeAt(i);
 		const kind = isDisallowedKeyChar(code);
@@ -141,6 +145,7 @@ function assertKeyShape(value: string, label: 'key' | 'prefix', allowTrailingSla
  *
  * Rejects a key that:
  * - is empty or not a string — there is no meaningful object to address;
+ * - contains an unpaired surrogate, which cannot round-trip through UTF-8;
  * - is longer than 1024 bytes once UTF-8 encoded — S3's key length limit, so
  *   such a key is rejected locally just as S3 rejects it;
  * - contains a NUL byte or any other ASCII control character (`\x00`–`\x1f` or
