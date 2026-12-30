@@ -1623,10 +1623,7 @@
             "Ref": "AWS679f53fac002430cb0da5b7982bd2287ServiceRoleC1EA0FF2"
           }
         ]
-      },
-      "DependsOn": [
-        "HostingCdnRouteStoreKeysB95A94D0"
-      ]
+      }
     },
     "HostingMonitoringAlarmTopicKeyD593D9B9": {
       "Type": "AWS::KMS::Key",

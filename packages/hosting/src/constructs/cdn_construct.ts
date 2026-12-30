@@ -1786,8 +1786,12 @@ export class CdnConstruct extends Construct {
         installLatestAwsSdk: false,
       });
       // Gate AFTER the atomic KVS cutover so we only flush the previous build's
-      // pages (see ordering note above).
-      invalidation.node.addDependency(kvKeys.resource);
+      // pages (see ordering note above). Only the custom resource waits, not the
+      // whole construct: a dependency on the construct would also hold back its
+      // IAM policy, which would then be created seconds before the call that
+      // needs it and might not have taken effect yet.
+      const invalidationResource = invalidation.node.defaultChild ?? invalidation;
+      invalidationResource.node.addDependency(kvKeys.resource);
       // Surface the invalidation id (a CDK token) so the L3 can output it and a
       // post-deploy poll can wait for it to reach `Completed` — the config
       // probe alone proves the KVS cutover, not this invalidation's propagation.

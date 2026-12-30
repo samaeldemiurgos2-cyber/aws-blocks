@@ -4424,6 +4424,32 @@ void describe('CdnConstruct — deploy-time invalidation', () => {
     assert.notStrictEqual(invalidationGrants[0].Resource, '*');
   });
 
+  // On a first deploy, a policy created only after the cutover would be seconds
+  // old when CloudFront checks it, and IAM may not have propagated it yet.
+  void it('waits for the route cutover with the invalidation only, not with its IAM policy', () => {
+    const stack = createStack();
+    const bucket = new Bucket(stack, 'Bucket');
+    const policy = createSecurityHeadersPolicy(stack, 'SH', {});
+    const { fn, fnUrl } = createSsrFunction(stack);
+
+    new CdnConstruct(stack, 'Cdn', {
+      bucket,
+      manifest: ssrManifest,
+      securityHeadersPolicy: policy,
+      computeFunctionUrls: new Map([['default', fnUrl]]),
+      computeFunctions: new Map([['default', fn]]),
+    });
+
+    const template = Template.fromStack(stack);
+    const [invalidation] = Object.values(template.findResources('Custom::AWS'));
+    const [policyId, invalidationPolicy] = Object.entries(template.findResources('AWS::IAM::Policy'))
+      .find(([, p]) => JSON.stringify(p).includes('cloudfront:CreateInvalidation')) ?? [];
+    const cutoverId = (invalidation.DependsOn as string[]).find((id) => id.includes('RouteStoreKeys'));
+    assert.ok(cutoverId, 'the invalidation must run after the route cutover');
+    assert.ok(policyId && invalidation.DependsOn.includes(policyId), 'the invalidation must run after its policy');
+    assert.strictEqual(invalidationPolicy?.DependsOn, undefined, 'the policy must not wait for anything');
+  });
+
   void it('honors an explicit invalidationPaths override on a compute deploy', () => {
     const stack = createStack();
     const bucket = new Bucket(stack, 'Bucket');
