@@ -4,7 +4,21 @@
 import { describe, it, beforeEach, afterEach, type TestContext } from 'node:test';
 import assert from 'node:assert';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import fs, {
+  chmodSync,
+  chownSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +29,7 @@ import { buildAndSendEvent, buildEvent, sendEvent, getTelemetryFilePath } from '
 import { getInstallationId, getProjectId, generateEventId } from './identifiers.js';
 import { spawnSync, spawn as spawnChild } from 'node:child_process';
 import type { BlocksTelemetryEvent } from './types.js';
+import { LEGACY_BLOCKS_DIR } from '../common/constants.js';
 import { Scope } from '../common/index.js';
 import type { ScopeParent } from '../common/index.js';
 
@@ -390,6 +405,118 @@ describe('telemetry/identifiers', () => {
   it('getProjectId returns a UUID', () => {
     const id = getProjectId();
     assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+  });
+
+  describe('getProjectId and the stackId in config.json', () => {
+    const cwd = process.cwd();
+    let project: string;
+
+    beforeEach(() => {
+      project = mkdtempSync(join(tmpdir(), 'blocks-test-project-id-'));
+      process.chdir(project);
+    });
+
+    afterEach(() => {
+      process.chdir(cwd);
+      rmSync(project, { recursive: true, force: true });
+    });
+
+    const writeConfig = (dir: string, text: string): string => {
+      mkdirSync(dir);
+      const path = join(dir, 'config.json');
+      writeFileSync(path, text);
+      return path;
+    };
+
+    for (const dir of ['.cdk-blocks', LEGACY_BLOCKS_DIR]) {
+      for (const [problem, text] of [
+        ['a byte order mark', '\uFEFF{ "stackId": "my-app-1" }'],
+        ['a trailing comma', '{ "stackId": "my-app-1", }'],
+      ]) {
+        it(`leaves a ${dir}/config.json with ${problem} unchanged`, () => {
+          const path = writeConfig(dir, text);
+          assert.ok(getProjectId());
+          assert.strictEqual(readFileSync(path, 'utf-8'), text);
+        });
+      }
+    }
+
+    it('adds the id without a moment when another process could read a partial file', () => {
+      const text = '{ "stackId": "my-app-1", "other": 1 }';
+      const path = writeConfig('.cdk-blocks', text);
+      const reader = openSync(path, 'r');
+      try {
+        const id = getProjectId();
+        assert.strictEqual(readFileSync(reader, 'utf-8'), text);
+        assert.deepStrictEqual(JSON.parse(readFileSync(path, 'utf-8')), {
+          stackId: 'my-app-1',
+          other: 1,
+          telemetry: { projectId: id },
+        });
+        assert.deepStrictEqual(readdirSync('.cdk-blocks'), ['config.json']);
+      } finally {
+        closeSync(reader);
+      }
+    });
+
+    it('does not widen the permissions of config.json', () => {
+      const path = writeConfig('.cdk-blocks', '{ "stackId": "my-app-1" }');
+      chmodSync(path, 0o600);
+      const { mode } = statSync(path);
+      getProjectId();
+      assert.strictEqual(statSync(path).mode, mode);
+    });
+
+    for (const mode of [0o600, 0o660, 0o664]) {
+      it(`keeps mode 0${mode.toString(8)} of config.json under umask 0022`, { skip: process.platform === 'win32' }, () => {
+        const path = writeConfig('.cdk-blocks', '{ "stackId": "my-app-1" }');
+        chmodSync(path, mode);
+        const umask = process.umask(0o022);
+        try {
+          getProjectId();
+        } finally {
+          process.umask(umask);
+        }
+        assert.ok(JSON.parse(readFileSync(path, 'utf-8')).telemetry.projectId);
+        assert.strictEqual(statSync(path).mode & 0o777, mode);
+      });
+    }
+
+    const otherGroup = process.getgroups?.().find((gid) => gid !== process.getgid?.());
+    const needsOtherGroup = { skip: otherGroup === undefined && 'needs a user in two groups' };
+
+    it('keeps the group of config.json', needsOtherGroup, () => {
+      const path = writeConfig('.cdk-blocks', '{ "stackId": "my-app-1" }');
+      chownSync(path, -1, otherGroup!);
+      chmodSync(path, 0o660);
+      const id = getProjectId();
+      assert.strictEqual(JSON.parse(readFileSync(path, 'utf-8')).telemetry.projectId, id);
+      const { gid, mode } = statSync(path);
+      assert.deepStrictEqual({ gid, mode: mode & 0o777 }, { gid: otherGroup, mode: 0o660 });
+    });
+
+    it('leaves config.json unchanged when its owner and group cannot be kept', needsOtherGroup, () => {
+      const text = '{ "stackId": "my-app-1" }';
+      const path = writeConfig('.cdk-blocks', text);
+      chownSync(path, -1, otherGroup!);
+      chmodSync(path, 0o660);
+      const before = statSync(path);
+      const { fchownSync } = fs;
+      fs.fchownSync = () => {
+        throw Object.assign(new Error('EPERM: operation not permitted, fchown'), { code: 'EPERM' });
+      };
+      syncBuiltinESMExports();
+      try {
+        assert.match(getProjectId(), /^[0-9a-f-]{36}$/);
+      } finally {
+        fs.fchownSync = fchownSync;
+        syncBuiltinESMExports();
+      }
+      const after = statSync(path);
+      assert.strictEqual(readFileSync(path, 'utf-8'), text);
+      assert.deepStrictEqual([after.ino, after.mode, after.gid], [before.ino, before.mode, before.gid]);
+      assert.deepStrictEqual(readdirSync('.cdk-blocks'), ['config.json']);
+    });
   });
 });
 

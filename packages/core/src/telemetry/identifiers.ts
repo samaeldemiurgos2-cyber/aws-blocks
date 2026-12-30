@@ -1,7 +1,20 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fchmodSync,
+  fchownSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -96,10 +109,32 @@ export function getProjectId(): string {
       mkdirSync(dir, { recursive: true });
     }
 
-    // Preserve existing config if present
-    const config: BlocksConfig = read(target) ?? {};
+    // `stackId` names the production stack and lives in this file too. Parse it here, not with
+    // `read`: a file that does not parse must throw, so that it is not replaced by one without
+    // `stackId`. The rename keeps other processes from reading a partly written file.
+    const config: BlocksConfig = existsSync(target) ? JSON.parse(readFileSync(target, 'utf-8')) : {};
     config.telemetry = { ...config.telemetry, projectId: id };
-    writeFileSync(target, JSON.stringify(config, null, 2), 'utf-8');
+    const tmp = `${target}.${randomUUID()}.tmp`;
+    const old = statSync(target, { throwIfNoEntry: false });
+    const fd = openSync(tmp, 'wx', old && 0o600);
+    try {
+      try {
+        if (old) {
+          // Without the old owner and group, the same mode gives access to other users. A failure
+          // here leaves the target unchanged. `fchown` can clear mode bits, so `fchmod` comes last.
+          const { uid, gid } = fstatSync(fd);
+          if (uid !== old.uid || gid !== old.gid) fchownSync(fd, old.uid, old.gid);
+          fchmodSync(fd, old.mode & 0o777);
+        }
+        writeFileSync(fd, JSON.stringify(config, null, 2), 'utf-8');
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, target);
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
   } catch {
     // If we can't persist, still return the generated ID for this session
   }
