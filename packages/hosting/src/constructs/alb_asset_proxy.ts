@@ -58,7 +58,9 @@ export const generateAlbAssetProxyCode = (opts: AssetProxyOptions): string => `$
 const STATUS_TEXT = { 200: 'OK', 206: 'Partial Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 307: 'Temporary Redirect', 308: 'Permanent Redirect', 400: 'Bad Request', 404: 'Not Found', 416: 'Range Not Satisfiable', 500: 'Internal Server Error' };
 
 exports.handler = async (event) => {
-  const res = await blocksServe(event.path || '/', event.headers);
+  // The ALB delivers query keys and values still percent-encoded.
+  const qs = blocksQuery(event.queryStringParameters, String);
+  const res = await blocksServe(event.path || '/', event.headers, qs);
   return {
     statusCode: res.statusCode,
     statusDescription: res.statusCode + ' ' + (STATUS_TEXT[res.statusCode] || ''),

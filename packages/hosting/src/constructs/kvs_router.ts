@@ -27,9 +27,9 @@
 import type { DeployManifest } from '../manifest/types.js';
 import { HostingError } from '../hosting_error.js';
 import { VIEWER_IP_JS } from './forwarded_headers.js';
-import { buildHostingPlan } from '../plan/hosting-plan.js';
+import { buildHostingPlan, dropsQuery } from '../plan/hosting-plan.js';
 import { toTerseRows } from '../plan/route-table.js';
-import type { HostingPlan } from '../plan/types.js';
+import type { HostingPlan, RedirectRule } from '../plan/types.js';
 import { SKEW_COOKIE, SKEW_COOKIE_HOST } from './skew_cookie.js';
 
 // The pure routing helpers moved to the service-agnostic plan layer (so every
@@ -190,7 +190,8 @@ const chunkRows = (rows: unknown[]): string[] => {
  *   - `meta`  : metadata blob (buildId, basePath, spaFallback, image prefix,
  *               origin ids, chunk counts).
  *   - `r{n}`  : route-table chunks — JSON `[[pattern, kind], ...]`.
- *   - `d{n}`  : redirect chunks    — JSON `[[source, dest, status], ...]`.
+ *   - `d{n}`  : redirect chunks    — JSON `[[source, dest, status], ...]`, with a
+ *               fourth element `1` on a redirect that keeps the query string.
  *   - `h{n}`  : header chunks      — JSON `[[pattern, {name:value}], ...]`.
  *
  * @param opts.maxChunksPerTable Override the per-table chunk budget (a
@@ -215,9 +216,15 @@ export const renderKvsEntries = (
   // basePath-resolved.
   const coalesced: [string, RouteKind][] = toTerseRows(routes.entries);
 
-  const redirectRows: [string, string, number][] = routes.redirects.map(
-    (r): [string, string, number] => [r.source, r.destination, r.statusCode],
-  );
+  // The mark is on the rows that keep the query, not on those that drop it:
+  // CloudFront updates the function, `meta` and each chunk separately, so the
+  // router can read rows of a deploy from before the mark, which must drop it.
+  const redirectRows = routes.redirects.map((r) => [
+    r.source,
+    r.destination,
+    r.statusCode,
+    ...(dropsQuery(r) ? [] : [1]),
+  ]);
 
   const headerRows: [string, Record<string, string>][] = routes.headers.map(
     (h): [string, Record<string, string>] => [h.pattern, h.headers],
@@ -417,24 +424,16 @@ async function getJson(key, dflt) {
 }`;
 
 /**
- * The pattern matcher and basePath strip of {@link SHARED_CF_HELPERS}, without
- * the KVS reader — also shipped by the `cf.redirects` / `cf.headers` functions
- * of a bring-your-own door, so both match a pattern the same way.
+ * JS 2.0 source: `matchPattern(uri, pattern)` = `{ tail }` on a match, else `null`.
  *
  * @internal Framework-only.
  */
-export const CF_MATCH_HELPERS = `function matchPattern(uri, pattern) {
-  // Fast path: no wildcard → exact match.
-  if (pattern.indexOf('*') === -1) {
-    return uri === pattern ? { tail: '' } : null;
-  }
-  // Fast path: single trailing '*' → prefix match, capturing the tail (used to
-  // splice into wildcard redirect destinations).
-  if (pattern.indexOf('*') === pattern.length - 1 && pattern.lastIndexOf('*') === pattern.length - 1) {
-    var prefix = pattern.substring(0, pattern.length - 1);
-    if (uri.indexOf(prefix) === 0) return { tail: uri.substring(prefix.length) };
-    return null;
-  }
+export const CF_MATCH_PATTERN_JS = `function matchPattern(uri, pattern) {
+  var star = pattern.indexOf('*');
+  if (star < 0) return uri === pattern ? { tail: '' } : null;
+  // A single trailing '*': prefix match, capturing the tail (used to splice
+  // into wildcard redirect destinations).
+  if (star === pattern.length - 1) return uri.startsWith(pattern.substring(0, star)) ? { tail: uri.substring(star) } : null;
   // Glob with '*' anywhere: a non-trailing '*' matches one segment (no '/'),
   // a trailing '*' matches the rest. Literal scan (no dynamic RegExp).
   return globMatch(uri, pattern);
@@ -456,8 +455,14 @@ function globMatch(uri, pattern) {
     }
   }
   return ui === uri.length ? { tail: '' } : null;
-}
-function stripBasePath(uri, bp) {
+}`;
+
+/**
+ * JS 2.0 source: `stripBasePath(uri, bp)` = the URI without the basePath.
+ *
+ * @internal Framework-only.
+ */
+export const CF_STRIP_BASE_PATH_JS = `function stripBasePath(uri, bp) {
   // Consistent boundary guard: strip ONLY an exact basePath or a 'bp/' prefix,
   // so '/myapp-extra' is NOT treated as under '/myapp'. Empty result → '/'.
   if (!bp) { return uri; }
@@ -468,6 +473,16 @@ function stripBasePath(uri, bp) {
   }
   return uri;
 }`;
+
+/**
+ * The pattern matcher and basePath strip of {@link SHARED_CF_HELPERS}, without
+ * the KVS reader — also shipped by the `cf.redirects` / `cf.headers` functions
+ * of a bring-your-own door, so both match a pattern the same way.
+ *
+ * @internal Framework-only.
+ */
+export const CF_MATCH_HELPERS = `${CF_MATCH_PATTERN_JS}
+${CF_STRIP_BASE_PATH_JS}`;
 
 const SHARED_CF_HELPERS = `${CF_KVS_HELPERS}
 ${CF_MATCH_HELPERS}`;
@@ -493,6 +508,74 @@ export const VIEWER_URI_JS = `var vu = request.uri.indexOf('/builds/') === 0 && 
   var uri = vu ? vu.value : request.uri;`;
 
 /**
+ * JS 2.0 source: `buildQueryString(request)` = the query string of a
+ * CloudFront Functions request, as the viewer sent it, with its `?` (`''`
+ * without a query). A walk over `request.querystring` would run into the
+ * function's compute limit on a long query.
+ *
+ * @internal Framework-only.
+ */
+export const CF_QUERY_STRING_JS = `function buildQueryString(request) {
+  var q = request.rawQueryString();
+  return q ? '?' + q : '';
+}`;
+
+/**
+ * Most work {@link REDIRECT_QUERY_JS} does to look for the parameters of the
+ * destination in the query string of the request: the length of that string
+ * times the number of parameters in the destination. Its compute grows with
+ * both, and CloudFront answers 503 for a function that uses too much.
+ */
+const MAX_QUERY_MERGE = 2000;
+
+/**
+ * JS 2.0 source: `withQuery(dest, q)` = a redirect destination with the query
+ * string of the request (`a=1`, or none) added, before any `#`. For a key in
+ * both only the request's values are kept, as in Nitro. Keys are compared
+ * decoded. A malformed escape anywhere in the request's query leaves that query
+ * undecoded, so a key it sends with an escape is not recognised and both values
+ * are kept. Above {@link MAX_QUERY_MERGE} both values are kept too. Needed by
+ * {@link redirectRowsJs}.
+ *
+ * No loop over the request's parameters, for the same compute limit: the query
+ * is decoded as a whole, with the escapes of `%`, `&` and `=` kept.
+ *
+ * @internal Framework-only.
+ */
+export const REDIRECT_QUERY_JS = `function plain(q) {
+  q = q.split('+').join(' ');
+  if (q.indexOf('%') < 0) return q;
+  ['25', '26', '3D', '3d'].forEach(e => { q = q.split('%' + e).join('%25' + e.toUpperCase()); });
+  try { return decodeURIComponent(q); } catch (e) { return q; }
+}
+function withQuery(dest, q) {
+  if (!q) return dest;
+  var d = dest.split('#'), i = d[0].indexOf('?') + 1;
+  if (!i) d[0] += '?' + q;
+  else {
+    var own = d[0].slice(i), keys = plain(own).split('&');
+    own = own.split('&');
+    var sent = q.length * own.length > ${MAX_QUERY_MERGE} ? '' : '&' + plain(q).split('&').join('=&') + '=';
+    d[0] = d[0].slice(0, i) + own.filter((p, n) => p && sent.indexOf('&' + keys[n].split('=')[0] + '=') < 0).concat(q).join('&');
+  }
+  return d.join('#');
+}`;
+
+/**
+ * A redirect as the row of a door that carries its rules inline: `[source,
+ * destination, status]`, plus `1` when the query string of the request is
+ * dropped.
+ *
+ * @internal Framework-only.
+ */
+export const redirectRow = (r: RedirectRule): (string | number)[] => [
+  r.source,
+  r.destination,
+  r.statusCode,
+  ...(dropsQuery(r) ? [1] : []),
+];
+
+/**
  * The first-match redirect over a `[[source, destination, status], …]` rows
  * array (JS 2.0 source): returns the redirect response from the enclosing
  * function. Shared by the edge router (per KVS chunk) and `cf.redirects`.
@@ -515,22 +598,28 @@ export const VIEWER_URI_JS = `var vu = request.uri.indexOf('/builds/') === 0 && 
  * is spliced as written. Every door emits the same rows code, so a
  * redirect gives the same `Location` on each.
  *
+ * The query string of the request is added to the destination, unless the row
+ * drops it.
+ *
  * @param rows the JS expression holding the rows.
  * @param indent the indentation of the emitted lines.
+ * @param withQuery the JS expression for `dest` with the query string of the request, evaluated only on a match (see {@link REDIRECT_QUERY_JS}). Omit it when every row drops the query.
+ * @param mark how a row says so: `'drop'`, a fourth item drops the query ({@link redirectRow}); `'keep'`, a fourth item keeps it (the KVS rows); `'status'`, 100 added to its status drops it.
  * @internal Framework-only.
  */
-export const redirectRowsJs = (rows: string, indent: string): string =>
+export const redirectRowsJs = (rows: string, indent: string, withQuery?: string, mark: 'drop' | 'keep' | 'status' = 'drop'): string =>
   [
-    `for (var j = 0; j < ${rows}.length; j++) {`,
-    `  var m = matchPattern(uri, ${rows}[j][0]);`,
+    `for (var j = 0, r; (r = ${rows}[j]); j++) {`,
+    '  var m = matchPattern(uri, r[0]);',
     '  if (m) {',
-    `    var dest = ${rows}[j][1];`,
+    '    var dest = r[1];',
     "    if (dest.charAt(dest.length - 1) === '*') {",
     "      var abs = /^[a-z][a-z0-9+.-]*:/i.test(dest);",
     "      dest = dest.substring(0, dest.length - 1) + (m.tail || '');",
     "      if (!abs) { var t = dest.replace(/^[\\/\\\\\\s]+/, ''); if (t !== dest || /^[a-z][a-z0-9+.-]*:/i.test(t)) dest = '/' + t; }",
     '    }',
-    `    return { statusCode: ${rows}[j][2], statusDescription: 'Redirect', headers: { location: { value: dest } } };`,
+    ...(withQuery ? [`    if (${{ drop: '!r[3]', keep: 'r[3]', status: 'r[2] < 400' }[mark]}) dest = ${withQuery};`] : []),
+    `    return { statusCode: r[2]${mark === 'status' ? ' % 100 + 300' : ''}, statusDescription: 'Redirect', headers: { location: { value: dest } } };`,
     '  }',
     '}',
   ]
@@ -669,11 +758,8 @@ export const generateKvsRouterRequestCode = (
   } = {},
 ): string => `import cf from 'cloudfront';
 ${opts.imageAcceptKey ? "import crypto from 'crypto';\n" : ''}${SHARED_CF_HELPERS}
-function buildQueryString(request) {
-  return request.querystring && Object.keys(request.querystring).length > 0
-    ? '?' + Object.keys(request.querystring).map(function(k){ var v = request.querystring[k]; return v.multiValue ? v.multiValue.map(function(mv){ return k + '=' + mv.value; }).join('&') : k + '=' + v.value; }).join('&')
-    : '';
-}
+${CF_QUERY_STRING_JS}
+${REDIRECT_QUERY_JS}
 function stripCred(request, meta) {
   var ck = meta.ck; if (ck) for (var i = 0; i < ck.length; i++) delete request.cookies[ck[i]];
   var hh = meta.hh; if (hh) for (var j = 0; j < hh.length; j++) delete request.headers[hh[j]];
@@ -710,7 +796,7 @@ ${opts.imageAcceptKey ? `  delete request.headers['${IMAGE_ACCEPT_CACHE_KEY_HEAD
   // 1. redirects (chunked, first match wins)
   for (var di = 0; di < meta.dc; di++) {
     var drows = await getJson('d' + di, []);
-${redirectRowsJs('drows', '    ')}
+${redirectRowsJs('drows', '    ', 'withQuery(dest, request.rawQueryString())', 'keep')}
   }
 
   var bp = meta.bp;

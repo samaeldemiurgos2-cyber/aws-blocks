@@ -764,6 +764,19 @@ describe('API Gateway asset proxy — image endpoints without an image function'
     }
   });
 
+  it("an app redirect of a local source doesn't get the image endpoint's own query", async () => {
+    const proxy = loadHandler(
+      generateApiGwAssetProxyCode({
+        spaFallback: false,
+        imageFallback: { hosts: [] },
+        redirects: [{ source: '/img/old.png', destination: '/img/cat.png', statusCode: 301 }],
+      }),
+      IMAGE_OBJECTS,
+    );
+    const res = await proxy({ ...get('/_next/image', { url: '/img/old.png', w: '640' }), rawQueryString: 'url=%2Fimg%2Fold.png&w=640' });
+    assert.equal(res.headers.location, '/img/cat.png');
+  });
+
   it('redirects an allowlisted remote source to itself (302), exact or wildcard host', async () => {
     const exact = await handler()(get('/_next/image', { url: 'https://images.example.com/a.jpg', w: '640' }));
     assert.equal(exact.statusCode, 302);

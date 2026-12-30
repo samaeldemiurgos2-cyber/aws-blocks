@@ -181,7 +181,7 @@ unconditionally.
 | `cf.origin(origin)` | The CloudFront origin for `origins.assets`, `origins.server`, `origins.image` or `origins.api`. |
 | `cf.behaviors(app.routes)` | One behavior per route, to its origin. An image-optimization route gets a cache policy that honors the image function's `Cache-Control` (one per stack). |
 | `cf.apiBehaviors(origins.api)` | The behaviors for `/cdk-blocks/*` and the raw routes. |
-| `cf.redirects(scope, app.redirects)` | A viewer-request CloudFront Function association that runs the built-in CloudFront door's matcher. The rules are inline: above the 10 KB a CloudFront Function holds, synth fails with `InvalidPropsError`. |
+| `cf.redirects(scope, app.redirects)` | A viewer-request CloudFront Function association that runs the built-in CloudFront door's matcher and keeps or drops the query string of the request as that door does. The rules are inline: above the 10 KB a CloudFront Function holds, synth fails with `InvalidPropsError`. |
 | `cf.headers(scope, app.headers)` | The same as a viewer-response association, with the same limit. |
 | `cf.errorPages(app.errorPages, origins)` | The distribution's `errorResponses` and the `behaviors` that serve the pages from the assets. |
 | `cf.invalidate(dist, { after: uploads })` | An invalidation that runs after the uploads. It grants `cloudfront:CreateInvalidation` on that distribution only. |

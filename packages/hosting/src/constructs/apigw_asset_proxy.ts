@@ -53,6 +53,12 @@ exports.handler = async (event) => {
     return secure({ statusCode: 302, headers: { location: image.redirect, 'cache-control': 'no-cache' }, body: '', isBase64Encoded: false });
   }
   if (image && image.status) return secure(await errorResponse(image.status));
-  return blocksServe(image ? image.uri : uri, event.headers);
+  // An image endpoint's query names the source; it is not the source's own query.
+  if (image) return blocksServe(image.uri, event.headers, '');
+  // Payload 2.0 has the query as sent; payload 1.0 has it percent-decoded.
+  const qs = event.rawQueryString
+    ? '?' + event.rawQueryString
+    : blocksQuery(event.multiValueQueryStringParameters, encodeURIComponent);
+  return blocksServe(uri, event.headers, qs);
 };
 `;

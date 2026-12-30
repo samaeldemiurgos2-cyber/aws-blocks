@@ -20,14 +20,17 @@ import { Code, Function as LambdaFunction, Runtime } from 'aws-cdk-lib/aws-lambd
 import { Bucket } from 'aws-cdk-lib/aws-s3';
 import type { DeployManifest } from '../manifest/types.js';
 import type { HostingPlan } from '../plan/types.js';
-import { cf } from './cf_helpers.js';
+import { cf, compactJs } from './cf_helpers.js';
 import { buildDoorInput } from './door_input.js';
 import { customErrorResponses } from './error_responses.js';
-import { type DoorInput, defineFrontDoor } from './front_door.js';
+import { type DoorInput, type DoorRedirect, defineFrontDoor } from './front_door.js';
 import { HostingConstruct } from './hosting_construct.js';
-import { CF_MATCH_HELPERS, generateKvsRouterRequestCode, generateKvsRouterResponseCode, headerRowsJs, redirectRowsJs } from './kvs_router.js';
+import { CF_MATCH_HELPERS, CF_MATCH_PATTERN_JS, generateKvsRouterRequestCode, generateKvsRouterResponseCode, headerRowsJs, redirectRowsJs } from './kvs_router.js';
 
-type CfEvent = { request: { uri: string; headers: Record<string, unknown> }; response?: { headers: Record<string, { value: string }> } };
+type CfEvent = {
+  request: { uri: string; headers: Record<string, unknown>; rawQueryString?: () => string | undefined };
+  response?: { headers: Record<string, { value: string }> };
+};
 type Handler = (event: CfEvent) => unknown;
 
 /** Load a generated CloudFront Function's `handler` (the code is plain JS 2.0). */
@@ -64,7 +67,7 @@ describe('cf.redirects', () => {
     assert.equal(assoc.length, 1);
     assert.equal(assoc[0]?.eventType, FunctionEventType.VIEWER_REQUEST);
     const handler = loadHandler(functionCode(stack));
-    const go = (uri: string) => handler({ request: { uri, headers: {} } }) as { statusCode?: number; headers?: { location: { value: string } }; uri?: string };
+    const go = (uri: string) => handler({ request: { uri, headers: {}, rawQueryString: () => undefined } }) as { statusCode?: number; headers?: { location: { value: string } }; uri?: string };
     assert.deepEqual([go('/old').statusCode, go('/old').headers?.location.value], [301, '/new']);
     assert.deepEqual([go('/blog/a').statusCode, go('/blog/a').headers?.location.value], [308, '/posts/a']);
     assert.equal(go('/blog/').headers?.location.value, '/posts/', 'an empty tail never leaks a literal *');
@@ -75,21 +78,83 @@ describe('cf.redirects', () => {
     const stack = newStack();
     cf.redirects(stack, [{ source: '/old/*', destination: '/*', statusCode: 301 }]);
     const handler = loadHandler(functionCode(stack));
-    const go = (uri: string) => (handler({ request: { uri, headers: {} } }) as { headers: { location: { value: string } } }).headers.location.value;
+    const go = (uri: string) => (handler({ request: { uri, headers: {}, rawQueryString: () => undefined } }) as { headers: { location: { value: string } } }).headers.location.value;
     assert.equal(go('/old//evil.example'), '/evil.example');
     assert.equal(go('/old/\\\\evil.example'), '/evil.example');
     assert.equal(go('/old/docs/a'), '/docs/a');
+  });
+
+  it('keeps the query of the request, except on a `dropQuery` redirect or one to another site', () => {
+    const stack = newStack();
+    cf.redirects(stack, [
+      { source: '/old', destination: '/new?lang=en#part', statusCode: 301 },
+      { source: '/drop', destination: '/new', statusCode: 301, dropQuery: true },
+      { source: '/ext', destination: 'https://example.org/new', statusCode: 302 },
+    ]);
+    const handler = loadHandler(functionCode(stack));
+    const go = (uri: string) =>
+      (handler({ request: { uri, headers: {}, rawQueryString: () => 'code=a%2Fb' } }) as { headers: { location: { value: string } } })
+        .headers.location.value;
+    assert.equal(go('/old'), '/new?lang=en&code=a%2Fb#part');
+    assert.equal(go('/drop'), '/new');
+    assert.equal(go('/ext'), 'https://example.org/new');
+  });
+
+  it('keeps the query when no destination has one, and drops it when every redirect does', () => {
+    const go = (dropQuery: boolean) => {
+      const stack = newStack();
+      cf.redirects(stack, [{ source: '/old', destination: '/new', statusCode: 301, dropQuery }]);
+      return loadHandler(functionCode(stack))({ request: { uri: '/old', headers: {}, rawQueryString: () => 'tag=a&x=%20&tag=b' } });
+    };
+    const answer = (location: string) => ({ statusCode: 301, statusDescription: 'Redirect', headers: { location: { value: location } } });
+    assert.deepEqual(go(false), answer('/new?tag=a&x=%20&tag=b'));
+    assert.deepEqual(go(true), answer('/new'));
+  });
+
+  it('keeps every parameter of a query as long as a URL can be', () => {
+    const stack = newStack();
+    cf.redirects(stack, [
+      { source: '/old', destination: '/new', statusCode: 301 },
+      { source: '/own', destination: '/new?lang=en&b=2#part', statusCode: 301 },
+    ]);
+    const handler = loadHandler(functionCode(stack));
+    const query = `${Array.from({ length: 4000 }, () => 'a').join('&')}&lang=fr`;
+    const go = (uri: string) =>
+      (handler({ request: { uri, headers: {}, rawQueryString: () => query } }) as { headers: { location: { value: string } } }).headers.location.value;
+    assert.equal(go('/old'), `/new?${query}`);
+    assert.equal(go('/own'), `/new?lang=en&b=2&${query}#part`);
   });
 
   it('ships the same matcher and redirect loop as the built-in CloudFront door', () => {
     const stack = newStack();
     cf.redirects(stack, [{ source: '/a', destination: '/b', statusCode: 301 }]);
     const code = functionCode(stack);
-    assert.ok(code.includes(CF_MATCH_HELPERS));
+    assert.ok(code.includes(compactJs(CF_MATCH_PATTERN_JS)));
     // The same loop (with the same-site guard on a spliced target) on every door.
-    assert.ok(code.includes(redirectRowsJs('REDIRECTS', '  ')));
-    assert.ok(generateKvsRouterRequestCode().includes(CF_MATCH_HELPERS));
-    assert.ok(generateKvsRouterRequestCode().includes(redirectRowsJs('drows', '    ')));
+    assert.ok(code.includes(compactJs(redirectRowsJs('RULES', '  ', 'dest + buildQueryString(request)'))));
+    assert.ok(generateKvsRouterRequestCode().includes(CF_MATCH_PATTERN_JS));
+    assert.ok(generateKvsRouterRequestCode().includes(redirectRowsJs('drows', '    ', 'withQuery(dest, request.rawQueryString())', 'keep')));
+  });
+
+  it('the query handling takes no room from the rules: no larger than the plain redirect function without it', () => {
+    const plain: DoorRedirect = { source: '/page', destination: '/page/', statusCode: 308 };
+    const drop: DoorRedirect = { source: '/drop', destination: '/new', statusCode: 301, dropQuery: true };
+    const own: DoorRedirect = { source: '/own', destination: '/new?lang=en', statusCode: 307 };
+    // A rule adds the same bytes to both functions, so one set per shape of the generated code covers every length.
+    for (const rules of [[plain], [drop], [own], [plain, drop], [own, drop]]) {
+      const stack = newStack();
+      cf.redirects(stack, rules);
+      const withoutQuery = `${CF_MATCH_HELPERS}
+var REDIRECTS = ${JSON.stringify(rules.map((r) => [r.source, r.destination, r.statusCode]))};
+function handler(event) {
+  var request = event.request;
+  var uri = request.uri;
+${redirectRowsJs('REDIRECTS', '  ')}
+  return request;
+}`;
+      const bytes = Buffer.byteLength(functionCode(stack));
+      assert.ok(bytes <= Buffer.byteLength(withoutQuery), `${JSON.stringify(rules)}: ${bytes} > ${Buffer.byteLength(withoutQuery)}`);
+    }
   });
 
   it('fails synth when the rules exceed the 10 KB CloudFront Function limit', () => {

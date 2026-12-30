@@ -70,6 +70,17 @@ const REDIRECTS: NonNullable<DeployManifest['redirects']> = [
   { source: '/temp', destination: '/elsewhere', statusCode: 302 },
   { source: '/moved', destination: 'https://example.org/moved', statusCode: 301 },
   { source: '/keep', destination: '/kept', statusCode: 307 },
+  { source: '/page', destination: '/page/', statusCode: 308 },
+  { source: '/own', destination: '/new?lang=en', statusCode: 308 },
+  { source: '/hash', destination: '/new#part', statusCode: 308 },
+  { source: '/own-hash', destination: '/new?lang=en#part', statusCode: 308 },
+  { source: '/shop/sale', destination: '/store?view=sale', statusCode: 307 },
+  { source: '/shop/*', destination: '/store/*', statusCode: 307 },
+  { source: '/drop', destination: '/new', statusCode: 301, dropQuery: true },
+  { source: '/callback', destination: 'https://example.org/callback?client=1#top', statusCode: 302 },
+  { source: '/ext/*', destination: 'HTTPS://example.org/*', statusCode: 307 },
+  { source: '/send', destination: 'https://example.org/in?lang=en', statusCode: 307, dropQuery: false },
+  { source: '/tab', destination: '/\t/example.org/x', statusCode: 302 },
 ];
 
 const HEADERS: NonNullable<DeployManifest['headers']> = [
@@ -219,7 +230,7 @@ type CfRequest = {
   method: string;
   headers: Record<string, CfValue>;
   cookies: Record<string, CfValue>;
-  querystring: Record<string, CfValue>;
+  rawQueryString: () => string | undefined;
 };
 type CfResponse = { statusCode: number; headers: Record<string, CfValue>; cookies: Record<string, CfValue> };
 type CfHandler = (event: { request: CfRequest; response?: CfResponse }) => CfRequest | CfResponse | Promise<CfRequest | CfResponse>;
@@ -246,6 +257,19 @@ const loadCfFunction = (
   return new Function('cf', `${body}\nreturn handler;`)(cf) as CfHandler;
 };
 
+/** The query pairs of a request target, as sent (still percent-encoded). */
+const queryPairs = (target: string): [string, string][] => {
+  const raw = target.split('?')[1];
+  return raw ? raw.split('&').map((pair) => pair.split('=') as [string, string]) : [];
+};
+
+/** The query pairs by key, every value kept. */
+const queryByKey = (pairs: [string, string][]): Record<string, string[]> => {
+  const out: Record<string, string[]> = {};
+  for (const [key, value] of pairs) out[key] = [...(out[key] ?? []), value];
+  return out;
+};
+
 const isResponse = (out: CfRequest | CfResponse): out is CfResponse => 'statusCode' in out;
 
 /**
@@ -257,8 +281,9 @@ const runCloudFront = async (
   t: Template,
   config: DistributionConfig,
   kvs: Record<string, string>,
-  uri: string,
+  target: string,
 ): Promise<Row> => {
+  const uri = target.split('?')[0];
   const behavior = behaviorFor(config, uri);
   const assoc = (type: string) => behavior.FunctionAssociations?.find((a) => a.EventType === type);
   const requestCode = functionCode(t, assoc('viewer-request'));
@@ -268,7 +293,7 @@ const runCloudFront = async (
     method: 'GET',
     headers: { host: { value: 'app.example.com' } },
     cookies: {},
-    querystring: {},
+    rawQueryString: () => target.split('?')[1],
   });
   const selected: { origin: string | null } = { origin: null };
   let request = viewerRequest();
@@ -367,7 +392,8 @@ const DOORS: DoorId[] = ['cloudfront', 'stacked', 'alb', 'apigw-http', 'apigw-re
 
 const DOMAIN = { domainName: 'app.example.com', hostedZoneId: 'Z1234567890ABC', hostedZone: 'example.com' };
 
-type DoorRunner = (uri: string) => Promise<Row>;
+/** Answers a request target (`/path?query`). */
+type DoorRunner = (target: string) => Promise<Row>;
 
 const synth = (plan: PlanId, door: DoorId): Template => {
   const { manifest, props } = planInputs(plan);
@@ -423,34 +449,52 @@ const runnerFor = (plan: PlanId, door: DoorId): DoorRunner => {
     case 'cloudfront': {
       const config = distribution(t, 'HostingDistribution');
       const kvs = kvsEntries(t);
-      runner = (uri) => runCloudFront(t, config, kvs, uri);
+      runner = (target) => runCloudFront(t, config, kvs, target);
       break;
     }
     case 'stacked': {
       const config = distribution(t, 'CfOverAlb');
-      runner = (uri) => runCloudFront(t, config, {}, uri);
+      runner = (target) => runCloudFront(t, config, {}, target);
       break;
     }
     case 'alb': {
       const handler = assetProxy(t);
-      runner = (uri) => runProxy(handler, { path: uri, httpMethod: 'GET', headers: { host: 'app.example.com' } });
+      // An ALB event has one value per query key, the last one, unless its target group turns multi-value headers on.
+      runner = (target) =>
+        runProxy(handler, {
+          path: target.split('?')[0],
+          httpMethod: 'GET',
+          headers: { host: 'app.example.com' },
+          queryStringParameters: Object.fromEntries(queryPairs(target)),
+        });
       break;
     }
     case 'apigw-http': {
       const handler = assetProxy(t);
-      runner = (uri) =>
-        runProxy(handler, {
+      runner = (target) => {
+        const [path, rawQueryString = ''] = target.split('?');
+        return runProxy(handler, {
           version: '2.0',
-          rawPath: uri,
+          rawPath: path,
+          rawQueryString,
           headers: { host: 'app.example.com' },
-          requestContext: { http: { method: 'GET', path: uri } },
+          requestContext: { http: { method: 'GET', path } },
         });
+      };
       break;
     }
     case 'apigw-rest': {
       const handler = assetProxy(t);
-      // Payload 1.0: the header names as the client sent them.
-      runner = (uri) => runProxy(handler, { path: uri, httpMethod: 'GET', headers: { Host: 'app.example.com' } });
+      // Payload 1.0: the header names as the client sent them, the query percent-decoded (`null` without one).
+      runner = (target) => {
+        const pairs = queryPairs(target).map(([k, v]): [string, string] => [decodeURIComponent(k), decodeURIComponent(v)]);
+        return runProxy(handler, {
+          path: target.split('?')[0],
+          httpMethod: 'GET',
+          headers: { Host: 'app.example.com' },
+          multiValueQueryStringParameters: pairs.length > 0 ? queryByKey(pairs) : null,
+        });
+      };
       break;
     }
   }
@@ -463,9 +507,11 @@ const runnerFor = (plan: PlanId, door: DoorId): DoorRunner => {
 type Case = {
   name: string;
   plan: PlanId;
+  /** The request target, with its query. */
   path: string;
   expect: Row;
-  /** A known divergence: `'<door>: <what differs>'`. */
+  /** A door's known limit: its own row. */
+  limit?: Partial<Record<DoorId, Row>>;
 };
 
 const redirect = (status: number, location: string): Row => ({ status, location, headers: {}, body: null });
@@ -486,6 +532,49 @@ const CASES: Case[] = [
   { name: '302 status preserved', plan: 'spa', path: '/temp', expect: redirect(302, '/elsewhere') },
   { name: '307 status preserved', plan: 'spa', path: '/keep', expect: redirect(307, '/kept') },
   { name: '301 to an absolute URL', plan: 'spa', path: '/moved', expect: redirect(301, 'https://example.org/moved') },
+  // The request's query stays on the redirect.
+  { name: 'query kept', plan: 'spa', path: '/old?code=1&state=x', expect: redirect(308, '/new?code=1&state=x') },
+  { name: 'query kept after a wildcard splice', plan: 'spa', path: '/legacy/a?t=1', expect: redirect(308, '/modern/a?t=1') },
+  {
+    name: 'repeated query keys kept (an ALB passes only the last value)',
+    plan: 'spa',
+    path: '/old?tag=a&tag=b&x=1',
+    expect: redirect(308, '/new?tag=a&tag=b&x=1'),
+    limit: { alb: redirect(308, '/new?tag=b&x=1') },
+  },
+  {
+    name: 'query encoding kept',
+    plan: 'spa',
+    path: '/old?next=%2Fa%3Fb%3D1%26c&na%20me=%C3%A9%23%25',
+    expect: redirect(308, '/new?next=%2Fa%3Fb%3D1%26c&na%20me=%C3%A9%23%25'),
+  },
+  { name: "query added to the destination's own", plan: 'spa', path: '/own?a=1', expect: redirect(308, '/new?lang=en&a=1') },
+  {
+    name: "the request's value wins over the same key in the destination",
+    plan: 'spa',
+    path: '/own?lang=fr&a=1',
+    expect: redirect(308, '/new?lang=fr&a=1'),
+  },
+  { name: 'query placed before a hash', plan: 'spa', path: '/hash?a=1', expect: redirect(308, '/new?a=1#part') },
+  { name: "query placed after the destination's own, before a hash", plan: 'spa', path: '/own-hash?a=1', expect: redirect(308, '/new?lang=en&a=1#part') },
+  { name: 'trailing-slash redirect keeps the query', plan: 'spa', path: '/page?code=abc', expect: redirect(308, '/page/?code=abc') },
+  { name: 'another site does not get the query', plan: 'spa', path: '/moved?a=1', expect: redirect(301, 'https://example.org/moved') },
+  {
+    name: 'a sign-in code and state do not leave the site',
+    plan: 'spa',
+    path: '/callback?code=abc&state=xyz&client=2',
+    expect: redirect(302, 'https://example.org/callback?client=1#top'),
+  },
+  { name: 'another site, wildcard: the tail is spliced, without the query', plan: 'spa', path: '/ext/a/b?code=abc', expect: redirect(307, 'HTTPS://example.org/a/b') },
+  { name: 'dropQuery: false sends the query to another site', plan: 'spa', path: '/send?a=1', expect: redirect(307, 'https://example.org/in?lang=en&a=1') },
+  { name: 'a tab that a browser strips hides no other site', plan: 'spa', path: '/tab?code=abc', expect: redirect(302, '/\t/example.org/x') },
+  {
+    name: 'a specific rule with its own query answers before a general one',
+    plan: 'spa',
+    path: '/shop/sale?view=all&a=1',
+    expect: redirect(307, '/store?view=all&a=1'),
+  },
+  { name: 'dropQuery: the destination is sent as written', plan: 'spa', path: '/drop?a=1', expect: redirect(301, '/new') },
   // 5. header rules on a 200, not on a 404
   {
     name: 'header rules apply to a served static asset (every matching rule)',
@@ -528,6 +617,7 @@ const CASES: Case[] = [
 
   // basePath `/app`: rules basePath-resolved, the prefix stripped before the lookup.
   { name: 'basePath: exact redirect /app/old → /app/new', plan: 'basePath', path: '/app/old', expect: redirect(308, '/app/new') },
+  { name: 'basePath: query kept', plan: 'basePath', path: '/app/old?code=1', expect: redirect(308, '/app/new?code=1') },
   {
     name: 'basePath: wildcard splice /app/legacy/a → /app/modern/a',
     plan: 'basePath',
@@ -558,8 +648,8 @@ const runCase = async (c: Case): Promise<void> => {
     }
   }
   assert.deepEqual(errors, [], `doors failed to answer ${c.path}`);
-  const diverged = DOORS.filter((d) => !isDeepStrictEqual(actual[d], c.expect));
-  const expected = Object.fromEntries(DOORS.map((d) => [d, c.expect]));
+  const expected = Object.fromEntries(DOORS.map((d) => [d, c.limit?.[d] ?? c.expect]));
+  const diverged = DOORS.filter((d) => !isDeepStrictEqual(actual[d], expected[d]));
   assert.deepEqual(actual, expected, `${c.plan} ${c.path}: diverged on ${diverged.join(', ')}`);
 };
 

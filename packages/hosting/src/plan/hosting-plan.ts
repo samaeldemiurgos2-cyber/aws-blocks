@@ -18,6 +18,27 @@ import type { BackendOrigin, HostingPlan, HeaderRule, Origin, RedirectRule } fro
 /** A URL with a scheme (`https://…`): left as is, never prefixed or slash-collapsed. */
 const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 
+/**
+ * Stand-ins for the app's origin. Both schemes, because `https:/x` is a path on
+ * the same host for a page with that scheme and another host for any other.
+ */
+const APP_ORIGINS = ['https://app.invalid', 'http://app.invalid'];
+
+/** Whether a browser may resolve `destination` to another origin than the app's, or can't parse it. */
+const leavesSite = (destination: string): boolean =>
+  APP_ORIGINS.some((origin) => !URL.canParse(destination, origin) || new URL(destination, origin).origin !== origin);
+
+/**
+ * Whether a redirect leaves out the query string of the request: `dropQuery`
+ * when set, else whether the destination is on another site. The query can hold
+ * a sign-in code or a token. An absolute URL on the app's own domain counts as
+ * another site, because the domain isn't always known at synth.
+ *
+ * @internal Framework-only.
+ */
+export const dropsQuery = (r: Pick<RedirectRule, 'destination' | 'dropQuery'>): boolean =>
+  r.dropQuery ?? leavesSite(r.destination);
+
 /** Stable origin ids shared by every renderer (a CloudFront behavior, an ALB target, …). */
 export const ORIGIN_IDS = {
   static: 'blocks-s3',
@@ -86,12 +107,16 @@ export const buildHostingPlan = (input: BuildHostingPlanInput): HostingPlan => {
     isrActive: hasServer && manifest.cache !== undefined,
   });
 
-  const redirects: RedirectRule[] = (manifest.redirects ?? []).map((r) => ({
-    source: prependBasePath(basePath, r.source),
-    // An absolute destination (`https://example.org/moved`) is another site's URL, not a path under ours.
-    destination: ABSOLUTE_URL.test(r.destination) ? r.destination : prependBasePath(basePath, r.destination),
-    statusCode: r.statusCode,
-  }));
+  const redirects: RedirectRule[] = (manifest.redirects ?? []).map((r) => {
+    const dropQuery = dropsQuery(r);
+    return {
+      source: prependBasePath(basePath, r.source),
+      // An absolute destination (`https://example.org/moved`) is another site's URL, not a path under ours.
+      destination: ABSOLUTE_URL.test(r.destination) ? r.destination : prependBasePath(basePath, r.destination),
+      statusCode: r.statusCode,
+      ...(dropQuery || r.dropQuery === false ? { dropQuery } : {}),
+    };
+  });
 
   const headers: HeaderRule[] = (manifest.headers ?? []).map((h) => ({
     pattern: normalizePattern(h.source, basePath),

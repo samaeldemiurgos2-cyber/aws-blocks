@@ -3768,10 +3768,10 @@ for (const [file, content] of [['.output/server/index.mjs', 'export const handle
       );
       assert.strictEqual(fns.length, 1, 'one static viewer-request function');
       const handler = new Function(`${String(fns[0].Properties.FunctionCode)}\nreturn handler;`)();
-      // CloudFront always hands the function the request's headers.
+      // CloudFront always hands the function the request's headers and raw query string.
       return (event: unknown) => {
         const e = event as { request: { headers?: Record<string, { value: string }> } };
-        return handler({ ...e, request: { headers: {}, ...e.request } });
+        return handler({ ...e, request: { headers: {}, rawQueryString: () => '', ...e.request } });
       };
     };
 
@@ -4004,9 +4004,9 @@ for (const [file, content] of [['.output/server/index.mjs', 'export const handle
       const fn = staticFunction(Template.fromStack(stack));
       assert.match(String(fn({ request: { uri: '/docs/intro' } }).uri), /^\/builds\/[^/]+\/docs\/intro\/index\.html$/);
       assert.match(String(fn({ request: { uri: '/docs/' } }).uri), /^\/builds\/[^/]+\/docs\/index\.html$/);
-      const redirect = fn({ request: { uri: '/docs/old/a/b' } });
+      const redirect = fn({ request: { uri: '/docs/old/a/b', rawQueryString: () => 'page=2' } });
       assert.strictEqual(redirect.statusCode, 301);
-      assert.strictEqual(redirect.headers?.location.value, '/docs/new/a/b');
+      assert.strictEqual(redirect.headers?.location.value, '/docs/new/a/b?page=2');
     });
 
     it("more routes than CloudFront's 25 behaviors: the edge keeps a correct prefix and warns; the rest go through the ALB", () => {

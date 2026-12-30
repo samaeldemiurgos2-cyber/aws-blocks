@@ -6,11 +6,12 @@
  * (`alb_asset_proxy.ts`) and the API Gateway doors (`apigw_asset_proxy.ts`);
  * each wraps it in its own event / response envelope.
  *
- * `blocksServe(uri, headers)` answers one request path the way the CloudFront
+ * `blocksServe(uri, headers, qs)` answers one request path the way the CloudFront
  * door does, with the app's rules matched by the edge router's own code (see
  * `proxy_rules.ts`):
  *
- *   1. the first matching redirect → its status and `Location` (no origin read);
+ *   1. the first matching redirect → its status and `Location`, with the query
+ *      string of the request (no origin read);
  *   2. percent-decode the path (as S3 does behind the CloudFront door; a dot
  *      segment, an encoded slash or backslash, a control character or a
  *      malformed escape is a 400), strip the basePath / assetPrefix, resolve
@@ -150,8 +151,11 @@ export const imagePathPrefixes = (prefixes: readonly string[] = []): string[] =>
 
 /**
  * The shared serving source (see the module doc): defines
- * `blocksServe(uri, headers)` (the request path and headers, any name case),
- * which resolves to `{ statusCode, headers, body, isBase64Encoded }`.
+ * `blocksServe(uri, headers, qs)` (the request path, the headers, any name
+ * case, and the percent-encoded query string with its `?`), which resolves to
+ * `{ statusCode, headers, body, isBase64Encoded }`; and
+ * `blocksQuery(params, encode)`, which builds that query string from an event's
+ * parameters (one value or a list of values per key).
  *
  * @param opts the prefix to strip, the SPA fallback, the app's rules and error pages, and `maxRangeBytes`, which must be a positive integer.
  * @returns the source, to inline ahead of an envelope handler.
@@ -442,12 +446,20 @@ function blocksImageSource(requestUri, query) {
   return { uri: src.charAt(0) === '/' ? src : '/' + src };
 }
 
-async function blocksServe(requestUri, requestHeaders) {
-  return secure(await serveUri(requestUri, requestHeaders));
+function blocksQuery(params, encode) {
+  const pairs = [];
+  for (const k in params || {}) {
+    for (const v of [].concat(params[k])) pairs.push(encode(k) + '=' + encode(v));
+  }
+  return pairs.length ? '?' + pairs.join('&') : '';
 }
 
-async function serveUri(requestUri, requestHeaders) {
-  const redirect = blocksRedirect(requestUri);
+async function blocksServe(requestUri, requestHeaders, qs) {
+  return secure(await serveUri(requestUri, requestHeaders, qs));
+}
+
+async function serveUri(requestUri, requestHeaders, qs) {
+  const redirect = blocksRedirect(requestUri, qs);
   if (redirect) {
     return { statusCode: redirect.statusCode, headers: { location: redirect.location }, body: '', isBase64Encoded: false };
   }

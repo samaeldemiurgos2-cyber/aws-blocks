@@ -1431,7 +1431,7 @@ const originFor = async (
   const body = generateKvsRouterRequestCode().replace(/^import cf from 'cloudfront';\n?/, '');
   const handler = new Function('cf', `${body}\nreturn handler;`)(cf);
   await handler({
-    request: { uri, method: 'GET', headers: { host: { value: 'example.com' } }, cookies: {}, querystring: {} },
+    request: { uri, method: 'GET', headers: { host: { value: 'example.com' } }, cookies: {}, rawQueryString: () => undefined },
   });
   return selected;
 };
@@ -1699,7 +1699,7 @@ const routerRedirectFor = async (
   const body = generateKvsRouterRequestCode().replace(/^import cf from 'cloudfront';\n?/, '');
   const handler = new Function('cf', `${body}\nreturn handler;`)(cf);
   const res = await handler({
-    request: { uri, method: 'GET', headers: { host: { value: 'example.com' } }, cookies: {}, querystring: {} },
+    request: { uri, method: 'GET', headers: { host: { value: 'example.com' } }, cookies: {}, rawQueryString: () => undefined },
   });
   if (!res || typeof res.statusCode !== 'number') return null;
   return { statusCode: res.statusCode, location: res.headers.location.value };
@@ -1715,7 +1715,7 @@ const proxyRedirectFor = (
 ): { statusCode: number; location: string } | null => {
   // The source is the repo's own generated proxy code, not external input.
   const code = proxyRulesJs({ redirects: manifest.redirects ?? [] });
-  return new Function(`${code}\nreturn blocksRedirect;`)()(uri);
+  return new Function(`${code}\nreturn blocksRedirect;`)()(uri, '');
 };
 
 // Nitro's `redirect` route rule: a destination ending in `/**` gets the path
@@ -1766,6 +1766,14 @@ void describe('nitroAdapter — routeRules redirect lift', () => {
   void it('appends the whole path to a /** destination when the source has no /** base', () => {
     const manifest = build({ '/old': { redirect: '/new/**' } });
     assert.deepStrictEqual(manifest.redirects, [{ source: '/old', destination: '/new/old', statusCode: 307 }]);
+  });
+
+  void it("lets the request's value win over the destination's own query, as Nitro does", () => {
+    const manifest = build({ '/old': { redirect: '/new?a=fixed' } });
+    // The source is the repo's own generated proxy code, not external input.
+    const redirect = new Function(`${proxyRulesJs({ redirects: manifest.redirects ?? [] })}\nreturn blocksRedirect;`)();
+    assert.strictEqual(redirect('/old', '?a=viewer&b=1').location, '/new?a=viewer&b=1');
+    assert.strictEqual(redirect('/old', '?b=1').location, '/new?a=fixed&b=1');
   });
 
   void it('leaves a redirect the edge table cannot express to the Nitro server', () => {

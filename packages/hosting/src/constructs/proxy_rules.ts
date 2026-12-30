@@ -24,7 +24,7 @@ import { Annotations } from 'aws-cdk-lib';
 import type { IConstruct } from 'constructs';
 import parseCacheControl from 'parse-cache-control';
 import type { DoorHeaderRule, DoorRedirect } from './front_door.js';
-import { CF_MATCH_HELPERS, headerRowsJs, redirectRowsJs } from './kvs_router.js';
+import { CF_MATCH_HELPERS, headerRowsJs, REDIRECT_QUERY_JS, redirectRow, redirectRowsJs } from './kvs_router.js';
 
 /** The app's rules, as a proxy applies them. */
 export type ProxyRules = {
@@ -40,8 +40,10 @@ export type ProxyRules = {
  * single-page app (except under `/.well-known/`), and to its directory index
  * (`/about` → `/about/index.html`) otherwise; a path with an extension is
  * looked up as-is.
+ *
+ * @internal Framework-only.
  */
-const STATIC_RESOLVE_JS = `function resolveIndex(uri, spa) {
+export const STATIC_RESOLVE_JS = `function resolveIndex(uri, spa) {
   var seg = uri.substring(uri.lastIndexOf('/') + 1);
   if (spa) {
     return seg.indexOf('.') === -1 && uri.indexOf('/.well-known/') !== 0 ? '/index.html' : uri;
@@ -55,8 +57,9 @@ const STATIC_RESOLVE_JS = `function resolveIndex(uri, spa) {
  * The rules as JavaScript source: the pattern matcher and basePath strip
  * (`matchPattern`, `stripBasePath`), {@link STATIC_RESOLVE_JS}, and
  *
- * - `blocksRedirect(uri)` → `{ statusCode, location }` for the first matching
- *   redirect (wildcard tail spliced), or `null`;
+ * - `blocksRedirect(uri, qs)` → `{ statusCode, location }` for the first matching
+ *   redirect (wildcard tail spliced, the query string `qs` of the request, with
+ *   its `?`, added), or `null`;
  * - `blocksHeaders(uri)` → `{ name: value }` from every matching header rule
  *   (names lower-cased; a later rule wins a repeated name).
  *
@@ -64,18 +67,19 @@ const STATIC_RESOLVE_JS = `function resolveIndex(uri, spa) {
  * @returns the source, to inline ahead of a handler.
  */
 export const proxyRulesJs = (rules: ProxyRules): string => {
-  const redirects = JSON.stringify((rules.redirects ?? []).map((r) => [r.source, r.destination, r.statusCode]));
+  const redirects = JSON.stringify((rules.redirects ?? []).map(redirectRow));
   const headers = JSON.stringify((rules.headers ?? []).map((h) => [h.pattern, h.headers]));
   return `${CF_MATCH_HELPERS}
+${REDIRECT_QUERY_JS}
 ${STATIC_RESOLVE_JS}
 var BLOCKS_REDIRECTS = ${redirects};
 var BLOCKS_HEADER_RULES = ${headers};
-function blocksRedirectResponse(uri) {
-${redirectRowsJs('BLOCKS_REDIRECTS', '  ')}
+function blocksRedirectResponse(uri, qs) {
+${redirectRowsJs('BLOCKS_REDIRECTS', '  ', 'withQuery(dest, qs.substring(1))')}
   return null;
 }
-function blocksRedirect(uri) {
-  var r = blocksRedirectResponse(uri);
+function blocksRedirect(uri, qs) {
+  var r = blocksRedirectResponse(uri, qs);
   return r ? { statusCode: r.statusCode, location: r.headers.location.value } : null;
 }
 function blocksHeaders(uri) {

@@ -306,6 +306,26 @@ describe('cloudFrontEdgeDoor — behaviors, caching, rules', () => {
     assert.equal(staticConfig.CustomErrorResponses, undefined);
   });
 
+  it('a static site with 147 redirects fits the inline function, also with a destination query', () => {
+    const configured = Array.from({ length: 6 }, (_, i) => ({
+      source: `/old-${i}`,
+      destination: `/new-${i}`,
+      statusCode: 301 as const,
+      dropQuery: true,
+    }));
+    const slashes = Array.from({ length: 141 }, (_, i) => {
+      const source = `/docs/page-${String(i).padStart(3, '0')}`;
+      return { source, destination: `${source}/`, statusCode: 308 as const };
+    });
+    const own = { source: '/promo', destination: '/new?lang=en', statusCode: 307 as const };
+    const entries = [{ pattern: '/*', kind: 'static' as const }];
+    for (const [id, redirects] of [['Many', [...configured, ...slashes]], ['ManyQuery', [own, ...configured, ...slashes]]] as const) {
+      const { t } = edgeFor(id, { ...plan, routes: { entries, redirects: [...redirects], headers: [] } }, {});
+      const fns = Object.values(t.findResources('AWS::CloudFront::Function'));
+      assert.ok(fns.some((f) => String(f.Properties.FunctionCode).includes('/docs/page-140/')), id);
+    }
+  });
+
   it("the app's header rules run on the S3 behaviors and the router behaviors alike", () => {
     const { t, config, behaviors, s3Id } = edgeFor(
       'Hdr',

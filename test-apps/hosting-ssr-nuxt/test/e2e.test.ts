@@ -403,6 +403,12 @@ test.describe('SSR origin regression coverage', () => {
     expect(body.query).toEqual({ id: '42' });
   });
 
+  test('/old-page redirects to /about with the query string as sent', async ({ request }) => {
+    const resp = await request.get(`${hostingUrl}/old-page?code=a%2Fb&tag=1&tag=2`, { maxRedirects: 0 });
+    expect(resp.status()).toBe(307);
+    expect(resp.headers()['location']).toBe('/about?code=a%2Fb&tag=1&tag=2');
+  });
+
   test('Multi Set-Cookie not collapsed by CloudFront/APIGW', async ({ request }) => {
     const resp = await request.get(`${hostingUrl}/api/probe/cookies`);
     expect(resp.status()).toBe(200);

@@ -2268,7 +2268,7 @@ void describe('CdnConstruct', () => {
       const out = await handler({
         request: {
           uri: '/_next/image',
-          querystring: { url: { value: '%2Fp.png' }, w: { value: '640' } },
+          rawQueryString: () => 'url=%2Fp.png&w=640',
           headers: {
             host: { value: 'x.test' },
             accept: { value: 'image/png;q=0.5', multiValue: [{ value: 'image/webp' }, { value: 'image/png;q=0.5' }] },

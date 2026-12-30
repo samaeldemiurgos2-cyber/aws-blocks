@@ -128,6 +128,7 @@ const redirectSchema = z.object({
     z.literal(307),
     z.literal(308),
   ]),
+  dropQuery: z.boolean().optional(),
 });
 
 /**

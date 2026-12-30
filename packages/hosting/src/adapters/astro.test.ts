@@ -457,9 +457,24 @@ void describe('astroAdapter — dynamic redirects', () => {
     writeConfig({ '/blog/[...slug]': '/posts/[...slug]', '/old': '/new' });
     const manifest = astroAdapter({ projectDir: tmp, skipBuild: true });
     assert.deepStrictEqual(manifest.redirects, [
-      { source: '/blog', destination: '/posts', statusCode: 301 },
-      { source: '/old', destination: '/new', statusCode: 301 },
-      { source: '/blog/*', destination: '/posts/*', statusCode: 301 },
+      { source: '/blog', destination: '/posts', statusCode: 301, dropQuery: true },
+      { source: '/old', destination: '/new', statusCode: 301, dropQuery: true },
+      { source: '/blog/*', destination: '/posts/*', statusCode: 301, dropQuery: true },
+    ]);
+  });
+
+  it('drops the query on a configured redirect, as Astro does, and keeps it on a trailing-slash redirect', () => {
+    fs.writeFileSync(
+      path.join(tmp, 'astro.config.mjs'),
+      `export default { output: 'server', trailingSlash: 'always', redirects: { '/old': '/new' } };\n`,
+    );
+    const about = path.join(tmp, 'dist', 'client', 'about');
+    fs.mkdirSync(about);
+    fs.writeFileSync(path.join(about, 'index.html'), '<h1>about</h1>');
+    const manifest = astroAdapter({ projectDir: tmp, skipBuild: true });
+    assert.deepStrictEqual(manifest.redirects, [
+      { source: '/old', destination: '/new', statusCode: 301, dropQuery: true },
+      { source: '/about', destination: '/about/', statusCode: 308 },
     ]);
   });
 
@@ -476,10 +491,10 @@ void describe('astroAdapter — dynamic redirects', () => {
       assert.doesNotMatch(globToProxyPath(r.source) ?? '', /[[\]]/);
     }
     assert.deepStrictEqual(manifest.redirects, [
-      { source: '/blog', destination: '/posts', statusCode: 308 },
-      { source: '/docs', destination: 'https://example.org/docs', statusCode: 301 },
-      { source: '/blog/*', destination: '/posts/*', statusCode: 308 },
-      { source: '/docs/*', destination: 'https://example.org/docs', statusCode: 301 },
+      { source: '/blog', destination: '/posts', statusCode: 308, dropQuery: true },
+      { source: '/docs', destination: 'https://example.org/docs', statusCode: 301, dropQuery: true },
+      { source: '/blog/*', destination: '/posts/*', statusCode: 308, dropQuery: true },
+      { source: '/docs/*', destination: 'https://example.org/docs', statusCode: 301, dropQuery: true },
     ]);
   });
 

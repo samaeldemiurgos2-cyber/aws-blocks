@@ -68,6 +68,32 @@ describe('buildHostingPlan — routes, redirects, headers', () => {
       assert.equal(plan.routes.redirects[0]?.destination, 'https://example.org/new//page', `basePath ${basePath}`);
     }
   });
+
+  it('drops the query by default only when the destination is on another site', () => {
+    const dropQueryOf = (destination: string, dropQuery?: boolean) =>
+      buildHostingPlan({
+        manifest: manifestWith([], { redirects: [{ source: '/old', destination, statusCode: 301, dropQuery }] }),
+        buildId: 'b1',
+        hasServer: false,
+        hasImage: false,
+      }).routes.redirects[0]?.dropQuery;
+    for (const to of [
+      'https://example.org/a', 'http://example.org', 'HtTpS://example.org/*', '//example.org/a', '\\\\example.org', '/\\example.org', ' https://example.org', 'mailto:a@example.org',
+      // Same host for a page with that scheme, another host otherwise.
+      'https:/x', 'http:x',
+      // Browsers strip tabs and line breaks anywhere, and leading control characters.
+      '/\t/example.org/x', '/\n/example.org', '/\r\\example.org', 'ht\ttps://example.org', '\u0001//example.org',
+      // Not a valid URL.
+      'https://', 'https://*.example.org:port/*',
+    ]) {
+      assert.equal(dropQueryOf(to), true, to);
+      assert.equal(dropQueryOf(to, false), false, `${to} with dropQuery: false`);
+    }
+    for (const to of ['/new', '/', '/new/*', '*', 'new', '/new?next=https://example.org', '/new#a://b', '/a:b', '/https://example.org', '/[id]/*', '/:slug', '/a\tb', '/%09/example.org']) {
+      assert.equal(dropQueryOf(to), undefined, to);
+      assert.equal(dropQueryOf(to, true), true, `${to} with dropQuery: true`);
+    }
+  });
 });
 
 describe('buildHostingPlan — policies + release', () => {
