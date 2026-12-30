@@ -49,15 +49,21 @@ function cdkBlocksDb(...args: string[]): unknown {
 }
 
 /**
- * Sends one statement to the aurora cluster, again while the connect fails, so a paused cluster resumes.
- * Never rejects: if the cluster does not answer, the aurora tests fail on their own statements.
+ * Sends one statement to the aurora cluster, again while the connect fails, so a paused cluster resumes, and
+ * logs how each attempt ended. Never rejects: if the cluster does not answer, the aurora tests fail on their
+ * own statements.
  */
-async function wakeAurora(api: typeof apiType, attempts = 3): Promise<void> {
-  for (let i = 0; i < attempts; i++) {
+async function wakeAurora(api: typeof apiType, when: string, attempts = 3): Promise<void> {
+  for (let i = 1; i <= attempts; i++) {
+    const start = performance.now();
+    const log = (outcome: string) =>
+      console.log(`[aurora wake] ${when}, attempt ${i}/${attempts}: ${outcome} after ${Math.round(performance.now() - start)} ms`);
     try {
       await api.dbxcCommentCount(0);
+      log('answered');
       return;
     } catch (e) {
+      log(e instanceof Error ? `${e.name}: ${e.message}` : String(e));
       if (!isBlocksError(e, DatabaseErrors.ConnectionFailed)) return;
     }
   }
@@ -66,12 +72,15 @@ async function wakeAurora(api: typeof apiType, attempts = 3): Promise<void> {
 export function databaseBlockTests(getApi: () => typeof apiType) {
   describe('bb-database (Database + DatabaseCluster)', () => {
     // `sharedaurora` runs at minCapacity 0 and nothing uses it between the deploy's migrations and this suite, so
-    // it has paused. A resume takes about 20 s, close to the 25 s a connect may take, and the first aurora statement
-    // could fail as ConnectionFailed. The wake starts with the suite, so the cluster resumes while the DSQL tests
-    // run; the first aurora test waits for it. A local cluster does not pause.
+    // it has paused or is about to. A resume can take longer than the 25 s a connect may take, and the first aurora
+    // statement could fail as ConnectionFailed. The wake starts with the suite, so the cluster resumes while the DSQL
+    // tests run. Its end does not mean that the cluster is up: it stops after three failed connects or on another
+    // error, and a sandbox run gets here about when the five idle minutes before a pause are over. So the first
+    // aurora test wakes the cluster again. A local cluster does not pause.
+    const auroraPauses = (process.env.BLOCKS_TEST_ENV || 'local') !== 'local';
     let auroraAwake: Promise<void> = Promise.resolve();
     before(() => {
-      if ((process.env.BLOCKS_TEST_ENV || 'local') !== 'local') auroraAwake = wakeAurora(getApi());
+      if (auroraPauses) auroraAwake = wakeAurora(getApi(), 'suite start');
     });
 
     // The Kysely table types the backend imports are generated from the migration files. Generating them
@@ -328,6 +337,7 @@ export function databaseBlockTests(getApi: () => typeof apiType) {
     test('aurora cluster - SERIAL ids, a PL/pgSQL trigger and a transaction over 3,000 rows', async () => {
       await auroraAwake;
       const api = getApi();
+      if (auroraPauses) await wakeAurora(api, 'first aurora test');
       const task = await api.dbxcAdd(`task-${Date.now().toString(36)}`);
       assert.ok(task && typeof task.id === 'number' && task.done === false, 'SERIAL assigned a numeric id');
       // The trigger bumps updated_at; the second query runs at least a tick later than the insert.
