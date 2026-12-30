@@ -822,16 +822,16 @@ describe('scored-cell integrity across the judge/build-test failure modes', () =
 });
 
 describe('cellCost(r) — builder token spend priced at BUILDER_PRICING', () => {
-	it('BUILDER_PRICING is Opus 4.8 ($5/$25 per 1M) — the one place to edit for pricing', () => {
-		assert.deepEqual(PRICING['claude-sonnet'], { input: 3.0, output: 15.0 });
-		assert.deepEqual(PRICING['claude-opus'], { input: 5.0, output: 25.0 });
+	it('BUILDER_PRICING is Opus 5.5 ($4/$20 per 1M) — the one place to edit for pricing', () => {
+		assert.deepEqual(PRICING['claude-sonnet'], { input: 2.0, output: 10.0 });
+		assert.deepEqual(PRICING['claude-opus'], { input: 4.0, output: 20.0 });
 		assert.equal(BUILDER_PRICING, PRICING['claude-opus']);
 	});
 	it('prices in + out tokens at $/1M', () => {
-		// (200000*5 + 30000*25)/1e6 = (1000000 + 750000)/1e6 = 1.75
-		assert.equal(cellCost({ tokens_in: 200000, tokens_out: 30000 }), 1.75);
-		// (100000*5 + 20000*25)/1e6 = 1.0
-		assert.equal(cellCost({ tokens_in: 100000, tokens_out: 20000 }), 1.0);
+		// (200000*4 + 30000*20)/1e6 = (800000 + 600000)/1e6 = 1.4
+		assert.equal(cellCost({ tokens_in: 200000, tokens_out: 30000 }), 1.4);
+		// (100000*4 + 20000*20)/1e6 = 0.8
+		assert.equal(cellCost({ tokens_in: 100000, tokens_out: 20000 }), 0.8);
 	});
 	it('returns null (never a fake $0) when there are no usable token counts', () => {
 		assert.equal(cellCost({}), null);
@@ -839,8 +839,8 @@ describe('cellCost(r) — builder token spend priced at BUILDER_PRICING', () => 
 		assert.equal(cellCost({ tokens_in: undefined, tokens_out: null }), null);
 	});
 	it('accepts a custom pricing table', () => {
-		// A custom table overrides the Opus 4.8 default — Sonnet: (1e6*3 + 1e6*15)/1e6 = 18
-		assert.equal(cellCost({ tokens_in: 1_000_000, tokens_out: 1_000_000 }, PRICING['claude-sonnet']), 18);
+		// A custom table overrides the Opus 5.5 default — Sonnet: (1e6*2 + 1e6*10)/1e6 = 12
+		assert.equal(cellCost({ tokens_in: 1_000_000, tokens_out: 1_000_000 }, PRICING['claude-sonnet']), 12);
 	});
 });
 
@@ -856,11 +856,11 @@ describe('promptTokens(usage) — cached and uncached input of a model call', ()
 	});
 	it('gives the same cellCost whether a prompt was sent uncached, written to the cache or read from it', () => {
 		const costOf = (usage) => cellCost({ tokens_in: promptTokens(usage), tokens_out: 1000 });
-		// (100000*5 + 1000*25)/1e6 = 0.525
-		assert.equal(costOf({ inputTokens: 100_000 }), 0.525);
-		assert.equal(costOf({ inputTokens: 0, cacheWriteInputTokens: 100_000 }), 0.525);
-		assert.equal(costOf({ inputTokens: 0, cacheReadInputTokens: 100_000 }), 0.525);
-		assert.equal(costOf({ inputTokens: 2, cacheReadInputTokens: 99_000, cacheWriteInputTokens: 998 }), 0.525);
+		// (100000*4 + 1000*20)/1e6 = 0.42
+		assert.equal(costOf({ inputTokens: 100_000 }), 0.42);
+		assert.equal(costOf({ inputTokens: 0, cacheWriteInputTokens: 100_000 }), 0.42);
+		assert.equal(costOf({ inputTokens: 0, cacheReadInputTokens: 100_000 }), 0.42);
+		assert.equal(costOf({ inputTokens: 2, cacheReadInputTokens: 99_000, cacheWriteInputTokens: 998 }), 0.42);
 	});
 });
 

@@ -4,7 +4,7 @@
 // Top-level ROLL-UP of the per-cell analyses. Runs ONCE in the summary job and is BOTTOM-UP: it
 // consumes each cell's `analysis` string + `analysis_issues` array (written by analyze-cell.mjs). It
 // appends three sections to $GITHUB_STEP_SUMMARY — Executive summary (one best-effort Bedrock call,
-// Opus 4.8), ⚠️ Potential issues (deterministic flags + per-cell issues), Per-cell analysis
+// GPT-6.2 Sol), ⚠️ Potential issues (deterministic flags + per-cell issues), Per-cell analysis
 // (collapsed) — and writes bench-analysis.json. Additive: wrapped so it can NEVER fail the summary
 // job (any error → benign note, exit 0). Runs under bare `node` (no npm ci): Node built-ins + AWS CLI
 // (via lib/analysis.mjs, no SDK) + the pure scoring/overview helpers only.

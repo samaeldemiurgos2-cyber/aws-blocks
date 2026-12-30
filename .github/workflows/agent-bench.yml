@@ -103,9 +103,11 @@ jobs:
       WORKSPACE: ${{ github.workspace }}/bench-app
       TASK: ${{ matrix.task }}
       # Bedrock geo inference-profile IDs (both resolve in us-east-1). Overridable via BENCH_MODEL;
-      # builder and judge share Opus 4.8 (same-model self-eval bias accepted for now).
-      BENCH_MODEL: us.anthropic.claude-opus-4-8
-      BENCH_JUDGE_MODEL: us.anthropic.claude-opus-4-8
+      # The judge comes from another provider than the builder, so no model grades its own work or
+      # its own family's (#193). Opus 5.5, not 5.6: Opus 5.6 needs 30-day data retention, and this
+      # account's Bedrock runs with the default retention mode.
+      BENCH_MODEL: us.anthropic.claude-opus-5-5
+      BENCH_JUDGE_MODEL: us.openai.gpt-6.2-sol
       AWS_REGION: us-east-1
       TEMPLATE: ${{ matrix.template }}
       PR_NUMBER: ${{ github.event.pull_request.number || 'manual' }}
@@ -647,7 +649,7 @@ jobs:
           BASELINE_PATH: ${{ github.workspace }}/baseline.json
           ANALYSIS_PATH: ${{ github.workspace }}/bench-analysis.json
           # Same judge model as 4-judge.ts / the per-cell analysis.
-          BENCH_JUDGE_MODEL: us.anthropic.claude-opus-4-8
+          BENCH_JUDGE_MODEL: us.openai.gpt-6.2-sol
           AWS_REGION: us-east-1
 
       - name: Upload analysis (best-effort)

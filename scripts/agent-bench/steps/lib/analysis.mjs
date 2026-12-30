@@ -4,7 +4,7 @@
 // Shared helpers for the agent-bench analysis feature, generated bottom-up in two places: PER-CELL
 // (analyze-cell.mjs, right after each judge, writes an `analysis` string into result.json) and
 // TOP-LEVEL ROLL-UP (analyze.mjs, synthesizes an exec summary over those). Both are LLM-driven
-// (Bedrock Opus 4.8) and BEST-EFFORT — callers wrap everything so a failure never fails a cell/job or
+// (Bedrock GPT-6.2 Sol) and BEST-EFFORT — callers wrap everything so a failure never fails a cell/job or
 // touches the score. Bedrock via `aws bedrock-runtime converse` (CLI, no SDK) so both run under bare
 // `node`. Everything except bedrockConverse/sleepSync is pure and unit-tested in analysis.test.mjs.
 // Every prompt builder scrubs credential material (lib/secrets.mjs redactSecrets) from the trace,
@@ -16,12 +16,12 @@ import { join } from 'node:path';
 import { promptTokens } from './scoring.mjs';
 import { redactDeep, redactSecrets } from './secrets.mjs';
 
-// Judge model, reused for analysis (Opus 4.8 for both per-cell + synthesis). Same id as 4-judge.ts.
+// Judge model, reused for analysis (GPT-6.2 Sol for both per-cell + synthesis). Same id as 4-judge.ts.
 // FALLBACK ONLY: in the workflow, BENCH_JUDGE_MODEL is always injected (job-level env in
 // agent-bench.yml), so this literal is used solely when a script runs under bare `node` with the env
 // var unset. It can drift from the workflow's model id without affecting a real bench run; keep it in
 // step on a model bump if you rely on the bare-node path.
-export const DEFAULT_MODEL_ID = 'us.anthropic.claude-opus-4-8';
+export const DEFAULT_MODEL_ID = 'us.openai.gpt-6.2-sol';
 
 // Keep the model INPUT small (cost + latency). Caps on each slice of the trace.
 export const MAX_TOOL_NAMES = 40;
@@ -619,7 +619,7 @@ export function bedrockConverse(args) {
 					modelId,
 					system: [{ text: args.system }],
 					messages: [{ role: 'user', content: [{ text: args.userText }] }],
-					// No temperature — Opus 4.8 rejects it and best-effort analysis needs no determinism.
+					// No temperature — GPT-6.2 Sol rejects it and best-effort analysis needs no determinism.
 					inferenceConfig: { maxTokens },
 				}),
 			);

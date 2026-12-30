@@ -3,7 +3,7 @@
 
 // Per-cell analysis: runs INSIDE each matrix cell right after the judge, colocated with that cell's
 // fresh trace/metrics. Reads this cell's result.json + trace.json + metrics.json, asks the judge model
-// (Opus 4.8) for a concise analysis, and writes it back as `analysis` + `analysis_issues[]`
+// (GPT-6.2 Sol) for a concise analysis, and writes it back as `analysis` + `analysis_issues[]`
 // (analyze.mjs rolls these up later). For cells that actually FAILED (see isFailureCell) it then runs
 // a second, DEEPER pass that ingests the quoted failing-test output + dev/build log tails and writes a
 // structured `failure_analysis` root cause. Additive & isolated: wrapped so it can NEVER throw (always

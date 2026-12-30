@@ -379,13 +379,14 @@ export function hardCapPlan(ev) {
 // Bedrock on-demand pricing, USD per 1M tokens — the single place to edit on a pricing/model change.
 // Source: https://aws.amazon.com/bedrock/pricing/ (Anthropic Claude).
 export const PRICING = {
-	'claude-sonnet': { input: 3.0, output: 15.0 },
-	// Claude Opus 4.5+ standard rate (the current default, Opus 4.8); replaced the legacy Opus-4.1 $15/$75.
-	'claude-opus': { input: 5.0, output: 25.0 },
+	// Claude Sonnet 5.5+ standard rate (Sonnet 5.6); Sonnet 4.6 was $3/$15.
+	'claude-sonnet': { input: 2.0, output: 10.0 },
+	// Claude Opus 5.5+ standard rate (the current default, Opus 5.5); Opus 4.5 to 5 were $5/$25, Opus 4.1 $15/$75.
+	'claude-opus': { input: 4.0, output: 20.0 },
 };
 
-// The builder (agent under test) runs on Opus 4.8, so a cell's cost is its builder tokens_in/out at
-// Opus rates. The judge/analysis also run on Opus but that spend is the harness's, not counted here.
+// The builder (agent under test) runs on Opus 5.5, so a cell's cost is its builder tokens_in/out at
+// Opus rates. The judge/analysis run on GPT-6.2 Sol; that spend is the harness's, not counted here.
 // Point back at PRICING['claude-sonnet'] if the builder model ever reverts to Sonnet.
 export const BUILDER_PRICING = PRICING['claude-opus'];
 
