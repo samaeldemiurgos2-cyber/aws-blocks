@@ -1753,13 +1753,22 @@ export class CdnConstruct extends Construct {
             `invalidation-${buildId}`,
           ),
         },
-        // createInvalidation is not resource-scopable in IAM; the action must
-        // be granted on `*` (the distribution ARN is not a valid resource for
-        // this action). Scope the policy to the single action.
+        // Scoped to the single action on this distribution: the grant lands on
+        // the stack's shared custom-resource role, which must not invalidate
+        // every distribution. CreateInvalidation requires the `distribution`
+        // resource type (arn:${Partition}:cloudfront::${Account}:distribution/${Id}),
+        // so the distribution ARN is a valid resource for it.
         policy: AwsCustomResourcePolicy.fromStatements([
           new iam.PolicyStatement({
             actions: ['cloudfront:CreateInvalidation'],
-            resources: ['*'],
+            resources: [
+              Stack.of(this).formatArn({
+                service: 'cloudfront',
+                region: '',
+                resource: 'distribution',
+                resourceName: this.distribution.distributionId,
+              }),
+            ],
           }),
         ]),
         // CloudFront.createInvalidation is a stable API bundled in the Lambda

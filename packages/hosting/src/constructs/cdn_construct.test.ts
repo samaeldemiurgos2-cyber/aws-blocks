@@ -4363,7 +4363,9 @@ void describe('CdnConstruct — deploy-time invalidation', () => {
     );
   });
 
-  void it('grants only cloudfront:CreateInvalidation to the invalidation resource', () => {
+  // The grant lands on the stack's shared AwsCustomResource role, so `*` would
+  // let every AWS SDK custom resource in the stack invalidate any distribution.
+  void it('grants only cloudfront:CreateInvalidation, on this distribution only', () => {
     const stack = createStack();
     const bucket = new Bucket(stack, 'Bucket');
     const policy = createSecurityHeadersPolicy(stack, 'SH', {});
@@ -4378,18 +4380,39 @@ void describe('CdnConstruct — deploy-time invalidation', () => {
     });
 
     const template = Template.fromStack(stack);
-    // The AwsCustomResource provider policy carries exactly the one action.
+    const [distributionId] = Object.keys(template.findResources('AWS::CloudFront::Distribution'));
+    assert.ok(distributionId, 'expected the distribution in the template');
+    // The AwsCustomResource provider policy carries exactly the one action,
+    // scoped to the ARN of the distribution this construct creates.
     template.hasResourceProperties('AWS::IAM::Policy', {
       PolicyDocument: Match.objectLike({
         Statement: Match.arrayWith([
           Match.objectLike({
             Action: 'cloudfront:CreateInvalidation',
             Effect: 'Allow',
-            Resource: '*',
+            Resource: {
+              'Fn::Join': [
+                '',
+                [
+                  'arn:',
+                  { Ref: 'AWS::Partition' },
+                  ':cloudfront::',
+                  { Ref: 'AWS::AccountId' },
+                  ':distribution/',
+                  { Ref: distributionId },
+                ],
+              ],
+            },
           }),
         ]),
       }),
     });
+    const statements = Object.values(template.findResources('AWS::IAM::Policy')).flatMap(
+      (p) => (p.Properties.PolicyDocument.Statement as { Action: unknown; Resource: unknown }[]),
+    );
+    const invalidationGrants = statements.filter((s) => JSON.stringify(s.Action).includes('cloudfront:CreateInvalidation'));
+    assert.strictEqual(invalidationGrants.length, 1);
+    assert.notStrictEqual(invalidationGrants[0].Resource, '*');
   });
 
   void it('honors an explicit invalidationPaths override on a compute deploy', () => {

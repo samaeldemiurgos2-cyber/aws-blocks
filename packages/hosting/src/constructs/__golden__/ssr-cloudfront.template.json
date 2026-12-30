@@ -1589,7 +1589,25 @@
             {
               "Action": "cloudfront:CreateInvalidation",
               "Effect": "Allow",
-              "Resource": "*"
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition"
+                    },
+                    ":cloudfront::",
+                    {
+                      "Ref": "AWS::AccountId"
+                    },
+                    ":distribution/",
+                    {
+                      "Ref": "HostingCdnHostingDistribution22864627"
+                    }
+                  ]
+                ]
+              }
             }
           ],
           "Version": "2012-10-17"
