@@ -1,0 +1,10 @@
+---
+"aws-cdk-blocks": patch
+---
+
+fix(blocks): `npm run vendorize <pkg> -- --force` no longer deletes the vendored copy it re-vendorizes from, and a vendorized `bb-database` keeps building and keeps its CLI
+
+- Re-vendorizing an already-vendorized package with `--force` used to delete `vendor/<pkg>/` first. `node_modules/<pkg>` links to that same folder, so the command then failed with "does not include src/ directory", and the app could no longer import `aws-cdk-blocks`. It now downloads the published source of the vendored version (`npm pack <pkg>@<version>`, from the app's registry) before it changes anything. It builds the new copy next to the old one and swaps it in only when the copy is ready. If the download or `npm install` fails, the previous `vendor/<pkg>/` and `package.json` are restored. A vendored `version` that is not a published version is refused, and nothing changes. If the command is killed during `npm install`, the next run prints where the previous copy is (`vendor/.vendorize-<id>/old/`) and which leftover folders you can delete.
+- The vendored `package.json` keeps the package's `bin` commands. Only `src/` is copied, so each command runs its `src/` entry through `tsx`, and the vendored package now depends on `tsx` 4.9.0 or later. After `npm run vendorize @aws-cdk-blocks/bb-database`, `node_modules/.bin/bb-database` is still there, so `npx bb-database` works and runs your edits to `vendor/bb-database/src/`.
+- The vendored `package.json` keeps the package's `@types/*` devDependencies, so `npm run build` passes after vendorizing `@aws-cdk-blocks/bb-database` (it failed with `TS7016` for `pg`).
+- The generated `VENDORIZE.md` gives commands that work as written. To re-vendorize: `npm run vendorize <pkg> -- --force`, which now keeps the package resolvable. To revert: `npm update <pkg>`, because `npm install` kept the lockfile link to the deleted folder. To compare against upstream, it now uses `npm pack`, because the old one-liner failed with `ERR_PACKAGE_PATH_NOT_EXPORTED`.

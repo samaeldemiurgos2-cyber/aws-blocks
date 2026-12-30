@@ -53,6 +53,10 @@ const ALLOWLIST = [
 		at: 'packages/core/src/scripts/process-tree.ts', in: 'windowsProcessesAsync', site: "execFile( 'powershell.exe', windowsProcessQuery(pids), { encoding: 'utf-8', windowsHide: true, timeout: CIM_TIMEOUT_MS, maxBuffer: 64 * 1024 * 1024 }, (_error, stdout) => resolve(parseWindowsProcesses(stdout ?? '')), )",
 		reason: 'CIM query of Windows processes: the only interpolated values are pids through Math.trunc into a fixed Get-CimInstance -Filter template, run with -NoProfile -NonInteractive and an argv array.',
 	},
+	{
+		at: 'packages/blocks/src/vendorize/run.ts', in: 'downloadPublished', site: "execFileSync('npm', ['pack', `${packageName}@${version}`, '--pack-destination', relative(projectRoot, tempDir)], { cwd: projectRoot, stdio: 'pipe', shell: process.platform === 'win32', })",
+		reason: 'npm pack of an installed package: shell only on Windows, for the npm.cmd shim. The name matched PACKAGE_NAME_PATTERN, the version VERSION_PATTERN, and the destination is a relative mkdtemp() path under vendor/.',
+	},
 	{ at: 'packages/create-block/src/index.ts', in: 'resolvePublishedRange', site: "execFileSync('npm', ['view', pkgName, 'version'], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'], shell: process.platform === 'win32', })", reason: `npm view of an @aws-cdk-blocks/* name: ${WINDOWS_NPM}` },
 	{ at: 'packages/create-block/src/index.ts', in: 'verify', site: "execFileSync('npm', ['run', 'build', '-w', pkgName], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32', })", reason: `npm run build -w <validated name>: ${WINDOWS_NPM}` },
 	{ at: 'packages/create-block/src/index.ts', in: 'verify', site: "execFileSync('npm', ['test', '-w', pkgName], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32', })", reason: `npm test -w <validated name>: ${WINDOWS_NPM}` },
