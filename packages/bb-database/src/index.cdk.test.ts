@@ -321,6 +321,39 @@ describe('Database (CDK)', () => {
 		}
 	});
 
+	test('orders the migrations on an aws-cdk-lib that has no addResourceDependency', () => {
+		const prototype: Partial<cdk.CfnResource> = cdk.CfnResource.prototype;
+		const { addDependency, addResourceDependency } = prototype;
+		// Before 2.262.0 this method was called `addDependency`, and there is nothing to swap.
+		if (addResourceDependency) {
+			prototype.addDependency = addResourceDependency;
+			delete prototype.addResourceDependency;
+		}
+		try {
+			const { stack, parent } = setup();
+			const shared = new DatabaseCluster(parent, 'shared', { type: 'dsql' });
+			const a = new Database(parent, 'a', { cluster: shared });
+			const b = new Database(parent, 'b', { cluster: shared });
+			const template = Template.fromStack(stack);
+			const [clusterId] = Object.keys(template.findResources('AWS::DSQL::Cluster'));
+			const migrationOf = (block: Database) => {
+				const found = Object.entries(migrationResources(template)).find(
+					([, r]) => r.Properties.blockFullId === block.fullId,
+				);
+				assert.ok(found);
+				return { id: found[0], dependsOn: found[1].DependsOn };
+			};
+			const [first, second] = [migrationOf(a), migrationOf(b)];
+			assert.ok(first.dependsOn.includes(clusterId), 'a migration waits for the cluster');
+			assert.ok(second.dependsOn.includes(first.id), 'migrations on one cluster run one at a time');
+			const functions = Object.entries(functionsByHandler(template, 'index.handler'));
+			const app = functions.find(([id]) => id.startsWith('StubHandler'));
+			assert.ok(app?.[1].DependsOn?.includes(second.id), 'the app function waits for the last migration');
+		} finally {
+			if (addResourceDependency) Object.assign(prototype, { addDependency, addResourceDependency });
+		}
+	});
+
 	test('migrations are hashed into the block resource so a changed file re-runs it', () => {
 		const { stack, parent } = setup();
 		new Database(parent, 'db', {

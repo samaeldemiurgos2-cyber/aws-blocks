@@ -68,6 +68,12 @@ interface AttachedBlock {
 	migrations?: Record<string, string>;
 }
 
+function addResourceDependency(resource: cdk.CfnResource, target: cdk.CfnResource): void {
+	// aws-cdk-lib before 2.262.0 has only `addDependency`, which later versions deprecate.
+	if (typeof resource.addResourceDependency === 'function') resource.addResourceDependency(target);
+	else resource.addDependency(target);
+}
+
 // Every function on the app's execution role waits for the cluster's migrations, so new code never runs
 // against the old schema. An aspect, because those functions (default compute, job handlers) may be
 // constructed later; the per-block resources are chained, so the last one implies all of them.
@@ -88,7 +94,7 @@ export class FunctionsWaitForMigrations implements cdk.IAspect {
 		if (!migration) return;
 		// Compare resolved values: the same role gives the same Fn::GetAtt whether the
 		// function got the role object or its ARN string.
-		if (JSON.stringify(this.stack.resolve(node.role)) === this.roleArn) node.addResourceDependency(migration);
+		if (JSON.stringify(this.stack.resolve(node.role)) === this.roleArn) addResourceDependency(node, migration);
 	}
 }
 
@@ -280,9 +286,9 @@ export class ClusterInfra {
 			appRoleArn: this.appRole.roleArn,
 			clusterEndpoint: this.cluster.endpoint,
 		});
-		cfn.addResourceDependency(this.cluster.resource);
+		addResourceDependency(cfn, this.cluster.resource);
 		// Chained so two blocks' migrations on one cluster never run concurrently.
-		if (this.lastCustomResource) cfn.addResourceDependency(this.lastCustomResource);
+		if (this.lastCustomResource) addResourceDependency(cfn, this.lastCustomResource);
 		this.lastCustomResource = cfn;
 	}
 }
