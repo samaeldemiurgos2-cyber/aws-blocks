@@ -20,7 +20,6 @@ import { PR_WORKFLOWS } from './_pr-workflows.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./e2e-teardown.mjs', import.meta.url));
 const WORKFLOWS = fileURLToPath(new URL('../../.github/workflows/', import.meta.url));
-const SUITE = new URL('../../test-apps/comprehensive/test/e2e.test.ts', import.meta.url);
 const ID = 'runner-k3x9q2';
 // The random half of the id: test-apps/comprehensive names its production
 // stack with only this (bb-test-prod-<suffix>-<salt>, since #1031).
@@ -573,14 +572,12 @@ describe('PR workflows', () => {
 	}
 
 	// The jobs whose suite keeps its stacks and whose teardown doesn't wait for
-	// the delete. Not E2E Sandbox: it is the required job that runs the
-	// product's destroySandbox() (the comprehensive suite's test.after), so it
-	// must keep running it. Not E2E Compute Smoke: ending it once the delete has
+	// the delete. Not E2E Compute Smoke: ending it once the delete has
 	// started would release its concurrency group while the stack's endpoints
 	// are still in the shared compute VPC.
 	// E2E Hosting is not a required check, and E2E Teardown Verify (hosting)
 	// waits for its deletes.
-	const KEEPING = ['e2e-production', 'e2e-hosting'];
+	const KEEPING = ['e2e-sandbox', 'e2e-production', 'e2e-hosting'];
 	// The jobs whose teardown hands the stacks it is deleting to E2E Teardown
 	// Verify through a job output, which must wait for each of them. E2E
 	// Hosting is a matrix, whose outputs keep only one leg's: it hands over an
@@ -617,34 +614,28 @@ describe('PR workflows', () => {
 		assert.doesNotMatch(jobs['e2e-compute-smoke'], /^[^#\n]*BLOCKS_SANDBOX_KEEP/m);
 	});
 
-	it("e2e-sandbox runs the suite's destroySandbox() in-job and fails when it fails", () => {
-		// Anywhere in the job (job env, step env, a shell export), not just the job
-		// env, nor in the workflow env or the npm scripts the job runs.
-		const keep = /^[^#\n]*BLOCKS_SANDBOX_KEEP/m;
-		assert.doesNotMatch(jobs['e2e-sandbox'], keep, 'e2e-sandbox must not keep its stack');
-		for (const { file, head } of files)
-			assert.doesNotMatch(head, keep, `${file}: the workflow env must not keep stacks`);
-		const scripts = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')).scripts;
-		assert.doesNotMatch(scripts('../../package.json')['test:e2e:sandbox'], /BLOCKS_SANDBOX_KEEP/);
-		const app = scripts('../../test-apps/comprehensive/package.json');
-		for (const s of ['test:e2e:sandbox', 'test:sandbox']) assert.doesNotMatch(app[s], /BLOCKS_SANDBOX_KEEP/, s);
-		assert.ok(stepsOf(jobs['e2e-sandbox']).some((st) => /^ {8}run: npm run test:e2e:sandbox$/m.test(st)));
-		// A stack the destroy left after the tests passed fails the job; only here.
-		assert.match(teardownStep('e2e-sandbox'), /^ {10}E2E_TEARDOWN_STRICT: '1'$/m);
-		// E2E Hosting sets it only on the leg that runs the product destroy in-job.
+	it('only the E2E Hosting leg that runs the product destroy in-job fails on a stack it left', () => {
 		const hostingStrict = "          E2E_TEARDOWN_STRICT: ${{ matrix.product-destroy && '1' || '' }}\n";
-		for (const id of deploying.filter((d) => d !== 'e2e-sandbox')) {
+		assert.ok(jobs['e2e-hosting'].includes(hostingStrict));
+		for (const id of deploying) {
 			assert.doesNotMatch(jobs[id].replace(id === 'e2e-hosting' ? hostingStrict : '\0', ''), /^(?!\s*#).*E2E_TEARDOWN_STRICT/m, id);
 		}
-		for (const { file, head } of files)
+		for (const { file, head } of files) {
 			assert.doesNotMatch(head, /E2E_TEARDOWN_STRICT/, `${file}: not for every job`);
-		// The suite destroys in test.after unless KEEP is set; run directly, a
-		// throwing after() hook exits 0, so the suite sets the exit code itself.
-		const suite = readFileSync(SUITE, 'utf8');
-		const after = suite.slice(suite.indexOf('test.after('));
-		assert.match(after, /ENV === 'sandbox'\s*\?\s*'test\/sandbox-destroy\.ts'/);
-		assert.match(after, /catch \(e\) \{\n(?:[^\n]*\n)*?\s*process\.exitCode = 1;\n\s*\}\n/);
-		assert.match(readFileSync(new URL('sandbox-destroy.ts', SUITE), 'utf8'), /await destroySandbox\(/);
+			assert.doesNotMatch(head, /^[^#\n]*BLOCKS_SANDBOX_KEEP/m, `${file}: the workflow env must not keep stacks`);
+		}
+	});
+
+	// E2E Sandbox keeps its stack, so these two are the runs of the product's
+	// destroySandbox() on a pull request's changes.
+	it('E2E Hosting (nextjs) and E2E Compute Smoke run the product destroySandbox()', () => {
+		const { matrix } = files.find(({ parsed }) => 'e2e-hosting' in parsed).parsed['e2e-hosting'].strategy;
+		const legs = matrix.include.filter((leg) => leg['product-destroy']);
+		assert.deepEqual(legs.map((leg) => leg.framework), ['nextjs']);
+		for (const app of [legs[0]['app-dir'], 'test-apps/compute-smoke']) {
+			const script = readFileSync(new URL(`../../${app}/test/sandbox-destroy.ts`, import.meta.url), 'utf8');
+			assert.match(script, /await destroySandbox\(/, app);
+		}
 	});
 
 	// A job's `needs` reach only the jobs of its own workflow, so each workflow

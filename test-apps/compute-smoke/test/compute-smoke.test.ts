@@ -159,7 +159,11 @@ describe(`Compute (${frontDoor} front door${strictNamespacePlacement ? ', strict
       } catch (error) {
         // In CI a failed teardown fails the run (the job's last step starts the
         // destroy); a stack left behind would keep its endpoints in the shared VPC.
-        if (process.env.CI) throw error;
+        // Run directly, a throwing after() hook exits 0, so set the exit code here.
+        if (process.env.CI) {
+          process.exitCode = 1;
+          throw error;
+        }
         console.log('⚠️  Stack destroy failed — run test/sandbox-destroy.ts again, or the scheduled cleanup removes it');
       }
     }
