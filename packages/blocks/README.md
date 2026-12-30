@@ -368,6 +368,8 @@ Before they deploy, `npm run sandbox` and `npm run deploy` print the deployment 
 - In text mode, the events and other progress go to stderr. stdout keeps the results: the deployment target line, the `BLOCKS_DEPLOYED` line and the final URLs.
 - For a hosted frontend, `npm run deploy -- --wait-live --wait-live-timeout=30` waits for the new build after deployment. The config request and, when applicable, the CloudFront invalidation check share the same 30-second budget.
 - A deploy failure prints its reason on stderr: grep there for why a deploy failed.
+- When the CDK output of a failed `npm run deploy` or `npm run sandbox` shows that AWS denied a request, the command also says whether an AWS Organizations policy explicitly denied it, and what to check. It reads the output that it keeps at the `normal` and `quiet` levels: with `--verbose` or `--debug` there is no such guidance, and a deploy that `npm run sandbox` starts after a file change has none either.
+- After a failed sandbox deploy, `npm run sandbox` suggests `npm run sandbox:destroy` only when no stack of the sandbox existed before that deploy: destroying an existing sandbox deletes its data. Any `sandbox:destroy` also deletes a database connection string saved with `npm run db -- connect --stage sandbox`, so save it again before you redeploy.
 - To stop a deploy, press Ctrl-C or send `SIGTERM` twice.
 - On POSIX, a single `SIGTERM` or any `SIGHUP` (a closed terminal, a backgrounded `npm run deploy &`) logs a line and the deploy keeps streaming, so a stack update that CloudFormation is still applying is not abandoned. On Windows, a kill on the process tree ends the deploy.
 

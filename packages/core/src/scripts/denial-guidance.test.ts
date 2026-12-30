@@ -3,7 +3,7 @@
 
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { classifyDenialError, classifyDenialText, denialGuidance } from './denial-guidance.js';
+import { classifyDenialError, classifyDenialText, denialGuidance, denialNotice } from './denial-guidance.js';
 import { DeployProcessError } from './deploy-stream.js';
 
 /** Build an Error with a specific `name`, as the AWS SDK throws. */
@@ -111,5 +111,36 @@ describe('denialGuidance', () => {
 		for (const kind of ['organization-policy', 'denied'] as const) {
 			assert.doesNotMatch(denialGuidance(kind).join('\n'), /arn:|\d{12}|o-[a-z0-9]+|p-[a-z0-9]+/);
 		}
+	});
+});
+
+describe('denialNotice', () => {
+	const failed = (path: string, reason: string) =>
+		`my-app-prod | 0/72 | 7:46:36 PM | CREATE_FAILED           | AWS::KMS::Key                        | ${path} ${reason}`;
+	const KMS_DENIED = failed(
+		'Alarms/Key (AlarmsKey7A846590)',
+		`Resource handler returned message: "Access denied for operation 'CreateKey'." (RequestToken: 1a2b, HandlerErrorCode: AccessDenied)`,
+	);
+
+	it('prefers an organization policy over other denials of the same deploy', () => {
+		const uploadDenied = `my-app-prod: fail: ${SCP_DENY}`;
+		for (const lines of [[KMS_DENIED, uploadDenied], [uploadDenied, KMS_DENIED]]) {
+			assert.match(denialNotice(lines, 'npm run deploy') ?? '', /AWS Organizations policy/);
+		}
+		assert.match(denialNotice([KMS_DENIED], 'npm run deploy') ?? '', /do not have the permissions/);
+	});
+
+	it('reads the one-line error of an older CDK CLI, with colors', () => {
+		const line = ` ❌  \u001b[1mmy-app-prod\u001b[22m failed: AccessDenied: ${SCP_DENY}`;
+		assert.match(denialNotice([line], 'npm run deploy') ?? '', /AWS Organizations policy/);
+	});
+
+	it('reads only failure reasons, not names or other output', () => {
+		const lines = [
+			failed('Pages/AccessDenied/Resource (PagesAccessDenied1A2B3C4D)', 'Resource creation cancelled'),
+			'AccessDenied: deploying... [1/1]',
+			'   control-plane errors (e.g. AccessDenied).',
+		];
+		assert.strictEqual(denialNotice(lines, 'npm run deploy'), undefined);
 	});
 });

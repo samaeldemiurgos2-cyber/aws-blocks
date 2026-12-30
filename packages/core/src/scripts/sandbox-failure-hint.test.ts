@@ -26,6 +26,7 @@ const noAws: SandboxFailureInput['cfnFor'] = async () => {
 };
 
 const STACK = [{ stackName: 'zz-app-dev-1' }];
+const account = '123456789012';
 
 describe('sandboxFailureKind', () => {
 	it('a failed synth touched no stack', async () => {
@@ -56,6 +57,7 @@ describe('sandboxFailureKind', () => {
 				phase: 'deploy',
 				lines: ['ValidationError: Stack:arn:aws:cloudformation:… is in UPDATE_IN_PROGRESS state and can not be updated.'],
 				stacks: STACK,
+				account,
 				cfnFor: noAws,
 			}),
 			'in-progress',
@@ -65,6 +67,7 @@ describe('sandboxFailureKind', () => {
 				phase: 'deploy',
 				lines: [],
 				stacks: STACK,
+				account,
 				cfnFor: cfnFor({ 'zz-app-dev-1': 'UPDATE_IN_PROGRESS' }),
 			}),
 			'in-progress',
@@ -73,7 +76,7 @@ describe('sandboxFailureKind', () => {
 
 	for (const status of ['CREATE_FAILED', 'UPDATE_FAILED', 'ROLLBACK_COMPLETE', 'UPDATE_ROLLBACK_FAILED']) {
 		it(`a stack in ${status} is a failed stack`, async () => {
-			const kind = await sandboxFailureKind({ phase: 'deploy', lines: [], stacks: STACK, cfnFor: cfnFor({ 'zz-app-dev-1': status }) });
+			const kind = await sandboxFailureKind({ phase: 'deploy', lines: [], stacks: STACK, account, cfnFor: cfnFor({ 'zz-app-dev-1': status }) });
 			assert.strictEqual(kind, 'failed-stack');
 		});
 	}
@@ -83,6 +86,7 @@ describe('sandboxFailureKind', () => {
 			phase: 'deploy',
 			lines: [],
 			stacks: [{ stackName: 'a' }, { stackName: 'b' }],
+			account,
 			cfnFor: cfnFor({ a: 'UPDATE_ROLLBACK_COMPLETE', b: new Error('Stack with id b does not exist') }),
 		});
 		assert.strictEqual(kind, 'healthy');
@@ -90,18 +94,22 @@ describe('sandboxFailureKind', () => {
 
 	it('a status it cannot read, or no stack list, is unknown', async () => {
 		assert.strictEqual(
-			await sandboxFailureKind({ phase: 'deploy', lines: [], stacks: STACK, cfnFor: cfnFor({ 'zz-app-dev-1': new Error('AccessDenied') }) }),
+			await sandboxFailureKind({ phase: 'deploy', lines: [], stacks: STACK, account, cfnFor: cfnFor({ 'zz-app-dev-1': new Error('AccessDenied') }) }),
 			'unknown',
 		);
-		assert.strictEqual(await sandboxFailureKind({ phase: 'deploy', lines: [], stacks: STACK, cfnFor: noAws }), 'unknown');
+		assert.strictEqual(await sandboxFailureKind({ phase: 'deploy', lines: [], stacks: STACK, account, cfnFor: noAws }), 'unknown');
 		assert.strictEqual(await sandboxFailureKind({ phase: 'deploy', lines: [], stacks: [], cfnFor: noAws }), 'unknown');
 	});
 });
 
 describe('sandboxFailureHint', () => {
-	it('recommends a destroy only for a failed stack or an unknown state', () => {
+	it('recommends a destroy only for a new sandbox with a failed stack or an unknown state', () => {
 		for (const kind of ['failed-stack', 'unknown'] as const) {
-			assert.match(sandboxFailureHint(kind), /npm run sandbox:destroy\s+# tears the failed stack down/);
+			const hintFor = (isNew: boolean) => sandboxFailureHint(kind, [], 'npm run sandbox', 'npm run sandbox:destroy', isNew);
+			assert.match(hintFor(true), /npm run sandbox:destroy\s+# tears the failed stack down/);
+			assert.doesNotMatch(hintFor(false), /sandbox:destroy/);
+			assert.match(hintFor(false), /Don't destroy the sandbox to recover: that deletes its data/);
+			assert.match(hintFor(false), /continue-update-rollback/);
 		}
 		for (const kind of ['synth', 'locked', 'in-progress', 'healthy'] as const) {
 			assert.doesNotMatch(sandboxFailureHint(kind), /tears the failed stack down|redeploy from a clean slate/, kind);

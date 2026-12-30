@@ -29,6 +29,7 @@ import { createDeployRecorder } from './deploy-history.js';
 import { type InvalidationProbe, waitForLiveBuild, type WaitForLiveResult } from './wait-live.js';
 import { createFrameworkSink, registerFrameworkFromSink } from '../telemetry/framework-sink.js';
 import { createCdkOutput } from './cdk-output.js';
+import { denialNotice } from './denial-guidance.js';
 import { BACKEND_OUTPUT_KEY, OUTPUTS_FILE } from './deploy-outputs.js';
 import { ignoreClosedOutput, log } from './log.js';
 import { migrateLegacyDeployedConfig, writeDeployedConfig } from './deployed-config.js';
@@ -575,6 +576,8 @@ async function runDeploy(options: DeployOptions) {
       );
       runOutputs = readFileSync(runOutputsFile, 'utf-8');
     } catch (error) {
+      // Read before printRetained, which clears the retained lines.
+      const denial = phase === 'deploy' ? denialNotice(cdkOutput.lastRunOutput(), options.invocation ?? 'npm run deploy') : undefined;
       // Terminal verdict on stdout: a caller that only captures stdout (the case
       // that produced phantom failures) must still be able to tell a failed
       // deploy from a killed process. This banner deliberately moved off stderr,
@@ -583,6 +586,7 @@ async function runDeploy(options: DeployOptions) {
       // even under `--ci`, and the entrypoint prints the error itself with
       // `console.error(error)`.
       if (phase !== 'bootstrap') cdkOutput.printRetained();
+      if (denial) console.error(`\n${denial}`);
       console.log('\n❌ Deployment failed.');
       // A first deploy that failed and rolled back keeps the resources with a RETAIN removal
       // policy, in no stack, and the next deploy fails on their names: say which ones, and how

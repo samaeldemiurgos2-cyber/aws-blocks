@@ -23,6 +23,7 @@ import {
   type InvalidationStatusClient,
   publishAssembly,
 } from './deploy.js';
+import { denialGuidance } from './denial-guidance.js';
 import { OUTPUTS_FILE } from './deploy-outputs.js';
 
 describe('formatDeploySignal — the machine-readable deploy completion line', () => {
@@ -344,6 +345,7 @@ await replace(moduleUrl('deploy-stream'), {
     const assembly = assemblies.at(-1);
     assert.equal(args[args.indexOf('--app') + 1], assembly);
     assert.equal(JSON.parse(readFileSync(join(assembly, 'manifest.json'), 'utf-8')).synth, assemblies.length);
+    if (process.env.CDK_OUTPUT) options.curated.stdout.write(process.env.CDK_OUTPUT);
     if (process.env.FAIL === 'deploy') throw new Error('deploy failed');
     // An outputs document of this deploy's own, in its own directory: never the shared one,
     // which another deploy of the checkout writes too.
@@ -502,6 +504,14 @@ if (kept !== -1) assert.ok(output.indexOf('Deployment failed.') < kept, output);
 assertTidy();
 `;
 
+  const denial = `${prelude}
+const printed = [];
+console.error = (...args) => printed.push(args.join(' '));
+await assert.rejects(deploy({ cdkAppPath: 'unused', projectRoot: process.cwd() }), /deploy failed/);
+// Node prints its own warnings through console.error too.
+assert.deepEqual(printed.filter((text) => text.includes('AWS denied')), process.env.NOTICE ? ['\\n' + process.env.NOTICE] : []);
+`;
+
   function run(fixture: string, env: NodeJS.ProcessEnv = {}): void {
     const dir = mkdtempSync(join(tmpdir(), 'blocks-on-deployed-'));
     try {
@@ -547,6 +557,32 @@ assertTidy();
   it('names no kept resource after a failed update, and reads no stack after a failed synth', () => {
     run(failure, { FAIL: 'deploy', VERIFIED: '1' });
     run(failure, { FAIL: 'synth', VERIFIED: '1', ROLLED_BACK: '1' });
+  });
+
+  // Recorded output of a production deploy that a service control policy stopped, with example identifiers.
+  const deniedEvent =
+    'my-app-prod |  0/72 | 7:46:36 PM | CREATE_FAILED           | AWS::ApiGateway::RestApi             | DefaultCompute/API (DefaultComputeAPI5E5CE44A) ' +
+    'Resource handler returned message: "User: arn:aws:sts::123456789012:assumed-role/cdk-hnb659fds-cfn-exec-role-123456789012-us-east-1/AWSCloudFormation ' +
+    'is not authorized to perform: apigateway:POST on resource: arn:aws:apigateway:us-east-1::/restapis with an explicit deny in a service control policy: ' +
+    'arn:aws:organizations::777788889999:policy/o-exampleorgid/service_control_policy/p-examplepolicyid123 (Service: ApiGateway, Status Code: 403)"\n';
+
+  it('explains a denied request after a failed deploy', () => {
+    run(denial, {
+      FAIL: 'deploy',
+      BLOCKS_LOG_LEVEL: 'quiet',
+      CDK_OUTPUT: deniedEvent,
+      NOTICE: ['⚠️  AWS denied a request during `npm run deploy`.', ...denialGuidance('organization-policy').map((line) => `   ${line}`)].join('\n'),
+    });
+  });
+
+  it('gives no denial guidance after an unrelated failure', () => {
+    run(denial, {
+      FAIL: 'deploy',
+      BLOCKS_LOG_LEVEL: 'quiet',
+      CDK_OUTPUT:
+        'my-app-prod |  0/72 | 7:46:36 PM | CREATE_FAILED           | AWS::S3::Bucket                      | Assets (Assets1A2B3C4D) Resource handler returned message: "my-app-assets already exists (Service: S3, Status Code: 409)"\n' +
+        '   re-run `cdk diagnose` in a few minutes to check for additional control-plane errors (e.g. AccessDenied).\n',
+    });
   });
 
   it('stops before it generates or builds anything while another command of the checkout synthesizes', () => {

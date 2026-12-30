@@ -18,7 +18,6 @@ import {
 	runDestroyWithRetries,
 	toDeleteObjects,
 	topLevelStackNodes,
-	topLevelStacks,
 } from './sandbox.js';
 
 // The teardown bucket-emptying must delete BOTH live versions and delete
@@ -287,59 +286,12 @@ describe('runDestroyWithRetries', () => {
 	});
 });
 
-// The retry's stack list must be the set `cdk destroy --all` deletes, by the
-// name CloudFormation knows and in the stack's own Region. `cdk ls` prints
-// construct paths (`Parent/Nested`) and also lists stacks inside a CDK Stage,
-// and one default-Region client misses the us-east-1 Lambda@Edge stack.
-describe('topLevelStacks', () => {
-	it('lists the top-level stacks by stack name and Region, not stacks inside a Stage', (t) => {
-		const dir = mkdtempSync(join(tmpdir(), 'bb-top-stacks-'));
-		t.after(() => rmSync(dir, { recursive: true, force: true }));
-		mkdirSync(join(dir, 'assembly-Stage'));
-		const stack = (displayName: string, stackName: string, region: string) => ({
-			type: 'aws:cloudformation:stack',
-			environment: `aws://000000000000/${region}`,
-			displayName,
-			properties: { templateFile: `${stackName}.template.json`, stackName },
-		});
-		writeFileSync(
-			join(dir, 'manifest.json'),
-			JSON.stringify({
-				version: '22.0.0',
-				artifacts: {
-					'my-app': stack('my-app', 'my-app', 'eu-west-1'),
-					ParentNestedABCD1234: stack('Parent/Nested', 'ParentNestedABCD1234', 'eu-west-1'),
-					'edge-lambda-stack-x': stack('edge-lambda-stack-x', 'edge-lambda-stack-x', 'us-east-1'),
-					'agnostic-stack': {
-						type: 'aws:cloudformation:stack',
-						environment: 'aws://unknown-account/unknown-region',
-						properties: { templateFile: 'agnostic.template.json' },
-					},
-					'assembly-Stage': { type: 'cdk:cloud-assembly', properties: { directoryName: 'assembly-Stage' } },
-				},
-			}),
-		);
-		writeFileSync(
-			join(dir, 'assembly-Stage', 'manifest.json'),
-			JSON.stringify({ version: '22.0.0', artifacts: { 'Stage-Staged': stack('Stage/Staged', 'Stage-Staged', 'eu-west-1') } }),
-		);
-		assert.deepStrictEqual(topLevelStacks(dir), [
-			{ stackName: 'my-app', region: 'eu-west-1' },
-			{ stackName: 'ParentNestedABCD1234', region: 'eu-west-1' },
-			{ stackName: 'edge-lambda-stack-x', region: 'us-east-1' },
-			{ stackName: 'agnostic-stack', region: undefined },
-		]);
-	});
-
-	it('returns [] when there is no assembly', () => {
-		assert.deepStrictEqual(topLevelStacks(join(tmpdir(), 'bb-no-such-assembly')), []);
-	});
-});
-
-// The production destroy and the bootstrap check of a deploy read more of the
-// assembly: which stack depends on which, and the id the CDK CLI selects it by.
+// The list must be the set `cdk deploy --all` and `cdk destroy --all` select, by the
+// name CloudFormation knows and in the stack's own Region. The production destroy and
+// the bootstrap check of a deploy also read which stack depends on which, and the id
+// the CDK CLI selects it by.
 describe('topLevelStackNodes', () => {
-	it('lists each top-level stack with its artifact id, CLI selector, environment and stack dependencies', (t) => {
+	it('lists each top-level stack, not one inside a Stage, with its artifact id, CLI selector, environment and stack dependencies', (t) => {
 		const dir = mkdtempSync(join(tmpdir(), 'bb-stack-nodes-'));
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		writeFileSync(
@@ -373,6 +325,22 @@ describe('topLevelStackNodes', () => {
 						environment: 'aws://unknown-account/unknown-region',
 						displayName: 'Parent/Main',
 						properties: { templateFile: 'main.template.json', stackName: 'main-prod' },
+					},
+					'assembly-Stage': { type: 'cdk:cloud-assembly', properties: { directoryName: 'assembly-Stage' } },
+				},
+			}),
+		);
+		mkdirSync(join(dir, 'assembly-Stage'));
+		writeFileSync(
+			join(dir, 'assembly-Stage', 'manifest.json'),
+			JSON.stringify({
+				version: '36.0.0',
+				artifacts: {
+					'Stage-Staged': {
+						type: 'aws:cloudformation:stack',
+						environment: 'aws://111122223333/eu-west-1',
+						displayName: 'Stage/Staged',
+						properties: { templateFile: 'staged.template.json' },
 					},
 				},
 			}),

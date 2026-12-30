@@ -18,7 +18,7 @@ import {
   findHostingUrl,
   previewRemovalWarning,
   PREVIEW_MODE_CONTEXT,
-  findExpressUnsafeStacks,
+  findExistingStacks,
   sandboxFailureRecoveryHint,
   CDK_APP_ENTRY_ENV,
   cdkAppCommand,
@@ -110,6 +110,7 @@ describe('sandboxFailureRecoveryHint — no silent dead-end after a failed expre
   it('points to the repo-native destroy + redeploy recovery', () => {
     assert.match(hint, /npm run sandbox:destroy/);
     assert.match(hint, /npm run sandbox\b/);
+    assert.match(hint, /also deletes a database connection string saved with `npm run db -- connect --stage sandbox`:\n {3}save it again before you redeploy/);
   });
 
   it('covers the manual UPDATE_ROLLBACK_FAILED escape hatch', () => {
@@ -187,8 +188,8 @@ describe('sandbox Express Mode fallback (Lambda Web Function endpoints)', () => 
       },
     }) as unknown as CloudFormationClient;
 
-  it('turns Express off for an existing stack, keeps it for a create, and fails closed on errors', async () => {
-    const unsafe = await findExpressUnsafeStacks(
+  it('finds the stacks that exist, not a new or deleted one, and fails closed on errors', async () => {
+    const existing = await findExistingStacks(
       [{ stackName: 'existing' }, { stackName: 'new' }, { stackName: 'throttled' }, { stackName: 'deleted' }],
       fakeCfn({
         existing: 'UPDATE_COMPLETE',
@@ -196,12 +197,22 @@ describe('sandbox Express Mode fallback (Lambda Web Function endpoints)', () => 
         throttled: new Error('Rate exceeded'),
         deleted: 'DELETE_COMPLETE',
       }),
+      '123456789012',
     );
-    assert.deepStrictEqual(unsafe, ['existing', 'throttled']);
+    assert.deepStrictEqual(existing, ['existing', 'throttled']);
   });
 
-  it('keeps Express Mode when no stack has an unsafe resource', async () => {
-    assert.deepStrictEqual(await findExpressUnsafeStacks([], fakeCfn({})), []);
+  it('counts a stack as existing, without a lookup, when it is in another account or no account was verified', async () => {
+    let lookups = 0;
+    const cfnFor = () => {
+      lookups++;
+      return fakeCfn({ pinned: new Error('Stack with id pinned does not exist'), agnostic: new Error('Stack with id agnostic does not exist') })();
+    };
+    assert.deepStrictEqual(await findExistingStacks([{ stackName: 'pinned', account: '210987654321' }], cfnFor, '123456789012'), ['pinned']);
+    assert.deepStrictEqual(await findExistingStacks([{ stackName: 'agnostic' }], cfnFor, undefined), ['agnostic']);
+    assert.strictEqual(lookups, 0);
+    assert.deepStrictEqual(await findExistingStacks([{ stackName: 'agnostic' }], cfnFor, '123456789012'), []);
+    assert.strictEqual(lookups, 1);
   });
 });
 

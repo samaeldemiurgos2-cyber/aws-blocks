@@ -1,6 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { stripVTControlCharacters } from 'node:util';
+
 /**
  * Classification and guidance for AWS authorization failures (access denied),
  * shared by the deploy commands. For internal use only.
@@ -74,4 +76,37 @@ export function denialGuidance(kind: DenialKind): string[] {
 		'The credentials do not have the permissions for this request.',
 		'Check the permissions (IAM policies) of the role or user that you deploy with.',
 	];
+}
+
+/** A CloudFormation event of a failed resource (`… | CREATE_FAILED | <type> | <path> (<logical id>) <reason>`); captures the reason. */
+const FAILED_EVENT = /_FAILED\s*\|[^|]+\|\s*\S+(?:\s\(\w+\))?\s+(.+)$/;
+
+/**
+ * The CDK CLI's error line (`‣ <name>: <message>`, or `❌  <stack> failed: <message>` in older versions)
+ * or a failed asset upload (`<stack>: fail: <message>`); captures the message.
+ */
+const CDK_ERROR = /^(?:‣|❌\s+\S+ failed:|\S+: fail:)\s*(.+)$/;
+
+/**
+ * What a deploy command prints after a CDK deploy failed because AWS denied a
+ * request: {@link denialGuidance}, headed by the command as the user ran it.
+ * Returns `undefined` when `lines`, the output of the failed deploy, shows no denial.
+ *
+ * Only failure reasons are classified: the CDK CLI also names `AccessDenied` as
+ * an example in its notes after unrelated failures, and a stack or construct can
+ * have that name. The reason in an event is on one line; the CDK CLI wraps it in
+ * the error block that follows.
+ */
+export function denialNotice(lines: readonly string[], invocation: string): string | undefined {
+	let kind: DenialKind | undefined;
+	for (const raw of lines) {
+		const line = stripVTControlCharacters(raw).trim();
+		const reason = (FAILED_EVENT.exec(line) ?? CDK_ERROR.exec(line))?.[1];
+		const found = reason && classifyDenialText(reason);
+		if (!found) continue;
+		kind = found;
+		if (kind === 'organization-policy') break;
+	}
+	if (!kind) return undefined;
+	return [`⚠️  AWS denied a request during \`${invocation}\`.`, ...denialGuidance(kind).map((line) => `   ${line}`)].join('\n');
 }

@@ -10,6 +10,7 @@ import { join, resolve, dirname } from "node:path";
 import { deleteSandboxSecrets, loadEnvFile } from './ensure-secrets.js';
 import { assertAwsCredentials, type AssertAwsCredentialsOptions, type VerifiedDeploymentTarget } from './preflight-credentials.js';
 import { deploymentClientCredentials, resolveDeploymentTarget } from './deployment-target.js';
+import { denialNotice } from './denial-guidance.js';
 import { trackCommand } from '../telemetry/trackCommand.js';
 import { buildAndSendEvent } from '../telemetry/client.js';
 import { classifyError } from '../telemetry/trackCommand.js';
@@ -156,7 +157,7 @@ export interface SandboxDeployArgsOptions {
   /**
    * Use CloudFormation Express Mode (`--express`). Default `true`. Turned off
    * when the deployed sandbox contains a resource Express Mode can't update —
-   * see {@link findExpressUnsafeStacks}.
+   * see {@link EXPRESS_UNSAFE_RESOURCE_TYPES}.
    */
   express?: boolean;
   /**
@@ -417,7 +418,26 @@ export function sandboxFailureRecoveryHint(
     `     ${destroyInvocation.padEnd(width)}   # tears the failed stack down (handles ROLLBACK_COMPLETE)`,
     `     ${invocation.padEnd(width)}   # redeploy from a clean slate`,
     "",
+    "   The destroy also deletes a database connection string saved with `npm run db -- connect --stage sandbox`:",
+    "   save it again before you redeploy.",
+    "",
     "   If destroy reports UPDATE_ROLLBACK_FAILED, first run:",
+    "     aws cloudformation continue-update-rollback --stack-name <your-sandbox-stack>",
+  ].join("\n");
+}
+
+/**
+ * The recovery guidance instead of {@link sandboxFailureRecoveryHint} when the
+ * sandbox existed before the failed deploy, or may have: a destroy would delete
+ * its data. Kept pure so it can be asserted in a unit test.
+ */
+export function existingSandboxRecoveryHint(invocation = "npm run sandbox"): string {
+  return [
+    "",
+    `ℹ️  Fix the error above, then re-run \`${invocation}\`.`,
+    "   Don't destroy the sandbox to recover: that deletes its data.",
+    "",
+    "   If a stack is in UPDATE_ROLLBACK_FAILED, first run:",
     "     aws cloudformation continue-update-rollback --stack-name <your-sandbox-stack>",
   ].join("\n");
 }
@@ -452,12 +472,17 @@ const FAILED_STACK_STATUS = /_FAILED$|^ROLLBACK_COMPLETE$/;
  */
 const sandboxSynthWarnings = new Set<string>();
 
+/** A stack to look up, with the account it is pinned to, if any. */
+type AccountStack = AssemblyStack & Pick<AssemblyStackNode, 'account'>;
+
 export interface SandboxFailureInput {
   phase: SandboxFailurePhase;
   /** The failed step's retained CDK output ([] when the output was not retained). */
   lines: readonly string[];
   /** The stacks the failed deploy targeted ([] after a failed synth). */
-  stacks: readonly AssemblyStack[];
+  stacks: readonly AccountStack[];
+  /** The account STS verified; the status of a stack outside it (see {@link inVerifiedAccount}) is not read. */
+  account?: string;
   /** CloudFormation clients for those stacks; only called when there are stacks to read. */
   cfnFor: () => Promise<(region: string | undefined) => CloudFormationClient>;
 }
@@ -467,7 +492,7 @@ export interface SandboxFailureInput {
  * step, its stacks' current status. Never throws: a status it can't read
  * makes the result `unknown` unless the output already settles it.
  */
-export async function sandboxFailureKind({ phase, lines, stacks, cfnFor }: SandboxFailureInput): Promise<SandboxFailureKind> {
+export async function sandboxFailureKind({ phase, lines, stacks, account, cfnFor }: SandboxFailureInput): Promise<SandboxFailureKind> {
   if (lines.some((line) => CDK_LOCK_LINE.test(line))) return 'locked';
   if (lines.some((line) => STACK_BUSY_LINE.test(line))) return 'in-progress';
   if (phase === 'synth') return 'synth';
@@ -477,9 +502,13 @@ export async function sandboxFailureKind({ phase, lines, stacks, cfnFor }: Sandb
   try {
     const { DescribeStacksCommand } = await import('@aws-sdk/client-cloudformation');
     const clientFor = await cfnFor();
-    for (const { stackName, region } of stacks) {
+    for (const stack of stacks) {
+      if (!inVerifiedAccount(stack, account)) {
+        statuses.push(undefined);
+        continue;
+      }
       try {
-        const res = await clientFor(region).send(new DescribeStacksCommand({ StackName: stackName }));
+        const res = await clientFor(stack.region).send(new DescribeStacksCommand({ StackName: stack.stackName }));
         statuses.push(res.Stacks?.[0]?.StackStatus ?? null);
       } catch (e) {
         // A stack that doesn't exist is no obstacle to the next deploy.
@@ -498,15 +527,19 @@ export async function sandboxFailureKind({ phase, lines, stacks, cfnFor }: Sandb
 /**
  * The recovery guidance for a failed sandbox deploy of `kind` (see
  * {@link sandboxFailureKind}). Only a failed stack, or one whose state is
- * unknown, gets the destroy advice: destroying a healthy sandbox throws its
- * data away and fixes nothing. `invocation` and `destroyInvocation` are how the
- * user runs the deploy and the destroy. Kept pure so it can be asserted in a unit test.
+ * unknown, gets the destroy advice, and only with `isNew`: no stack of the
+ * sandbox existed before this deploy, so a destroy deletes no data of an earlier
+ * one. It does delete a connection string saved before the first deploy (see
+ * {@link deleteSandboxSecrets}), which the advice says.
+ * `invocation` and `destroyInvocation` are how the user runs the deploy and the
+ * destroy. Kept pure so it can be asserted in a unit test.
  */
 export function sandboxFailureHint(
   kind: SandboxFailureKind,
   stackNames: readonly string[] = [],
   invocation = "npm run sandbox",
   destroyInvocation = "npm run sandbox:destroy",
+  isNew = false,
 ): string {
   const stacks = stackNames.length > 0 ? stackNames.join(', ') : 'the sandbox stack';
   switch (kind) {
@@ -537,7 +570,7 @@ export function sandboxFailureHint(
       ].join("\n");
     case 'failed-stack':
     case 'unknown':
-      return sandboxFailureRecoveryHint(invocation, destroyInvocation);
+      return isNew ? sandboxFailureRecoveryHint(invocation, destroyInvocation) : existingSandboxRecoveryHint(invocation);
   }
 }
 
@@ -661,8 +694,9 @@ async function runStartSandbox(options: SandboxOptions, history: SandboxHistory)
   // error. Unlike deploy(), startSandbox isn't wrapped in trackCommand, so emit the
   // FAIL event manually (mirroring the CDK-deploy failure path below) before
   // rethrowing — otherwise a no-creds abort sends no telemetry.
+  let verified: VerifiedDeploymentTarget | undefined;
   try {
-    await assertAwsCredentials({
+    verified = await assertAwsCredentials({
       command: 'sandbox',
       invocation,
       projectRoot: process.cwd(),
@@ -738,6 +772,8 @@ async function runStartSandbox(options: SandboxOptions, history: SandboxHistory)
 
   // Which step failed, for the recovery hint: a failed synth never touched a stack.
   let phase: SandboxFailurePhase = 'synth';
+  // The sandbox's stacks from before this deploy; unset until they are read.
+  let existingStacks: string[] | undefined;
   try {
     // Synthesize once, so the deploy decision is based on what is about to be
     // deployed (not on local state that may be missing — a fresh clone, a
@@ -755,7 +791,12 @@ async function runStartSandbox(options: SandboxOptions, history: SandboxHistory)
     // Express Mode can't UPDATE some resources (see EXPRESS_UNSAFE_RESOURCE_TYPES);
     // creating them is fine. Fall back to a full deploy when a stack about to be
     // deployed has one and already exists — or can't be inspected (fail closed).
-    const expressUnsafe = await findExpressUnsafeStacks(stacksWithExpressUnsafeResources(assemblyDir));
+    const { cfnFor } = await destroyRetryClients(process.cwd());
+    const existing = await findExistingStacks(topLevelStackNodes(assemblyDir), cfnFor, verified?.account);
+    existingStacks = existing;
+    const expressUnsafe = stacksWithExpressUnsafeResources(assemblyDir)
+      .map((s) => s.stackName)
+      .filter((name) => existing.includes(name));
     if (expressUnsafe.length > 0) {
       log.progress(
         `ℹ️  Express Mode off for this deploy: ${expressUnsafe.join(', ')} has a Lambda Web Function endpoint, ` +
@@ -782,16 +823,21 @@ async function runStartSandbox(options: SandboxOptions, history: SandboxHistory)
     // Read before printRetained, which clears the retained lines.
     const failureLines = cdkOutput.lastRunOutput();
     cdkOutput.printRetained();
+    const denial = phase === 'deploy' ? denialNotice(failureLines, invocation) : undefined;
+    if (denial) console.error(`\n${denial}`);
     const stoppedBy = error instanceof DeployProcessError && error.aborted ? error.operatorSignal : null;
     console.error(stoppedBy ? `\n🛑 The sandbox deploy was stopped by ${stoppedBy}.` : "\n❌ Deployment failed.");
-    const stacks = phase === 'deploy' ? topLevelStacks(assemblyDir) : [];
+    const stacks = phase === 'deploy' ? topLevelStackNodes(assemblyDir) : [];
     const kind = await sandboxFailureKind({
       phase,
       lines: failureLines,
       stacks,
+      account: verified?.account,
       cfnFor: async () => (await destroyRetryClients(process.cwd())).cfnFor,
     });
-    console.error(sandboxFailureHint(kind, stacks.map((s) => s.stackName), invocation, destroyInvocation));
+    // No stack list means that nothing shows whether the sandbox is new.
+    const isNew = stacks.length > 0 && existingStacks?.length === 0;
+    console.error(sandboxFailureHint(kind, stacks.map((s) => s.stackName), invocation, destroyInvocation, isNew));
     throw error;
   }
 
@@ -1002,18 +1048,6 @@ function toAssemblyStack(id: string, artifact: StackArtifact): AssemblyStack {
 }
 
 /**
- * The top-level stacks of the synthesized assembly at `assemblyDir`, by
- * CloudFormation stack name and Region: the stacks `cdk deploy --all` and
- * `cdk destroy --all` select. Unlike `cdk ls`, which prints construct paths
- * (`Parent/Nested`) and also lists stacks inside a CDK `Stage`, these are the
- * names CloudFormation knows, each with its own Region (a Lambda@Edge
- * `edge-lambda-stack-*` is always in us-east-1). [] if the assembly can't be read.
- */
-export function topLevelStacks(assemblyDir: string): AssemblyStack[] {
-	return readStackArtifacts(assemblyDir).map(([id, artifact]) => toAssemblyStack(id, artifact));
-}
-
-/**
  * A top-level stack of a cloud assembly, with what the CDK CLI selects it by
  * and the stacks it depends on.
  */
@@ -1032,10 +1066,14 @@ export interface AssemblyStackNode extends AssemblyStack {
 }
 
 /**
- * The top-level stacks of the synthesized assembly at `assemblyDir` (see
- * {@link topLevelStacks}), each with its artifact id, its account and the
- * stacks it depends on. A stack's other dependencies (its asset manifest) are
- * left out. [] if the assembly can't be read.
+ * The top-level stacks of the synthesized assembly at `assemblyDir`, by
+ * CloudFormation stack name and Region: the stacks `cdk deploy --all` and
+ * `cdk destroy --all` select. Unlike `cdk ls`, which prints construct paths
+ * (`Parent/Nested`) and also lists stacks inside a CDK `Stage`, these are the
+ * names CloudFormation knows, each with its own Region (a Lambda@Edge
+ * `edge-lambda-stack-*` is always in us-east-1). Each has its artifact id, its
+ * account and the stacks it depends on; a stack's other dependencies (its
+ * asset manifest) are left out. [] if the assembly can't be read.
  */
 export function topLevelStackNodes(assemblyDir: string): AssemblyStackNode[] {
 	const artifacts = readStackArtifacts(assemblyDir);
@@ -1075,31 +1113,38 @@ export function stacksWithExpressUnsafeResources(assemblyDir: string): AssemblyS
 }
 
 /**
- * The stacks (of `stacks`, each containing a resource Express Mode can't
- * update) that already exist — so this deploy would UPDATE them. Fails closed:
- * any error other than "stack does not exist" (credentials, throttling, access)
- * counts as existing, so a deploy never risks Express Mode's unrecoverable
- * UPDATE_FAILED state on a guess.
+ * The stacks of `stacks` that already exist, so this deploy would UPDATE them.
+ * Fails closed: any error other than "stack does not exist" (credentials,
+ * throttling, access) counts as existing, so a deploy never risks Express
+ * Mode's unrecoverable UPDATE_FAILED state on a guess, and a failed one never
+ * suggests destroying a sandbox that may hold data. A stack outside `account`,
+ * the account STS verified (see {@link inVerifiedAccount}), counts as existing
+ * without a lookup: these credentials would not find it.
  */
-export async function findExpressUnsafeStacks(
-	stacks: AssemblyStack[],
-	cfnFor?: (region: string | undefined) => CloudFormationClient,
+export async function findExistingStacks(
+	stacks: readonly AccountStack[],
+	cfnFor: (region: string | undefined) => CloudFormationClient,
+	account: string | undefined,
 ): Promise<string[]> {
 	if (stacks.length === 0) return [];
-	const { CloudFormationClient: Client, DescribeStacksCommand } = await import('@aws-sdk/client-cloudformation');
-	const clientFor = cfnFor ?? ((region: string | undefined) => new Client(region ? { region } : {}));
-	const unsafe: string[] = [];
-	for (const { stackName, region } of stacks) {
+	const { DescribeStacksCommand } = await import('@aws-sdk/client-cloudformation');
+	const existing: string[] = [];
+	for (const stack of stacks) {
+		const { stackName, region } = stack;
+		if (!inVerifiedAccount(stack, account)) {
+			existing.push(stackName);
+			continue;
+		}
 		try {
-			const res = await clientFor(region).send(new DescribeStacksCommand({ StackName: stackName }));
+			const res = await cfnFor(region).send(new DescribeStacksCommand({ StackName: stackName }));
 			const status = res.Stacks?.[0]?.StackStatus;
-			if (status && status !== 'DELETE_COMPLETE') unsafe.push(stackName);
+			if (status && status !== 'DELETE_COMPLETE') existing.push(stackName);
 		} catch (e) {
 			const message = (e as Error).message ?? '';
-			if (!/does not exist/i.test(message)) unsafe.push(stackName);
+			if (!/does not exist/i.test(message)) existing.push(stackName);
 		}
 	}
-	return unsafe;
+	return existing;
 }
 
 /** Empty a versioned bucket: delete every object version + delete marker in
@@ -1217,7 +1262,7 @@ export function outOfAccountWarning(stacks: AssemblyStackNode[], account: string
  * {@link emptyUndeletedBuckets}.
  *
  * Each stack's resources are listed in that stack's own Region (see
- * {@link topLevelStacks}), so a stack outside the default Region, such as a
+ * {@link topLevelStackNodes}), so a stack outside the default Region, such as a
  * us-east-1 Lambda@Edge `edge-lambda-stack-*`, is not skipped as "not found".
  * `expectedBucketOwner` is passed to {@link emptyBucket}.
  */
