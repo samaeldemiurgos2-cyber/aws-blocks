@@ -414,4 +414,6 @@ export class Database extends Scope {
 	}
 }
 
-export * from './exports.js';
+export type * from './exports.js';
+// Values by name: the package declares `sideEffects`, and esbuild can then skip initializing a module behind `export *`.
+export { DatabaseErrors, sql } from './exports.js';

@@ -21,6 +21,10 @@
   "author": "Amazon Web Services",
   "license": "Apache-2.0",
   "type": "module",
+  "sideEffects": [
+    "./dist/agentcore-entry.js",
+    "./dist/index.mock.js"
+  ],
   "files": [
     "dist",
     "MODELS.md",

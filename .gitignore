@@ -137,3 +137,6 @@ native/swift/Demo/typescript-demo/package-lock.json
 
 # Per-run fixture of packages/core/src/cdk/lambda-code.test.ts (removed after the run)
 .lambda-code-fixture.*/
+
+# Per-run bundles of packages/blocks/src/bundle-side-effects.test.ts (removed after the run)
+.bundle-side-effects.*/

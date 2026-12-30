@@ -22,6 +22,11 @@
   "author": "Amazon Web Services",
   "license": "Apache-2.0",
   "type": "module",
+  "sideEffects": [
+    "./dist/cli.js",
+    "./dist/common/pglite-process.js",
+    "./dist/index.mock.js"
+  ],
   "files": [
     "dist",
     "README.md",

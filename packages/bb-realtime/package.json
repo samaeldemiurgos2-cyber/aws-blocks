@@ -20,6 +20,12 @@
   "author": "Amazon Web Services",
   "license": "Apache-2.0",
   "type": "module",
+  "sideEffects": [
+    "./dist/aws-middleware.js",
+    "./dist/index.js",
+    "./dist/local-dev.js",
+    "./dist/mock-middleware.js"
+  ],
   "files": [
     "dist",
     "README.md",

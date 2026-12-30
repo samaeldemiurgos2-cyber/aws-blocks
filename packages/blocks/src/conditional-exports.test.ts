@@ -273,6 +273,22 @@ for (const pkg of packages) {
 	}
 }
 
+// The bb-database entries re-export the values of `exports.ts` by name, so a value missing from all of them
+// passes the comparison above.
+test('@aws-cdk-blocks/bb-database: the server entries export every value of exports.ts', async () => {
+	const values = Object.keys(await import(join(packagesDir, 'bb-database', 'dist', 'exports.js')));
+	assert.ok(values.includes('sql'), `expected the values of exports.ts, found: ${values.join(', ')}`);
+	for (const condition of [null, 'aws-runtime', 'cdk'] as const) {
+		const entry = loadExports('@aws-cdk-blocks/bb-database', condition);
+		if (!entry.ok) assert.fail(`${condition ?? 'default'} entry failed to load: ${entry.error}`);
+		assert.deepStrictEqual(
+			values.filter((name) => !entry.names.has(name)),
+			[],
+			`missing from the ${condition ?? 'default'} entry: add them to its \`export { … } from './exports.js'\``,
+		);
+	}
+});
+
 // ── Class methods and cdk guards ────────────────────────────────────────────
 // The checks above compare export *names*. A class can exist in every entry yet
 // lose methods, so the following compare each class's public methods per server
