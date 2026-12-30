@@ -20,13 +20,14 @@
  */
 export const MetricsErrors = {
 	/**
-	 * Metric name is empty, exceeds 1024 characters, is the reserved `_aws` key,
-	 * or equals one of the data point's own dimension keys.
+	 * Metric name is empty or only whitespace, is not printable ASCII, exceeds 255 characters,
+	 * is the reserved `_aws` key, or equals one of the data point's own dimension keys.
 	 */
 	InvalidMetricName: 'InvalidMetricNameException',
 	/**
-	 * Dimensions exceed 30 entries, or contain empty keys/values, or key/value exceeds 1024 chars,
-	 * or use the reserved `_aws` key.
+	 * Dimensions exceed 30 entries, or contain empty or whitespace-only keys or empty values,
+	 * or a key is not printable ASCII, exceeds 250 chars or starts with `:`, or a value exceeds
+	 * 1024 chars, or use the reserved `_aws` key.
 	 */
 	InvalidDimensions: 'InvalidDimensionsException',
 	/** Metric unit is not one of the `MetricUnit` values. */

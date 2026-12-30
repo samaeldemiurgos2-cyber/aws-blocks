@@ -67,6 +67,8 @@ export interface MetricsOptions {
 	 * Dimensions applied to every metric emitted by this instance.
 	 * Useful for shared context like service name or environment.
 	 * Per-emit dimensions are merged on top of these (per-emit wins on conflict).
+	 * A value that is only whitespace or not printable ASCII throws
+	 * `MetricsErrors.InvalidDimensions` from the constructor.
 	 */
 	defaultDimensions?: Record<string, string>;
 
@@ -103,7 +105,7 @@ export interface EmitOptions {
  * A single metric data point for batch emission.
  */
 export interface MetricDatum {
-	/** Metric name (non-empty, max 1024 characters). */
+	/** Metric name (not empty or only whitespace, printable ASCII, max 255 characters). */
 	name: string;
 	/** Numeric value. */
 	value: number;

@@ -19,6 +19,7 @@ import {
 	validateDimensions,
 	validateBatchSize,
 	validateNamespace,
+	validateDefaultDimensionValues,
 	validateNameDimensionClash,
 	unpublishableReason,
 	validateUnit,
@@ -105,23 +106,25 @@ export class Metrics extends Scope implements MetricsEmitter {
 			?? this.fullId;
 		this.defaultDimensions = options?.defaultDimensions ?? {};
 		validateNamespace(this.namespace);
+		validateDefaultDimensionValues(this.defaultDimensions);
 	}
 
 	/**
 	 * Record a single metric data point via EMF.
 	 *
-	 * @param name - Metric name (e.g., 'RequestCount', 'Latency'). Non-empty, max 1024 chars.
+	 * @param name - Metric name (e.g., 'RequestCount', 'Latency'). Not empty or only whitespace, printable ASCII, max 255 chars.
 	 * @param value - Numeric value to record.
 	 * @param options - Unit, dimensions, timestamp, and resolution.
-	 * @throws {MetricsErrors.InvalidMetricName} If the metric name is empty or exceeds 1024 characters.
+	 * @throws {MetricsErrors.InvalidMetricName} If the metric name is empty or only whitespace, is not printable ASCII, or exceeds 255 characters.
 	 * @throws {MetricsErrors.InvalidMetricName} If the metric name is `_aws` or equals one of its dimension keys.
-	 * @throws {MetricsErrors.InvalidDimensions} If dimensions exceed 30 entries or contain empty keys/values.
+	 * @throws {MetricsErrors.InvalidDimensions} If dimensions exceed 30 entries, contain empty or whitespace-only keys or empty values, a key is not printable ASCII, exceeds 250 characters or starts with `:`, or a value exceeds 1024 characters.
 	 * @throws {MetricsErrors.InvalidDimensions} If a dimension key is `_aws`.
 	 * @throws {MetricsErrors.InvalidUnit} If the unit is not a `MetricUnit` value.
 	 *
-	 * A value that is not a finite number (`NaN`, `Infinity`), or a timestamp that is not a
-	 * valid `Date`, does not throw: the data point is not written and a warning is logged
-	 * through the configured logger.
+	 * A value that is not a finite number (`NaN`, `Infinity`), a timestamp that is not a
+	 * valid `Date`, or a dimension value that is only whitespace or not printable ASCII,
+	 * does not throw: the data point is not written and a warning is logged through the
+	 * configured logger.
 	 *
 	 * @example
 	 * ```typescript
@@ -143,8 +146,9 @@ export class Metrics extends Scope implements MetricsEmitter {
 	 * Metrics with different timestamps go into separate entries, and a metric
 	 * name repeated within a group goes into another entry so every value is kept.
 	 * Every data point is validated before anything is written. A data point whose value
-	 * is not a finite number, or whose timestamp is not a valid `Date`, is left out with a
-	 * logged warning and the rest of the batch is still written.
+	 * is not a finite number, whose timestamp is not a valid `Date`, or with a dimension
+	 * value that is only whitespace or not printable ASCII, is left out with a logged
+	 * warning and the rest of the batch is still written.
 	 *
 	 * @param metrics - Array of metric data points (max 100 per call).
 	 * @throws {MetricsErrors.InvalidMetricName} If any metric name is invalid.
@@ -284,8 +288,9 @@ function resolveMetric(defaultDimensions: Readonly<Record<string, string>>, datu
  *
  * Checks on names, dimensions and units throw for the whole call before anything
  * is written: they depend on code, not data, so they fail on the first run.
- * A non-finite value or an invalid timestamp comes from runtime data (`errors / total`
- * is `NaN` at zero traffic), so that data point is dropped with a warning and its
+ * A non-finite value, an invalid timestamp, or a dimension value that is only
+ * whitespace or not printable ASCII comes from runtime data (`errors / total` is `NaN`
+ * at zero traffic, a tenant header can be blank), so that data point is dropped with a warning and its
  * valid siblings are still written, rather than failing the request it observes.
  */
 function emitData(
@@ -297,7 +302,7 @@ function emitData(
 	const resolved = data.map(d => resolveMetric(defaultDimensions, d));
 	const publishable: ResolvedMetric[] = [];
 	for (const m of resolved) {
-		const reason = unpublishableReason(m.value, m.timestamp);
+		const reason = unpublishableReason(m.value, m.timestamp, m.dimensions);
 		if (reason === undefined) {
 			publishable.push(m);
 		} else {

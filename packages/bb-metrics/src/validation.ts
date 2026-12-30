@@ -49,18 +49,26 @@ void _allUnitsListed;
 
 const METRIC_UNIT_SET: ReadonlySet<string> = new Set(METRIC_UNITS);
 
+/** EMF names, dimension keys and dimension values are printable ASCII (0x20 to 0x7E). */
+const PRINTABLE_ASCII = /^[ -~]+$/;
+
 /**
- * Validate a metric name against CloudWatch constraints.
- * - Must be non-empty
- * - Max 1024 characters
+ * Validate a metric name against the EMF specification. CloudWatch does not
+ * publish a metric whose name breaks these rules, and it reports nothing.
+ * - Must not be empty or only whitespace
+ * - Printable ASCII only
+ * - Max 255 characters
  * - Must not be `_aws` (the EMF envelope key)
  */
 export function validateMetricName(name: string): void {
-	if (!name || name.length === 0) {
-		throw blocksError(MetricsErrors.InvalidMetricName, 'Metric name must not be empty');
+	if (!name || (typeof name === 'string' && name.trim().length === 0)) {
+		throw blocksError(MetricsErrors.InvalidMetricName, 'Metric name must not be empty or only whitespace');
 	}
-	if (name.length > 1024) {
-		throw blocksError(MetricsErrors.InvalidMetricName, `Metric name exceeds 1024 characters (got ${name.length})`);
+	if (!PRINTABLE_ASCII.test(name)) {
+		throw blocksError(MetricsErrors.InvalidMetricName, `Metric name must contain only printable ASCII characters: '${name.substring(0, 50)}'`);
+	}
+	if (name.length > 255) {
+		throw blocksError(MetricsErrors.InvalidMetricName, `Metric name exceeds 255 characters (got ${name.length})`);
 	}
 	if (name === EMF_ENVELOPE_KEY) {
 		throw blocksError(MetricsErrors.InvalidMetricName, `Metric name '${EMF_ENVELOPE_KEY}' is reserved by the EMF format`);
@@ -85,16 +93,30 @@ export function validateNameDimensionClash(name: string, dimensions: Record<stri
  * Why a data point built from runtime data cannot be published, or `undefined` if it can.
  * - The value must be a finite number (`NaN`, `Infinity` and `-Infinity` serialize to `null` in JSON)
  * - A timestamp, when given, must be a valid `Date` (an invalid one serializes to `null`)
+ * - Dimension values must not be only whitespace and must be printable ASCII (EMF rules;
+ *   CloudWatch drops the dimension set without an error otherwise)
  *
  * These are not thrown: a ratio such as `errors / total` is `NaN` at zero traffic, and a
  * metrics call must not fail the request it observes. Callers drop the data point instead.
  */
-export function unpublishableReason(value: number, timestamp?: Date): string | undefined {
+export function unpublishableReason(
+	value: number,
+	timestamp?: Date,
+	dimensions: Record<string, string> = {},
+): string | undefined {
 	if (typeof value !== 'number' || !Number.isFinite(value)) {
 		return `value ${String(value).substring(0, 50)} is not a finite number`;
 	}
 	if (timestamp !== undefined && !(timestamp instanceof Date && Number.isFinite(timestamp.getTime()))) {
 		return 'timestamp is not a valid Date';
+	}
+	for (const [key, dimValue] of Object.entries(dimensions)) {
+		if (typeof dimValue === 'string' && dimValue.trim().length === 0) {
+			return `dimension value for key '${key.substring(0, 50)}' is only whitespace`;
+		}
+		if (typeof dimValue === 'string' && !PRINTABLE_ASCII.test(dimValue)) {
+			return `dimension value for key '${key.substring(0, 50)}' contains characters that are not printable ASCII`;
+		}
 	}
 	return undefined;
 }
@@ -113,11 +135,16 @@ export function validateUnit(unit: string): void {
 }
 
 /**
- * Validate dimensions against CloudWatch constraints.
+ * Validate dimensions against the EMF specification. CloudWatch does not
+ * publish a metric whose dimensions break these rules, and it reports nothing.
  * - Max 30 dimension key-value pairs
- * - Keys and values must be non-empty
- * - Keys and values max 1024 characters each
+ * - Keys must not be empty or only whitespace, and values must not be empty
+ * - Keys printable ASCII only, max 250 characters, and must not start with a colon
+ * - Values max 1024 characters
  * - Keys must not be `_aws` (the EMF envelope key)
+ *
+ * Whitespace-only and non-ASCII values are runtime data, so `unpublishableReason`
+ * reports them instead of this function throwing.
  */
 export function validateDimensions(dimensions: Record<string, string>): void {
 	const entries = Object.entries(dimensions);
@@ -125,20 +152,42 @@ export function validateDimensions(dimensions: Record<string, string>): void {
 		throw blocksError(MetricsErrors.InvalidDimensions, `Dimensions exceed 30 entries (got ${entries.length})`);
 	}
 	for (const [key, value] of entries) {
-		if (!key || key.length === 0) {
-			throw blocksError(MetricsErrors.InvalidDimensions, 'Dimension key must not be empty');
+		if (!key || key.trim().length === 0) {
+			throw blocksError(MetricsErrors.InvalidDimensions, 'Dimension key must not be empty or only whitespace');
+		}
+		if (!PRINTABLE_ASCII.test(key)) {
+			throw blocksError(MetricsErrors.InvalidDimensions, `Dimension key must contain only printable ASCII characters: '${key.substring(0, 50)}'`);
+		}
+		if (key.startsWith(':')) {
+			throw blocksError(MetricsErrors.InvalidDimensions, `Dimension key must not start with ':': '${key.substring(0, 50)}'`);
 		}
 		if (key === EMF_ENVELOPE_KEY) {
 			throw blocksError(MetricsErrors.InvalidDimensions, `Dimension key '${EMF_ENVELOPE_KEY}' is reserved by the EMF format`);
 		}
-		if (key.length > 1024) {
-			throw blocksError(MetricsErrors.InvalidDimensions, `Dimension key exceeds 1024 characters: '${key.substring(0, 50)}...'`);
+		if (key.length > 250) {
+			throw blocksError(MetricsErrors.InvalidDimensions, `Dimension key exceeds 250 characters: '${key.substring(0, 50)}...'`);
 		}
 		if (value === undefined || value === null || value.length === 0) {
 			throw blocksError(MetricsErrors.InvalidDimensions, `Dimension value for key '${key}' must not be empty`);
 		}
 		if (value.length > 1024) {
 			throw blocksError(MetricsErrors.InvalidDimensions, `Dimension value for key '${key}' exceeds 1024 characters`);
+		}
+	}
+}
+
+/**
+ * Validate `defaultDimensions` values when an emitter is constructed. They come from
+ * code or config, not runtime data, so a whitespace-only or non-ASCII value throws here
+ * instead of every data point being dropped later by `unpublishableReason`.
+ */
+export function validateDefaultDimensionValues(dimensions: Record<string, string>): void {
+	for (const [key, value] of Object.entries(dimensions)) {
+		if (typeof value === 'string' && value.length > 0 && value.trim().length === 0) {
+			throw blocksError(MetricsErrors.InvalidDimensions, `Default dimension value for key '${key.substring(0, 50)}' must not be only whitespace`);
+		}
+		if (typeof value === 'string' && value.length > 0 && !PRINTABLE_ASCII.test(value)) {
+			throw blocksError(MetricsErrors.InvalidDimensions, `Default dimension value for key '${key.substring(0, 50)}' must contain only printable ASCII characters`);
 		}
 	}
 }
@@ -158,7 +207,7 @@ const NAMESPACE_PATTERN = /^[a-zA-Z0-9._#:/ -]+$/;
 /**
  * Validate a namespace against CloudWatch constraints.
  * - Must be non-empty (at least one non-whitespace character)
- * - Max 256 characters
+ * - Max 255 characters
  * - Only valid chars: [a-zA-Z0-9._#:/ -]
  * - Must not start with "AWS/" (reserved for AWS services)
  */
@@ -166,8 +215,8 @@ export function validateNamespace(namespace: string): void {
 	if (!namespace || namespace.trim().length === 0) {
 		throw blocksError(MetricsErrors.InvalidNamespace, 'Namespace must not be empty');
 	}
-	if (namespace.length > 256) {
-		throw blocksError(MetricsErrors.InvalidNamespace, `Namespace exceeds 256 characters (got ${namespace.length})`);
+	if (namespace.length > 255) {
+		throw blocksError(MetricsErrors.InvalidNamespace, `Namespace exceeds 255 characters (got ${namespace.length})`);
 	}
 	if (!NAMESPACE_PATTERN.test(namespace)) {
 		throw blocksError(MetricsErrors.InvalidNamespace, `Namespace contains invalid characters: '${namespace.substring(0, 50)}'. Valid: [a-zA-Z0-9._#:/ -]`);

@@ -82,17 +82,17 @@ These are the units CloudWatch accepts in an EMF document. Any other unit throws
 
 ### Values that cannot be published
 
-A value that is not a finite number (`NaN`, `Infinity`, `-Infinity`) or a `timestamp` that is not a valid `Date` does not throw. That data point is not written, a warning is logged through the `logger` option, and the other data points in the same `emitBatch` call are still written. This keeps a ratio such as `errors / total`, which is `NaN` at zero traffic, from failing the request that emits it. The default logger only logs errors, so pass a `logger` at `warn` level or lower to see these warnings.
+A value that is not a finite number (`NaN`, `Infinity`, `-Infinity`), a `timestamp` that is not a valid `Date`, or a dimension value that is only whitespace or not printable ASCII does not throw (except in `defaultDimensions`, see below). That data point is not written, a warning is logged through the `logger` option, and the other data points in the same `emitBatch` call are still written. This keeps a ratio such as `errors / total`, which is `NaN` at zero traffic, from failing the request that emits it. The default logger only logs errors, so pass a `logger` at `warn` level or lower to see these warnings.
 
 ## Errors
 
 | Constant | `error.name` | Thrown when |
 |----------|--------------|-------------|
-| `MetricsErrors.InvalidMetricName` | `InvalidMetricNameException` | `emit` or `emitBatch`: a metric name is empty, exceeds 1024 characters, is `_aws`, or equals one of that data point's dimension keys (including `defaultDimensions`). |
-| `MetricsErrors.InvalidDimensions` | `InvalidDimensionsException` | `emit` or `emitBatch`: dimensions exceed 30 entries, or contain empty keys/values, or key/value exceeds 1024 chars, or a key is `_aws`. |
+| `MetricsErrors.InvalidMetricName` | `InvalidMetricNameException` | `emit` or `emitBatch`: a metric name is empty or only whitespace, is not printable ASCII, exceeds 255 characters, is `_aws`, or equals one of that data point's dimension keys (including `defaultDimensions`). |
+| `MetricsErrors.InvalidDimensions` | `InvalidDimensionsException` | `emit` or `emitBatch`: dimensions exceed 30 entries, or contain empty or whitespace-only keys or empty values, or a key is not printable ASCII, exceeds 250 chars or starts with `:`, or a value exceeds 1024 chars, or a key is `_aws`. `new Metrics`: a `defaultDimensions` value is only whitespace or not printable ASCII. |
 | `MetricsErrors.InvalidUnit` | `InvalidUnitException` | `emit` or `emitBatch`: a unit is not one of the `MetricUnit` values. |
 | `MetricsErrors.BatchTooLarge` | `BatchTooLargeException` | `emitBatch`: the batch contains more than 100 metrics. |
-| `MetricsErrors.InvalidNamespace` | `InvalidNamespaceException` | `new Metrics(...)` at runtime and in local dev, not during CDK synthesis: the namespace is empty, exceeds 256 characters, contains a character outside `[a-zA-Z0-9._#:/ -]`, or starts with `AWS/`. |
+| `MetricsErrors.InvalidNamespace` | `InvalidNamespaceException` | `new Metrics(...)` at runtime and in local dev, not during CDK synthesis: the namespace is empty, exceeds 255 characters, contains a character outside `[a-zA-Z0-9._#:/ -]`, or starts with `AWS/`. |
 
 ```typescript
 import { isBlocksError, MetricsErrors } from 'aws-cdk-blocks';
@@ -101,7 +101,7 @@ try {
   metrics.emit('', 1);
 } catch (e: unknown) {
   if (isBlocksError(e, MetricsErrors.InvalidMetricName)) {
-    // metric name is empty or exceeds 1024 characters
+    // metric name is empty, not printable ASCII, or exceeds 255 characters
   }
 }
 ```

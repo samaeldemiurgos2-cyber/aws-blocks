@@ -323,17 +323,17 @@ describe('validation', () => {
 		);
 	});
 
-	test('emit rejects metric name > 1024 chars', () => {
+	test('emit rejects metric name > 255 chars', () => {
 		const m = new Metrics(fakeScope, 'app');
 		assert.throws(
-			() => m.emit('x'.repeat(1025), 1),
+			() => m.emit('x'.repeat(256), 1),
 			(err: Error) => err.name === MetricsErrors.InvalidMetricName,
 		);
 	});
 
-	test('emit accepts metric name of exactly 1024 chars', () => {
+	test('emit accepts metric name of exactly 255 chars', () => {
 		const m = new Metrics(fakeScope, 'app');
-		m.emit('x'.repeat(1024), 1);
+		m.emit('x'.repeat(255), 1);
 		assert.strictEqual(stdoutLines.length, 1);
 	});
 
@@ -363,10 +363,77 @@ describe('validation', () => {
 		);
 	});
 
-	test('emit rejects dimension key > 1024 chars', () => {
+	test('emit rejects dimension key > 250 chars', () => {
 		const m = new Metrics(fakeScope, 'app');
 		assert.throws(
-			() => m.emit('Count', 1, { dimensions: { ['k'.repeat(1025)]: 'v' } }),
+			() => m.emit('Count', 1, { dimensions: { ['k'.repeat(251)]: 'v' } }),
+			(err: Error) => err.name === MetricsErrors.InvalidDimensions,
+		);
+	});
+
+	test('emit accepts dimension key of exactly 250 chars', () => {
+		const m = new Metrics(fakeScope, 'app');
+		m.emit('Count', 1, { dimensions: { ['k'.repeat(250)]: 'v' } });
+		assert.strictEqual(stdoutLines.length, 1);
+	});
+
+	test('emit rejects a whitespace-only metric name and dimension key', () => {
+		const m = new Metrics(fakeScope, 'app');
+		assert.throws(
+			() => m.emit('   ', 1),
+			(err: Error) => err.name === MetricsErrors.InvalidMetricName && /only whitespace/.test(err.message),
+		);
+		assert.throws(
+			() => m.emit('Count', 1, { dimensions: { ' ': 'v' } }),
+			(err: Error) => err.name === MetricsErrors.InvalidDimensions && /only whitespace/.test(err.message),
+		);
+		assert.strictEqual(stdoutLines.length, 0);
+	});
+
+	test('constructor rejects a whitespace-only or non-ASCII defaultDimensions value', () => {
+		for (const service of [' ', 'Z\u00fcrich']) {
+			assert.throws(
+				() => new Metrics(fakeScope, 'app', { defaultDimensions: { service } }),
+				(err: Error) => err.name === MetricsErrors.InvalidDimensions && /Default dimension value/.test(err.message),
+			);
+		}
+	});
+
+	test('child dimensions with a whitespace-only value are still dropped, not thrown', () => {
+		const m = new Metrics(fakeScope, 'app', { defaultDimensions: { service: 'api' } });
+		const child = m.child({ tenant: ' ' });
+		child.emit('Count', 1);
+		assert.strictEqual(stdoutLines.length, 0);
+	});
+
+	test('emit rejects a metric name or dimension key that is not printable ASCII', () => {
+		const m = new Metrics(fakeScope, 'app');
+		for (const name of ['Latenz_\u00b5s', 'a\tb']) {
+			assert.throws(
+				() => m.emit(name, 1),
+				(err: Error) => err.name === MetricsErrors.InvalidMetricName,
+			);
+		}
+		assert.throws(
+			() => m.emit('Count', 1, { dimensions: { 'r\u00e9gion': 'v' } }),
+			(err: Error) => err.name === MetricsErrors.InvalidDimensions,
+		);
+		assert.strictEqual(stdoutLines.length, 0);
+	});
+
+	test('emit accepts leading spaces and a colon after the first character', () => {
+		const m = new Metrics(fakeScope, 'app');
+		m.emit(' a', 1);
+		m.emit('Count', 1, { dimensions: { 'a:b': 'v' } });
+		m.emit('Count', 1, { dimensions: { ' a': 'v' } });
+		m.emit('Count', 1, { dimensions: { key: ' a' } });
+		assert.strictEqual(stdoutLines.length, 4);
+	});
+
+	test('emit rejects a dimension key that starts with a colon', () => {
+		const m = new Metrics(fakeScope, 'app');
+		assert.throws(
+			() => m.emit('Count', 1, { dimensions: { ':key': 'v' } }),
 			(err: Error) => err.name === MetricsErrors.InvalidDimensions,
 		);
 	});
@@ -450,15 +517,15 @@ describe('namespace validation', () => {
 		);
 	});
 
-	test('rejects namespace > 256 characters', () => {
+	test('rejects namespace > 255 characters', () => {
 		assert.throws(
-			() => new Metrics(fakeScope, 'app', { namespace: 'x'.repeat(257) }),
+			() => new Metrics(fakeScope, 'app', { namespace: 'x'.repeat(256) }),
 			(err: Error) => err.name === MetricsErrors.InvalidNamespace,
 		);
 	});
 
-	test('accepts namespace of exactly 256 characters', () => {
-		const m = new Metrics(fakeScope, 'app', { namespace: 'x'.repeat(256) });
+	test('accepts namespace of exactly 255 characters', () => {
+		const m = new Metrics(fakeScope, 'app', { namespace: 'x'.repeat(255) });
 		m.emit('Count', 1);
 		assert.strictEqual(stdoutLines.length, 1);
 	});
@@ -830,6 +897,23 @@ describe('value and unit validation', () => {
 		assert.ok(Number.isInteger(doc._aws.Timestamp) && doc._aws.Timestamp >= before, 'Timestamp is never null');
 		assert.strictEqual(warnings.length, 1);
 	});
+
+	for (const [label, value] of [['whitespace-only', '  '], ['non-ASCII', 'caf\u00e9']]) {
+		test(`emitBatch drops a datum with a ${label} dimension value and still writes the rest`, () => {
+			const { logger, warnings } = recordingLogger();
+			const m = new Metrics(fakeScope, 'app', { logger });
+			assert.doesNotThrow(() =>
+				m.emitBatch([
+					{ name: 'Ok', value: 1, dimensions: { tenant: 't1' } },
+					{ name: 'Bad', value: 1, dimensions: { tenant: value } },
+				]),
+			);
+			assert.strictEqual(stdoutLines.length, 1);
+			assert.strictEqual(getEmfDoc().Ok, 1);
+			assert.strictEqual(warnings.length, 1);
+			assert.match(warnings[0], /Bad.*tenant/);
+		});
+	}
 
 	test('static checks still throw when a batch also holds a non-finite value', () => {
 		const m = new Metrics(fakeScope, 'app');
