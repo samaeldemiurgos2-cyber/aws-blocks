@@ -139,6 +139,12 @@ void describe('HostingConstruct — compute.type web-function', () => {
     assert.match(rendered, /cloudfront\.amazonaws\.com/);
     assert.match(rendered, /aws:SourceArn/);
     assert.match(rendered, /HostingDistribution/);
+
+    // The router sends requests to the endpoint only once CloudFront may call it.
+    const [cutover] = Object.values(
+      template.findResources('AWS::CloudFormation::CustomResource', { Properties: { Entries: Match.anyValue() } }),
+    );
+    assert.ok(cutover.DependsOn.includes(Object.keys(policies)[0]), 'the cutover waits for the grant');
   });
 
   void it('grants the policy handler only the resource-policy calls it makes', () => {

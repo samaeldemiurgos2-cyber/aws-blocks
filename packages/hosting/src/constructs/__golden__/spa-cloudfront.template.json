@@ -883,7 +883,10 @@
         "HostingAssetDeploymentHtmlAwsCliLayerEE8779C9",
         "HostingAssetDeploymentHtmlCustomResource1024MiB1024MiB1C34BEF3",
         "HostingAssetDeploymentOtherAwsCliLayer4E6B92F6",
-        "HostingAssetDeploymentOtherCustomResource1024MiB1024MiB277D233C"
+        "HostingAssetDeploymentOtherCustomResource1024MiB1024MiB277D233C",
+        "HostingCdnHostingDistributionOrigin1S3OriginAccessControl9E811808",
+        "HostingCdnHostingDistribution22864627",
+        "HostingStorageHostingBucketPolicy38862C88"
       ],
       "UpdateReplacePolicy": "Delete",
       "DeletionPolicy": "Delete"

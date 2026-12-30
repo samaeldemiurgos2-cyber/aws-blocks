@@ -2785,25 +2785,53 @@ describe('Hosting', () => {
       );
     });
 
-    it('invalidates the post-rewrite cache key (/builds/<id>/.blocks-sandbox/*)', () => {
-      // The viewer-request skew-protection function rewrites the URI to
-      // `/builds/<buildId>/.blocks-sandbox/config.json` BEFORE the cache
-      // lookup, so the real edge cache key lives under `/builds/<id>/`.
-      // Invalidating only `/.blocks-sandbox/*` never matches it.
-      createSpaBuildOutput(tmpDir);
-      const app = new App();
-      const stack = new Stack(app, 'InvalidationPathStack');
-      new Hosting(stack, 'Hosting', { root: tmpDir, api: MOCK_API });
+    for (const [label, createBuild, props] of [
+      ['SPA', createSpaBuildOutput, () => ({})],
+      ['SSR', createNextjsBuildOutput, () => ({ framework: 'nextjs' as const, customAdapter: createNextjsFixtureAdapter(tmpDir) })],
+    ] as const) {
+      it(`uploads config.json under the new build's key without a CloudFront invalidation, and switches to it after the distribution (${label})`, () => {
+        createBuild(tmpDir);
+        const stack = new Stack(new App(), 'ConfigUploadStack');
+        new Hosting(stack, 'Hosting', { root: tmpDir, api: MOCK_API, ...props() });
+        const t = Template.fromStack(stack);
 
-      // Assert via Template + Match so a CDK property rename fails loudly here
-      // rather than silently skipping a structural-heuristic lookup.
-      Template.fromStack(stack).hasResourceProperties(
-        'Custom::CDKBucketDeployment',
-        Match.objectLike({
-          DistributionPaths: Match.arrayWith([Match.stringLikeRegexp('^/builds/.+/\\.blocks-sandbox/\\*$')]),
-        }),
-      );
-    });
+        // CDK's upload handler waits for an invalidation whenever `DistributionId` is set.
+        const uploads = t.findResources('Custom::CDKBucketDeployment');
+        for (const [id, upload] of Object.entries(uploads)) {
+          assert.strictEqual(upload.Properties.DistributionId, undefined, `${id} must not invalidate`);
+        }
+
+        const configId = Object.keys(uploads).find((id) => id.includes('BlocksConfigDeployment'));
+        assert.ok(configId);
+        const config = uploads[configId];
+        assert.match(config.Properties.DestinationBucketKeyPrefix, /^builds\/[^/]+\/\.blocks-sandbox$/);
+        assert.strictEqual(config.Properties.SystemMetadata['cache-control'], 'public, max-age=60, must-revalidate');
+
+        const [distributionId] = Object.keys(t.findResources('AWS::CloudFront::Distribution'));
+        const assetUploads = Object.keys(uploads).filter((id) => id.includes('AssetDeployment'));
+        assert.ok(assetUploads.length > 0);
+        for (const id of assetUploads) {
+          assert.ok(config.DependsOn.includes(id), `the config upload waits for ${id}`);
+        }
+        assert.ok(!config.DependsOn.includes(distributionId), 'the config upload runs while the distribution is created');
+        const [cutoverId, cutover] = Object.entries(t.findResources('AWS::CloudFormation::CustomResource')).find(([id]) =>
+          id.includes('RouteStoreKeys'),
+        ) ?? [];
+        for (const id of [distributionId, configId]) {
+          assert.ok(cutover?.DependsOn.includes(id), `${cutoverId} waits for ${id}`);
+        }
+
+        // The role a rollback to an invalidating upload needs.
+        t.hasResourceProperties('AWS::IAM::Policy', {
+          PolicyName: Match.stringLikeRegexp('^CustomCDKBucketDeployment'),
+          PolicyDocument: {
+            Statement: Match.arrayWith([
+              Match.objectLike({ Action: ['cloudfront:GetInvalidation', 'cloudfront:CreateInvalidation'], Resource: '*' }),
+            ]),
+          },
+        });
+      });
+    }
   });
 
   describe('defaults.permissionsBoundary of the fronted backend', () => {

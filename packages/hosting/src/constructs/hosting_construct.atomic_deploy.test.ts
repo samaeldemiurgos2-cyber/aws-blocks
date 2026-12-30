@@ -252,6 +252,51 @@ void describe('Atomic deploy - build-id cutover waits for asset uploads', () => 
       assetDeploymentIds(tpl),
     );
   });
+
+  void it('route-table cutover DependsOn every permission CloudFront needs to reach the origins', () => {
+    const staticDir = createStaticDir();
+    const bundle = createBundleDir();
+    const handler = {
+      type: 'handler',
+      bundle,
+      handler: 'index.handler',
+      placement: 'regional',
+    } as const;
+    const tpl = synth({
+      version: 1,
+      compute: { default: { ...handler, streaming: true }, api: handler },
+      imageOptimization: { bundle, handler: 'index.handler', formats: ['webp'], sizes: [640] },
+      staticAssets: { directory: staticDir },
+      routes: [
+        { pattern: '/_next/static/*', target: 'static' },
+        { pattern: '/api/*', target: 'api' },
+        { pattern: '/*', target: 'default' },
+      ],
+      buildId: 'atomic-grants-1',
+    });
+
+    const grants = Object.entries(tpl.Resources)
+      .filter(
+        ([, r]) =>
+          ['AWS::S3::BucketPolicy', 'AWS::Lambda::Permission'].includes(r.Type) &&
+          JSON.stringify(r.Properties).includes('cloudfront.amazonaws.com'),
+      )
+      .map(([id]) => id);
+    for (const grant of [
+      'BucketPolicy',
+      'LambdaUrlPermissionapi',
+      'CloudFrontOACInvokeapi',
+      'LambdaUrlPermissionimageoptimization',
+      'CloudFrontOACInvokeimageoptimization',
+    ]) {
+      assert.ok(grants.some((id) => id.includes(grant)), `expected the grant ${grant}`);
+    }
+
+    const [cutoverId] = cutoverResourceIds(tpl);
+    const dependsOn = tpl.Resources[cutoverId].DependsOn ?? [];
+    const missing = grants.filter((id) => !dependsOn.includes(id));
+    assert.deepStrictEqual(missing, [], `${cutoverId} must wait for every CloudFront grant`);
+  });
 });
 
 // ============================================================================

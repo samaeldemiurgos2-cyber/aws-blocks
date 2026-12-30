@@ -99,9 +99,9 @@ function urlBearingFiles(): string[] {
 
 /**
  * Every site that writes something a customer's browser can reach: a CloudFront
- * behaviour, an invalidation path, the S3 key the runtime config is published
- * under, the no-cache path registered for that key, the liveness probe's URL, and
- * the placeholder write whose on-disk path becomes that same S3 key.
+ * behaviour, the S3 key the runtime config is published under, the no-cache path
+ * registered for that key, the liveness probe's URL, and the placeholder write
+ * whose on-disk path becomes that same S3 key.
  *
  * Each is pinned by the surrounding code rather than by line number, so an edit
  * that swaps the constant fails here and names the site.
@@ -123,12 +123,6 @@ const PUBLISHED_SITES: ReadonlyArray<{
 		file: 'packages/core/src/hosting.ts',
 		needle: `const configKeyPrefix = hosting.websiteBucket ? ${SERVED_CONST}`,
 		why: 'the key the config is uploaded to — it IS the URL the browser asks for',
-	},
-	{
-		site: 'CloudFront invalidation paths',
-		file: 'packages/core/src/hosting.ts',
-		needle: `distributionPaths: [\`/builds/\${buildId}/\${${SERVED_CONST}}/*\``,
-		why: 'a redeploy must clear the edge entry at the path it actually publishes',
 	},
 	{
 		site: 'no-cache path for the published config',

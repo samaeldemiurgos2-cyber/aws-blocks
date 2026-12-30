@@ -1851,26 +1851,10 @@ export class Hosting extends Construct {
         destinationBucket: configBucket,
         destinationKeyPrefix: configKeyPrefix,
         prune: false,
-        // The CloudFront door: attach the distribution + post-rewrite
-        // invalidation paths so a redeploy clears the edge entry for
-        // config.json. Every other door serves the new build's key only after
-        // this upload (its cutover waits for it), so there is nothing to clear:
-        // the stacked edge rewrites to `/builds/<buildId>/…`, a key never cached.
-        ...(isCloudFrontDoor && publicDistribution
-          ? {
-              distribution: publicDistribution,
-              // The skew-protection viewer-request CloudFront function rewrites
-              // the URI to `/builds/<buildId>/.blocks-sandbox/config.json`
-              // BEFORE the cache lookup, so the real edge cache key lives under
-              // `/builds/<id>/`. Invalidating only `/.blocks-sandbox/*` never
-              // matches that key and is a no-op for config.json. Invalidate the
-              // post-rewrite key too. (The primary guard against staleness is
-              // step 5a's no-cache placeholder; this is defense-in-depth so a
-              // post-deploy invalidation actually clears any edge entry at its
-              // real key.)
-              distributionPaths: [`/builds/${buildId}/${BLOCKS_SANDBOX_SERVED_DIR}/*`, `/${BLOCKS_SANDBOX_SERVED_DIR}/*`],
-            }
-          : {}),
+        // No CloudFront invalidation: each deploy uploads to a new
+        // `builds/<buildId>/…` key, and the edge rewrites requests to that key
+        // before the cache lookup, so no edge holds a copy of it. CDK would
+        // wait for the invalidation to complete.
         cacheControl: [s3deploy.CacheControl.fromString('public, max-age=60, must-revalidate')],
       });
 
@@ -1893,6 +1877,19 @@ export class Hosting extends Construct {
         .filter((c): c is s3deploy.BucketDeployment => c instanceof s3deploy.BucketDeployment);
       for (const dep of assetDeployments) {
         configDeployment.node.addDependency(dep);
+      }
+
+      if (isCloudFrontDoor) {
+        // This upload does not use these actions. The rollback of an upgrade reruns
+        // the previous version's upload, which needs them: without them the stack
+        // can end in UPDATE_ROLLBACK_FAILED. Remove them once upgrades from versions
+        // whose config upload invalidates CloudFront are no longer supported.
+        configDeployment.handlerRole.addToPrincipalPolicy(
+          new cdk.aws_iam.PolicyStatement({
+            actions: ['cloudfront:GetInvalidation', 'cloudfront:CreateInvalidation'],
+            resources: ['*'],
+          }),
+        );
       }
 
       // Delay route cutover until resolved config replaces the static placeholder.
