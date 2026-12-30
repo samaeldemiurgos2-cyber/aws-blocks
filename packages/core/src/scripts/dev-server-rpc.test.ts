@@ -403,6 +403,74 @@ export const testApi = { pingVoid: async () => undefined };
     assert.ok(!output.stderr.includes('RawRoute Error'), `Quiet mode should suppress the RawRoute error log: ${output.stderr}`);
   });
 
+  it('decodes multi-byte UTF-8 bodies split across request chunks intact (RPC and RawRoute)', async () => {
+    const port = await getAvailablePort();
+    writeFileSync(join(tempDir, 'backend.ts'), `
+import { RawRoute } from '${join(__dirname, '..', 'index.js').replace(/\\\\/g, '/')}';
+new RawRoute({ id: 'test' }, 'echo', {
+  method: 'POST',
+  path: '/echo',
+  handler: async (ctx) => { ctx.response.send({ text: await ctx.request.text() }); },
+});
+export const testApi = { echo: async (msg: string) => msg };
+`);
+    startDevProcess(port);
+
+    const rpcUrl = `http://127.0.0.1:${port}/cdk-blocks/api`;
+    const rpcEcho = (msg: string) => ({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'testApi.echo', params: [msg], id: 1 }),
+    });
+    await (await fetchWhenReady(rpcUrl, rpcEcho('ready'))).arrayBuffer();
+
+    // ~600 KB of 3-byte characters: far beyond one ~64 KiB socket chunk, so
+    // some characters straddle chunk boundaries.
+    const text = '日'.repeat(200_000);
+    const rpc = await fetch(rpcUrl, rpcEcho(text));
+    const rpcPayload = await rpc.json() as { result?: string };
+    assert.strictEqual(rpcPayload.result?.length, text.length);
+    assert.ok(rpcPayload.result === text, 'RPC body was corrupted');
+
+    const raw = await fetch(`http://127.0.0.1:${port}/echo`, { method: 'POST', body: text });
+    const rawPayload = await raw.json() as { text: string };
+    assert.strictEqual(rawPayload.text.length, text.length);
+    assert.ok(rawPayload.text === text, 'RawRoute body was corrupted');
+  });
+
+  it('writes a RawRoute byte response unchanged, as application/octet-stream unless the handler sets a type', async () => {
+    const port = await getAvailablePort();
+    writeFileSync(join(tempDir, 'backend.ts'), `
+import { RawRoute } from '${join(__dirname, '..', 'index.js').replace(/\\\\/g, '/')}';
+new RawRoute({ id: 'test' }, 'bytes', {
+  method: 'GET',
+  path: '/bytes',
+  binary: true,
+  handler: async (ctx) => { ctx.response.send(new Uint8Array([0x00, 0xff, 0x10, 0x80])); },
+});
+new RawRoute({ id: 'test' }, 'png', {
+  method: 'GET',
+  path: '/png',
+  binary: true,
+  handler: async (ctx) => {
+    ctx.response.headers.set('Content-Type', 'image/png');
+    ctx.response.send(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  },
+});
+export const testApi = { pingVoid: async () => undefined };
+`);
+    startDevProcess(port);
+
+    const bytes = await fetchWhenReady(`http://127.0.0.1:${port}/bytes`, { method: 'GET' });
+    assert.strictEqual(bytes.status, 200);
+    assert.strictEqual(bytes.headers.get('content-type'), 'application/octet-stream');
+    assert.deepStrictEqual([...new Uint8Array(await bytes.arrayBuffer())], [0x00, 0xff, 0x10, 0x80]);
+
+    const png = await fetch(`http://127.0.0.1:${port}/png`);
+    assert.strictEqual(png.headers.get('content-type'), 'image/png');
+    assert.deepStrictEqual([...new Uint8Array(await png.arrayBuffer())], [0x89, 0x50, 0x4e, 0x47]);
+  });
+
   it('delivers only cookie deletions on an RPC error response; an error without cookies is unchanged', async () => {
     const port = await getAvailablePort();
     tempDir = join(tmpdir(), `dev-rpc-err-cookie-test-${process.pid}-${Date.now()}`);
@@ -563,7 +631,7 @@ export const testApi = new ApiNamespace({ id: 'app' }, 'testApi', () => methods(
     assert.strictEqual((await call('strictApi.ok')).status, 200);
   });
 
-  it('holds a call to the request limit of the compute its path routes to', async () => {
+  for (const binaryRoute of [false, true]) it(`holds a call to the request limit of the compute its path routes to (${binaryRoute ? 'with' : 'without'} a binary RawRoute)`, async () => {
     const port = await getAvailablePort();
     tempDir = join(tmpdir(), `dev-rpc-limit-test-${process.pid}-${Date.now()}`);
     mkdirSync(tempDir, { recursive: true });
@@ -572,6 +640,7 @@ export const testApi = new ApiNamespace({ id: 'app' }, 'testApi', () => methods(
     writeFileSync(join(tempDir, 'backend.ts'), `
 import { ApiNamespace } from '${apiModule}';
 import { Scope } from '${scopeModule}';
+import { RawRoute } from '${join(__dirname, '..', 'index.js').replace(/\\/g, '/')}';
 // Shaped like the runtime Compute block: resolve() yields the concrete compute.
 const container = { resolve: () => ({ type: 'container' as const }) };
 const methods = () => ({ size: async (text: string) => text.length });
@@ -580,9 +649,12 @@ export const lambdaApi = new ApiNamespace({ id: 'app' }, 'lambdaApi', () => meth
 export const containerApi = new ApiNamespace({ id: 'app' }, 'containerApi', () => methods(), { compute: container });
 const workers = new Scope('workers', { parent: { id: 'app' }, compute: container });
 export const scopedApi = new ApiNamespace(workers, 'scopedApi', () => methods());
+new RawRoute({ id: 'app' }, 'upload', { method: 'PUT', path: '/upload', binary: ${binaryRoute}, handler: async () => {} });
 `);
     startDevProcess(port);
     const sevenMiB = 'x'.repeat(7 * 1024 * 1024);
+    // Under Lambda's 6 MiB as sent, over it once API Gateway base64-encodes the body for a binary route.
+    const fiveMiB = 'x'.repeat(5 * 1024 * 1024);
     const call = async (path: string, method: string, text: string) => {
       const response = await fetchWhenReady(`http://127.0.0.1:${port}${path}`, {
         method: 'POST',
@@ -594,7 +666,10 @@ export const scopedApi = new ApiNamespace(workers, 'scopedApi', () => methods())
 
     // A serverless namespace answers a small call and refuses what Lambda would never receive.
     assert.strictEqual((await call('/cdk-blocks/api/lambdaApi', 'lambdaApi.size', 'abc')).result, 3);
-    const refused = await call('/cdk-blocks/api/lambdaApi', 'lambdaApi.size', sevenMiB);
+    if (!binaryRoute) {
+      assert.strictEqual((await call('/cdk-blocks/api/lambdaApi', 'lambdaApi.size', fiveMiB)).result, fiveMiB.length);
+    }
+    const refused = await call('/cdk-blocks/api/lambdaApi', 'lambdaApi.size', binaryRoute ? fiveMiB : sevenMiB);
     assert.strictEqual(refused.error?.code, 413);
     assert.strictEqual(refused.error?.data?.name, 'PayloadTooLarge');
     assert.match(refused.error?.message, /Lambda invoke payload limit/);

@@ -15,7 +15,7 @@ import { writeClientCode } from './generate-client.js';
 import { BLOCKS_RPC_PREFIX, BLOCKS_SANDBOX_PREFIX, CLIENT_USER_AGENT_HEADER, isRpcPath } from '../constants.js';
 import { BLOCKS_SANDBOX_DIR } from '../common/constants.js';
 import { migrateLegacySandboxDir } from './migrate-sandbox-dir.js';
-import { matchRoute, lockRouteRegistry } from '../raw-route.js';
+import { hasBinaryRoute, matchRoute, lockRouteRegistry } from '../raw-route.js';
 import { CORS_MAX_AGE, corsRejection } from '../cors.js';
 import { registerBuiltinRoutes } from '../builtin-routes.js';
 import { createDispatcher, rpcResponseHeaders, type Dispatcher } from '../dispatch.js';
@@ -2429,7 +2429,7 @@ function handleApiRequest(
       // never invokes the function with it (see exceedsLambdaInvokeLimit). A
       // container namespace keeps MAX_RPC_BODY_BYTES. Checked before the
       // content type, as the deployed function never sees the request at all.
-      if (isRpc && rpcComputeType(url.pathname) === 'serverless' && exceedsLambdaInvokeLimit(body, req.headers)) {
+      if (isRpc && rpcComputeType(url.pathname) === 'serverless' && exceedsLambdaInvokeLimit(body, req.headers, hasBinaryRoute())) {
         const envelope = lambdaPayloadTooLargeResponse();
         if (devRequestLogging().traffic) console.log('[rpc-out parse-error]', envelope);
         writeResponse(res, { status: 200, headers: rpcResponseHeaders(corsHeaders), cookies: [], body: envelope }, undefined, corsHeaders);

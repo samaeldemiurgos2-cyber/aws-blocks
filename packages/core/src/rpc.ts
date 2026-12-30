@@ -75,8 +75,9 @@ const VERSION = '2.0' as const;
  * A Lambda compute binds lower than this: Lambda caps a synchronous invoke
  * payload at 6 MB, and API Gateway passes the body inside a JSON event with the
  * headers and request context, so on AWS a body somewhat under 6 MB is the
- * largest that reaches the function. A larger one is refused by the gateway with
- * its own error, not this guard's 413 `PayloadTooLarge`. The dev server applies
+ * largest that reaches the function, or about 4.5 MB when a `binary` RawRoute
+ * makes the gateway base64-encode every body. A larger one is refused by the
+ * gateway with its own error, not this guard's 413 `PayloadTooLarge`. The dev server applies
  * that lower limit too, to every call a serverless compute would serve (see
  * {@link exceedsLambdaInvokeLimit}), and this one to a container namespace.
  *
@@ -207,18 +208,28 @@ const LAMBDA_EVENT_ENVELOPE_BYTES = 8 * 1024;
  * every `"` and `\` in it counts twice), the headers twice (the event carries
  * both `headers` and `multiValueHeaders`), and
  * {@link LAMBDA_EVENT_ENVELOPE_BYTES} for the rest. The gateway passes a JSON
- * body as text, not base64, since the shared REST API sets no binary media
- * types. Used by the dev server, which serves every namespace in one process,
- * to refuse locally what the deployed Lambda would never receive.
+ * body as text, unless a `binary` RawRoute makes the shared REST API treat every
+ * payload as binary: the body is then base64, four characters for every three
+ * bytes and nothing to escape. Used by the dev server, which serves every
+ * namespace in one process, to refuse locally what the deployed Lambda would
+ * never receive.
  *
  * @param body - the raw request body
  * @param headers - the request headers, as Node reports them
+ * @param binaryPayloads - whether the API passes every payload as binary (see `hasBinaryRoute`)
  * @internal
  */
 export function exceedsLambdaInvokeLimit(
   body: Buffer | string,
   headers: Record<string, string | string[] | undefined>,
+  binaryPayloads = false,
 ): boolean {
+  const headerBytes = Buffer.byteLength(JSON.stringify(headers), 'utf8');
+  const restBytes = 2 * headerBytes + LAMBDA_EVENT_ENVELOPE_BYTES;
+  if (binaryPayloads) {
+    const rawBytes = typeof body === 'string' ? Buffer.byteLength(body, 'utf8') : body.length;
+    return 4 * Math.ceil(rawBytes / 3) + 2 + restBytes > LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES;
+  }
   const text = typeof body === 'string' ? body : body.toString('utf8');
   // Cheap bound first: a body this far under the limit fits even if every
   // character were escaped (at most 6 bytes for a 1-byte control character),
@@ -228,8 +239,7 @@ export function exceedsLambdaInvokeLimit(
     return false;
   }
   const bodyBytes = Buffer.byteLength(JSON.stringify(text), 'utf8');
-  const headerBytes = Buffer.byteLength(JSON.stringify(headers), 'utf8');
-  return bodyBytes + 2 * headerBytes + LAMBDA_EVENT_ENVELOPE_BYTES > LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES;
+  return bodyBytes + restBytes > LAMBDA_INVOKE_PAYLOAD_LIMIT_BYTES;
 }
 
 /**

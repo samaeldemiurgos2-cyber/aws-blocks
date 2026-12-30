@@ -3,7 +3,7 @@
 
 import { markBlocksOwned } from './cdk/blocks-roles.js';
 import { Scope } from './cdk/index.js';
-import { getBlocksRootId } from './cdk/root-registry.js';
+import { getBlocksRoot, getBlocksRootId } from './cdk/root-registry.js';
 import type { ScopeParent } from './common/index.js';
 import { registerRoute, resolveRoutePath, type RawRouteOptions } from './raw-route.js';
 
@@ -58,6 +58,12 @@ export class RawRoute extends Scope {
     // Tag the route with its owning backend root so Hosting can filter the
     // process-global registry to the backend its distribution fronts (a
     // multi-stack synth otherwise cross-contaminates CloudFront behaviors).
-    registerRoute({ ...options, path: this.path, ownerRootId: getBlocksRootId(this) });
+    const root = getBlocksRoot(this) as { backendModulePath?: string };
+    registerRoute({
+      ...options,
+      path: this.path,
+      ownerRootId: getBlocksRootId(this),
+      ownerModulePath: root.backendModulePath,
+    });
   }
 }

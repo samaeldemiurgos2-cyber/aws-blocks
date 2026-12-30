@@ -614,6 +614,18 @@ describe('request body size limit', () => {
     assert.strictEqual(exceedsLambdaInvokeLimit(nearLimit, { ...headers, cookie: 'c'.repeat(4 * 1024) }), true);
   });
 
+  it('counts the body base64-encoded when a binary RawRoute makes the API binary', () => {
+    const headers = { 'content-type': 'application/json', host: 'localhost:3000' };
+    const fourMiB = 'x'.repeat(4 * 1024 * 1024);
+    const fiveMiB = 'x'.repeat(5 * 1024 * 1024);
+    assert.strictEqual(exceedsLambdaInvokeLimit(fourMiB, headers, true), false);
+    assert.strictEqual(exceedsLambdaInvokeLimit(fiveMiB, headers, true), true);
+    assert.strictEqual(exceedsLambdaInvokeLimit(Buffer.from(fiveMiB), headers, true), true);
+    // Base64 needs no JSON escaping, and a multi-byte character takes its UTF-8 length.
+    assert.strictEqual(exceedsLambdaInvokeLimit('"'.repeat(4 * 1024 * 1024), headers, true), false);
+    assert.strictEqual(exceedsLambdaInvokeLimit('\u00e9'.repeat(2.5 * 1024 * 1024), headers, true), true);
+  });
+
   it('answers an over-the-Lambda-limit call with the same 413 PayloadTooLarge a client matches', () => {
     const parsed = JSON.parse(lambdaPayloadTooLargeResponse());
     assert.strictEqual(parsed.error.code, 413);

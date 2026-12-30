@@ -25,6 +25,22 @@ export interface RawRouteOptions {
    * yields `/v1/health`.
    */
   path?: string;
+  /**
+   * Whether the route receives or sends binary bodies. Default `false`.
+   *
+   * With `true`, `ctx.request.body` yields the exact bytes the client sent on
+   * AWS too, and a `Buffer`/`Uint8Array`/`ArrayBuffer` given to
+   * `ctx.response.send()` goes out as raw bytes. Without it, API Gateway
+   * converts the request body to text before the Lambda sees it (UTF-8 bodies
+   * arrive intact), and a byte body is sent as JSON.
+   *
+   * **The gateway setting is API-wide.** One binary route makes the backend's
+   * REST API pass every payload as binary (`binaryMediaTypes: ['*\/*']`). Every
+   * request body, JSON-RPC included, then reaches the Lambda base64-encoded, so
+   * the largest one drops from about 6 MB to about 4.5 MB, and integrations you
+   * add to the stack's `gateway` receive binary bodies.
+   */
+  binary?: boolean;
   handler: (context: BlocksContext) => Promise<void>;
 }
 
@@ -103,6 +119,8 @@ export interface RegisteredRoute {
   /** Extracted parameter names in capture-group order. */
   paramNames: string[];
   handler: (context: BlocksContext) => Promise<void>;
+  /** The route receives or sends binary bodies (see {@link RawRouteOptions.binary}). */
+  binary?: boolean;
   /**
    * `node.path` of the backend root that owns this route, stamped at synth time
    * (see `raw-route.cdk.ts`). Lets `Hosting` filter the process-global registry
@@ -114,6 +132,12 @@ export interface RegisteredRoute {
    * scoped per-owner, so two backends may register the same method+path.
    */
   ownerRootId?: string;
+  /**
+   * Backend module path (`backendCDKPath`) of the owning backend root, stamped
+   * at synth time. A second backend built from the same module serves this route
+   * too, but a cached sub-module registers it only under the first one.
+   */
+  ownerModulePath?: string;
 }
 
 /**
@@ -249,7 +273,9 @@ export function unlockRouteRegistry(): void {
  * @throws If the path is under the reserved namespace (`/cdk-blocks` or `/cdk-blocks/api/*`, or their legacy `/aws-blocks` twins).
  * @throws {RawRouteErrors.DuplicateRoute} If the same method+path is registered twice under the same owner.
  */
-export function registerRoute(options: RawRouteOptions & { path: string; ownerRootId?: string }): void {
+export function registerRoute(
+  options: RawRouteOptions & { path: string; ownerRootId?: string; ownerModulePath?: string },
+): void {
   const state = getState();
   if (state.locked) {
     throw new Error('Routes must be registered during initialization. Cannot register routes after handler creation.');
@@ -292,13 +318,38 @@ export function registerRoute(options: RawRouteOptions & { path: string; ownerRo
     pattern,
     paramNames,
     handler: options.handler,
+    binary: options.binary,
     ownerRootId: options.ownerRootId,
+    ownerModulePath: options.ownerModulePath,
   });
 }
 
 /** Return a read-only snapshot of all registered routes. */
 export function getRegisteredRoutes(): readonly RegisteredRoute[] {
   return getState().routes;
+}
+
+/**
+ * Whether any registered route is `binary`, which makes the backend's REST API
+ * pass every payload as binary. With `owner`, only the routes of that backend
+ * count, those of any backend built from the same module, and those with no
+ * owner.
+ *
+ * The module counts because `create()` re-runs only the top-level backend module
+ * per backend: a route in a cached sub-module stays owned by the first backend,
+ * while every backend's Lambda serves it.
+ *
+ * **Internal.** Not re-exported from the package entry point.
+ */
+export function hasBinaryRoute(owner?: { rootId: string; modulePath: string }): boolean {
+  return getState().routes.some(
+    (r) =>
+      r.binary &&
+      (owner === undefined ||
+        r.ownerRootId === undefined ||
+        r.ownerRootId === owner.rootId ||
+        r.ownerModulePath === owner.modulePath),
+  );
 }
 
 /**

@@ -75,6 +75,11 @@ export interface SharedGatewayProps {
 	 * endpoint type is an in-place update that keeps the `execute-api` hostname.
 	 */
 	readonly regionalEndpoint?: boolean;
+	/**
+	 * Pass every payload through the REST API as binary (`binaryMediaTypes:
+	 * ['*\/*']`). Set when the backend has a `RawRoute` with `binary: true`.
+	 */
+	readonly binaryPayloads?: boolean;
 }
 
 /** What {@link createSharedGateway} returns. @internal */
@@ -143,7 +148,7 @@ export interface SharedGateway {
  * @internal Framework-only; apps reach the gateway via `BlocksStack.gateway`.
  */
 export function createSharedGateway(scope: Construct, props: SharedGatewayProps): SharedGateway {
-	const { namespaceRoutes = new Map(), defaultCompute, defaults, regionalEndpoint } = props;
+	const { namespaceRoutes = new Map(), defaultCompute, defaults, regionalEndpoint, binaryPayloads } = props;
 
 	// The default compute's function backs the catch-all resources. It is always a
 	// Lambda compute today, so apiHandler() is defined; guard with a clear error if
@@ -179,6 +184,12 @@ export function createSharedGateway(scope: Construct, props: SharedGatewayProps)
 		// have only one effective account setting. When access logging is on we
 		// point the stage at the shared account; when off, none is needed.
 		cloudWatchRole: false,
+		// Pass every payload through as binary: API Gateway base64-encodes request
+		// bodies for the Lambda (which decodes them back to the original bytes),
+		// and decodes a base64 `isBase64Encoded` response back to raw bytes. Only
+		// when a route needs it: the setting is API-wide, and the encoding lowers the
+		// largest request that fits in Lambda's 6 MB invoke payload to about 4.5 MB.
+		...(binaryPayloads ? { binaryMediaTypes: ['*/*'] } : {}),
 		deployOptions: {
 			cachingEnabled: false,
 			// Cap request rate on the stage from the stack-wide default so a runaway
