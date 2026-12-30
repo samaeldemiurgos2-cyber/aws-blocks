@@ -34,7 +34,7 @@ golden "$CLEAN" 01-ok Servers.kt "$SERVERS"
 golden "$CLEAN" 02-also-ok Servers.kt "$SERVERS"
 mkdir -p "$CLEAN/03-swift-only/swift"
 out="$(bash "$COMPILE" "$CLEAN" 2>&1)" || fail "Case 1: clean goldens should pass: $out"
-case "$out" in *"OK: 2 Kotlin fixture golden(s) compile with 0 errors"*) ;; *) fail "Case 1: unexpected output: $out" ;; esac
+case "$out" in *"OK: 2 Kotlin fixture golden(s) compile with 0 errors and dex at min API 23"*) ;; *) fail "Case 1: unexpected output: $out" ;; esac
 
 # --- Case 2: a warning (unused variable) is advisory, not a failure ---
 WARN="$WORK/warn"
@@ -67,6 +67,22 @@ public fun parse(text: String): Uuid = Uuid.parse(text)'
 if bash "$COMPILE" "$OPTIN" > /dev/null 2>&1; then
   fail "Case 4: Uuid without @OptIn(ExperimentalUuidApi::class) should fail"
 fi
+
+# --- Case 4b: a name kotlinc accepts but d8 rejects at minSdk 23 fails on the dex step ---
+# (`C#` compiles on the JVM; an Android app fails at d8: "Field name 'C#' cannot be represented in dex format").
+DEX="$WORK/dex"
+golden "$DEX" 01-ok Servers.kt "$SERVERS"
+golden "$DEX" 02-dex-hostile Lang.kt 'package com.example.app
+
+public enum class Lang {
+  `C#`,
+}'
+if out="$(bash "$COMPILE" "$DEX" 2>&1)"; then
+  fail "Case 4b: a name d8 rejects should fail the run: $out"
+fi
+case "$out" in *"compiler error"*) fail "Case 4b: kotlinc should accept \`C#\`: $out" ;; esac
+case "$out" in *"Field name 'C#' cannot be represented in dex format"*) ;; *) fail "Case 4b: d8's error not shown: $out" ;; esac
+case "$out" in *"FAIL: d8 rejected 1 of 2 Kotlin fixture golden(s) at min API 23: 02-dex-hostile"*) ;; *) fail "Case 4b: unexpected summary: $out" ;; esac
 
 # --- Case 5: no goldens is an error, not a vacuous pass ---
 mkdir -p "$WORK/empty"

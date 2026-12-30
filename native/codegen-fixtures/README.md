@@ -87,10 +87,11 @@ bash native/swift/scripts/compile-fixture-goldens.sh
 
 ## Kotlin Goldens Must Compile
 
-A separate check compiles every fixture's Kotlin golden against the in-repo runtime (JVM):
+A separate check compiles every fixture's Kotlin golden against the in-repo runtime (JVM), then dexes it for Android:
 
 - Each fixture is its own compilation unit (a source set of the `:fixture-goldens` Gradle module, since the goldens share a package and type names), with no opt-ins beyond what the golden declares.
-- It fails on any compiler error; warnings are advisory.
+- Each compiled golden then goes through `d8` at the runtime's `minSdk` (23), one run per fixture. kotlinc accepts names the dex format can't hold below API 30 (`C#`, `1 week`, `18+`), so a JVM compile alone would pass a golden that fails an Android app's build. Fixtures 37, 43 and 45 carry such names in OIDC provider ids, enum values and property names.
+- It fails on any compiler or d8 error; warnings are advisory.
 - It needs a JDK 17 as `JAVA_HOME`.
 - CI runs it in the `fixture-goldens` job of `.github/workflows/native-kotlin-analysis.yml`.
 

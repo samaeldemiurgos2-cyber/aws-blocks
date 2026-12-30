@@ -53,7 +53,11 @@ enum AuthApiGetClientProvider implements OidcProvider {
   google('google'),
   github('github'),
   mySso('my-sso'),
-  loginGov('login.gov');
+  loginGov('login.gov'),
+  acmeSso('acme:sso'),
+  c('c#'),
+  c$('c++'),
+  twoWords('two words');
 
   const AuthApiGetClientProvider(this.providerName);
 

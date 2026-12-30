@@ -76,7 +76,9 @@ jobs:
       - name: Test that the fixture regenerate always runs
         run: bash native/kotlin/scripts/regenerate-fixtures.test.sh
 
-      - name: Compile every fixture's Kotlin golden (fails on errors)
+      # Also dexes each compiled golden with d8 at the runtime's minSdk (23): kotlinc accepts
+      # names such as `C#` that d8 rejects, so a JVM compile alone can't catch them.
+      - name: Compile and dex every fixture's Kotlin golden (fails on errors)
         run: bash native/kotlin/scripts/compile-fixture-goldens.sh
 
       # Text comparison can't show that a serializer reads the wire format: these decode and

@@ -24,6 +24,10 @@ public class Auth(
       Github("github"),
       MySso("my-sso"),
       LoginGov("login.gov"),
+      AcmeSso("acme:sso"),
+      C("c#"),
+      C2("c++"),
+      TwoWords("two words"),
       ;
 
       public companion object {

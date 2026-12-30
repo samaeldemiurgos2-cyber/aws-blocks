@@ -32,6 +32,10 @@ public final nonisolated class Auth: Sendable {
             case github
             case mySso = "my-sso"
             case loginGov = "login.gov"
+            case acmeSso = "acme:sso"
+            case c_ = "c#"
+            case c__ = "c++"
+            case two_words = "two words"
         }
     }
 }

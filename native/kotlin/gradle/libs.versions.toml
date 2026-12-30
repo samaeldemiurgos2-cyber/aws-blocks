@@ -1,5 +1,7 @@
 [versions]
 agp = "9.2.1"
+# D8 (in the r8 artifact), run standalone by :fixture-goldens to dex the fixture goldens. Kept on agp's 9.2 line.
+r8 = "9.2.41"
 kotlin = "2.2.21"
 coreKtx = "1.19.1"
 junit = "4.13.2"
@@ -64,6 +66,7 @@ kotlinpoet = { module = "com.squareup:kotlinpoet", version.ref = "kotlinpoet" }
 kotest-runner-junit5 = { module = "io.kotest:kotest-runner-junit5", version.ref = "kotest" }
 kotest-assertions-core = { module = "io.kotest:kotest-assertions-core", version.ref = "kotest" }
 kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest" }
+r8 = { module = "com.android.tools:r8", version.ref = "r8" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -10,7 +10,7 @@ A Gradle plugin + runtime that generates type-safe Kotlin client code from OpenR
 - **plugin** — Gradle plugin wiring codegen into Android/KMP build variants
 - **runtime** — Kotlin Multiplatform library (Android, iOS, JVM, Desktop): HTTP client, WebSocket, file handles, OIDC auth
 
-Plus **fixture-goldens**, a check-only module (not published) that compiles every codegen fixture's Kotlin golden against the runtime, and runs round-trip tests that decode and encode real wire JSON through the goldens of the fixtures that have them (`fixture-goldens/round-trips/<fixture>/`, each compiled against that fixture's golden only).
+Plus **fixture-goldens**, a check-only module (not published) that compiles every codegen fixture's Kotlin golden against the runtime, dexes each compiled golden with d8 at the runtime's `minSdk` 23 (kotlinc accepts names such as `C#` that d8 rejects), and runs round-trip tests that decode and encode real wire JSON through the goldens of the fixtures that have them (`fixture-goldens/round-trips/<fixture>/`, each compiled against that fixture's golden only).
 
 ## Key File Paths
 
@@ -79,7 +79,8 @@ Plus **fixture-goldens**, a check-only module (not published) that compiles ever
 # Run plugin tests only
 ./gradlew :plugin:test
 
-# Compile every codegen fixture's Kotlin golden (../codegen-fixtures/*/kotlin/), one compilation per fixture
+# Compile every codegen fixture's Kotlin golden (../codegen-fixtures/*/kotlin/), one compilation per fixture,
+# then dex each with d8 at minSdk 23 (./gradlew :fixture-goldens:dexFixtureGoldens alone runs the dex step)
 bash scripts/compile-fixture-goldens.sh
 
 # Round-trip wire JSON through the goldens of fixtures with tests in fixture-goldens/round-trips/<fixture>/ (JVM)
@@ -165,7 +166,7 @@ If you find yourself needing to break one of these rules, something is wrong wit
 ### After changing the generator (`KotlinCodeGenerator`)
 
 1. Run `./gradlew :codegen:test`
-2. If the output changed: regenerate the goldens (`../codegen-fixtures/regenerate-all.sh`), then run `bash scripts/compile-fixture-goldens.sh` — the golden tests only compare text, this compiles them — and `./gradlew :fixture-goldens:roundTripFixtureGoldens`, which checks the compiled goldens read and write the wire format (CI runs both in the `fixture-goldens` job of `.github/workflows/native-kotlin-analysis.yml`)
+2. If the output changed: regenerate the goldens (`../codegen-fixtures/regenerate-all.sh`), then run `bash scripts/compile-fixture-goldens.sh` — the golden tests only compare text, this compiles them and dexes them with d8 at `minSdk` 23 — and `./gradlew :fixture-goldens:roundTripFixtureGoldens`, which checks the compiled goldens read and write the wire format (CI runs both in the `fixture-goldens` job of `.github/workflows/native-kotlin-analysis.yml`)
 3. Run `cd example/android && ./gradlew clean :app:assembleDebug` — clean build ensures no stale output
 4. Inspect generated files: `find example/android/app/build/generated/source/cdk/blocks/debug -name "*.kt"`
 5. Verify the example app still compiles and the generated API surface matches expectations

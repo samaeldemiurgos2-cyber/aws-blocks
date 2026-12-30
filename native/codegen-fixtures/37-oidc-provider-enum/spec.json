@@ -10,7 +10,7 @@
         "schema": {
           "x-blocks-transferable": "oidc/client",
           "x-blocks-type-args": [
-            { "type": "string", "enum": ["google", "github", "my-sso", "login.gov"] }
+            { "type": "string", "enum": ["google", "github", "my-sso", "login.gov", "acme:sso", "c#", "c++", "two words"] }
           ]
         }
       }

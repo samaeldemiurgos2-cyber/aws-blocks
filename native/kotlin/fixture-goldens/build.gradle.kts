@@ -13,8 +13,14 @@
 // No opt-ins or compiler flags are added: a golden must compile the way a customer's
 // generated client does. Warnings are advisory; only errors fail the build.
 //
-// Run through `scripts/compile-fixture-goldens.sh` (which summarizes per fixture), or
-// directly: `./gradlew :fixture-goldens:compileFixtureGoldens --continue`.
+// Compiling isn't enough for Android: kotlinc accepts names the dex format can't hold below
+// API 30 (an enum constant or class named `C#`, `1 week`, `18+`), and an app only finds out
+// when d8 rejects it (`Field name 'C#' cannot be represented in dex format`). So each fixture's
+// compiled classes are also run through d8 at the runtime's minSdk (23), one d8 run per
+// fixture: `./gradlew :fixture-goldens:dexFixtureGoldens --continue`.
+//
+// Run through `scripts/compile-fixture-goldens.sh` (which compiles and dexes, and summarizes
+// per fixture), or directly: `./gradlew :fixture-goldens:compileFixtureGoldens --continue`.
 // `-PfixtureGoldensDir=<dir>` points it at another fixtures directory (used by the
 // script's test). settings.gradle.kts includes this module only when that directory
 // exists, so a checkout without the fixtures still builds and publishes the SDK.
@@ -56,6 +62,49 @@ val compileTasks = fixtures.map { (name, fixtureDir) ->
     }
     dependencies.add(sourceSet.implementationConfigurationName, project(":runtime"))
     sourceSet.getCompileTaskName("kotlin")
+}
+
+// d8 runs standalone, from the r8 artifact (no Android SDK needed), with the JDK as its library.
+// `dexer/` holds the small program that runs it once per fixture, all in one JVM.
+val dexer: SourceSet = sourceSets.create("dexer") {
+    java.setSrcDirs(emptyList<File>())
+    kotlin.setSrcDirs(listOf(file("dexer")))
+    resources.setSrcDirs(emptyList<File>())
+}
+dependencies.add(dexer.implementationConfigurationName, libs.r8)
+
+// The runtime's Android `minSdk` (runtime/build.gradle.kts): the oldest API a customer's app
+// dexes its generated client for.
+val dexMinApi = 23
+
+tasks.register<JavaExec>("dexFixtureGoldens") {
+    description = "Dexes every codegen fixture's compiled Kotlin golden with d8 at the runtime's minSdk, one run per fixture"
+    group = "verification"
+    // Locals, so the task captures no script object (configuration cache).
+    val minApi = dexMinApi
+    val libJdk = providers.systemProperty("java.home").get()
+    val outputDir = layout.buildDirectory.dir("dex")
+    val goldens = fixtures.map { (name, dir) -> dir.name to sourceSets.getByName(name).output.classesDirs }
+    // Every fixture has the same dependencies: the runtime.
+    val goldenClasspath = files(fixtures.take(1).map { (name, _) -> sourceSets.getByName(name).compileClasspath })
+    goldens.forEach { (_, classes) -> inputs.files(classes) }
+    inputs.files(goldenClasspath).withPropertyName("goldenClasspath")
+    outputs.dir(outputDir).withPropertyName("dex")
+    classpath = dexer.runtimeClasspath
+    mainClass.set("DexFixtureGoldensKt")
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf("$minApi", libJdk, outputDir.get().asFile.path, goldenClasspath.filter { it.exists() }.asPath) +
+                goldens.flatMap { (fixture, classes) -> classes.filter { it.exists() }.map { "$fixture=${it.path}" } }
+        },
+    )
+    doFirst {
+        outputDir.get().asFile.apply { deleteRecursively(); mkdirs() }
+    }
+    val count = fixtures.size
+    doLast {
+        println("Dexed $count Kotlin fixture golden(s) at min API $minApi")
+    }
 }
 
 tasks.register("compileFixtureGoldens") {
