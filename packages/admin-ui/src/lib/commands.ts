@@ -29,13 +29,3 @@
 export function deployCommandFor(stage: string): string {
 	return stage === 'production' ? 'npm run deploy' : 'npm run sandbox';
 }
-
-/**
- * How the dashboard is started, phrased as an example rather than a fact.
- *
- * `npm run dashboard` exists only in the `default` template, so asserting it
- * would be wrong in most projects. What is always true is the requirement it
- * serves: the dashboard has to be launched by its own CLI, because that is what
- * mints the per-process session token the browser needs.
- */
-export const START_DASHBOARD_HINT = 'start it from your project (e.g. npm run dashboard)';

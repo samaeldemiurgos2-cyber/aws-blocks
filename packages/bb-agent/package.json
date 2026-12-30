@@ -77,7 +77,6 @@
   },
   "devDependencies": {
     "@aws-cdk-blocks/bb-lambda-compute": "^1.0.0",
-    "@aws-sdk/client-bedrock-runtime": "^3.1185.0",
     "@types/node": "^20.19.43",
     "typescript": "^5.9.3"
   },

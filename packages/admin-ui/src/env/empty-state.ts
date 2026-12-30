@@ -348,8 +348,7 @@ export function guidedEmpty(
 				// ONE of the eight project templates, so offering it to copy would
 				// hand most readers a `command not found` on top of the problem they
 				// arrived with. That is the exact mistake `commands.ts` was written
-				// to stop, and it is why `START_DASHBOARD_HINT` is phrased as an
-				// example rather than a fact.
+				// to stop.
 				noActionReason:
 					'The command differs from project to project, so there is nothing safe to copy here. It is whichever script starts your dashboard.',
 				detail: screen.detail,
