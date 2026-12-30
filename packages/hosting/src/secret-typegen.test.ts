@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
 	DEFAULT_TYPEGEN_MODULES,
 	generateHostingValuesDts,
@@ -341,6 +343,50 @@ void describe('generateHostingValuesDts()', () => {
 		await runTypegenCli(['--cwd', cwd], { log: () => {}, error: () => {} });
 		const code2 = await runTypegenCli(['--check', '--cwd', cwd], { log: () => {}, error: () => {} });
 		assert.equal(code2, 0);
+	});
+});
+
+void describe('hosting-typegen without a usable typescript', () => {
+	/** Runs the bin on an app that declares a key, with `import('typescript')` resolved to `typescriptUrl`. */
+	async function runBin(typescriptUrl: string, ...args: string[]) {
+		const cwd = await fixture({
+			'cdk-blocks/index.cdk.ts': `import { secret } from '@aws-cdk-blocks/hosting'; secret('K');`,
+		});
+		const hook = `import { registerHooks } from 'node:module';
+registerHooks({ resolve: (specifier, context, next) =>
+	specifier === 'typescript' ? { url: ${JSON.stringify(typescriptUrl)}, shortCircuit: true } : next(specifier, context) });`;
+		const bin = fileURLToPath(new URL('./typegen-cli-bin.js', import.meta.url));
+		const run = spawnSync(
+			process.execPath,
+			['--import', `data:text/javascript,${encodeURIComponent(hook)}`, bin, '--cwd', cwd, ...args],
+			{ encoding: 'utf-8' },
+		);
+		await assert.rejects(readFile(join(cwd, '.cdk-blocks', 'hosting-values.d.ts')), { code: 'ENOENT' });
+		return run;
+	}
+
+	// All that the `typescript` entry of TypeScript 7 exports.
+	const typescript7 = `data:text/javascript,${encodeURIComponent(
+		`export const version = '7.1.2'; export const versionMajorMinor = '7.1'; export default { version, versionMajorMinor };`,
+	)}`;
+
+	void it('skips a plain run on TypeScript 7 and says how to add the API', async () => {
+		const run = await runBin(typescript7);
+		assert.strictEqual(run.status, 0, run.stderr);
+		assert.match(run.stderr, /can't use typescript 7\.1\.2/);
+		assert.match(run.stderr, /typescript@npm:@typescript\/typescript6@\^6/);
+	});
+
+	void it('fails --check on TypeScript 7, because nothing was verified', async () => {
+		const run = await runBin(typescript7, '--check');
+		assert.strictEqual(run.status, 1);
+		assert.match(run.stderr, /can't use typescript 7\.1\.2/);
+	});
+
+	void it('skips a plain run when typescript is missing, and suggests a version typegen can use', async () => {
+		const run = await runBin('file:///missing/typescript.js');
+		assert.strictEqual(run.status, 0, run.stderr);
+		assert.match(run.stderr, /npm i -D typescript@6/);
 	});
 });
 

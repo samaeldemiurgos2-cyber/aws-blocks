@@ -2046,6 +2046,16 @@ The file is safe to delete (the keys fall back to `string`) and safe to
 skipped. A synth-only `domain` / `connectionArn` key may appear in
 autocomplete even though it is not readable at runtime.
 
+Typegen reads your source with the compiler API of TypeScript 5.3 or later, or
+of TypeScript 6. TypeScript 7 replaced that API, so with it `hosting-typegen`
+warns, writes nothing and exits 0, and `hosting-typegen --check` exits 1. To
+keep TypeScript 7 for `tsc` and add the TypeScript 6 API for typegen, install
+both:
+
+```bash
+npm i -D @typescript/native@npm:typescript@^7 typescript@npm:@typescript/typescript6@^6
+```
+
 ### Typed, parsed values with a schema
 
 Pass a Standard Schema (Zod, Valibot, ArkType) to get a typed, JSON-parsed

@@ -164,16 +164,30 @@ function buildMarkerBindings(
 	return { named, namespaces };
 }
 
+/** The app has no `typescript` package with the compiler API that typegen calls. */
+class TypeScriptUnavailableError extends Error {}
+
 /** Dynamically import the app's TypeScript compiler (present in every TS app). */
-async function loadTypeScript(): Promise<typeof import('typescript')> {
+async function loadTypeScript(): Promise<typeof TS> {
+	let ts: typeof TS;
 	try {
-		return await import('typescript');
+		ts = await import('typescript');
 	} catch {
-		throw new Error(
+		throw new TypeScriptUnavailableError(
 			'[hosting] typegen requires the "typescript" package to parse your source. ' +
-				'Install it as a dev dependency (`npm i -D typescript`) and re-run.',
+				'Install it as a dev dependency (`npm i -D typescript@6`) and re-run.',
 		);
 	}
+	// TypeScript 7 exports only its version here; its API is a different one, under `typescript/sync`.
+	if (!ts.createSourceFile) {
+		throw new TypeScriptUnavailableError(
+			`[hosting] typegen can't use typescript ${ts.version}: it needs the compiler API of TypeScript 5 or 6. ` +
+				'To add that API and keep TypeScript 7 for `tsc`, run ' +
+				'`npm i -D @typescript/native@npm:typescript@^7 typescript@npm:@typescript/typescript6@^6`. ' +
+				'Typegen is optional: without it, `getSecret` and `getConfig` accept any key.',
+		);
+	}
+	return ts;
 }
 
 /** Resolve a call's callee to a marker kind via its import binding (not its text). */
@@ -682,7 +696,10 @@ export interface TypegenCliDeps {
  * if stale — for CI), `--out <path>`, `--include <glob>` (repeatable), `--module <spec>`,
  * `--cwd <dir>`.
  *
- * @returns The process exit code (0 = success / up-to-date; 1 = stale under `--check`).
+ * Without a usable `typescript`, a plain run warns, writes nothing and returns 0, so that a
+ * `predev` hook does not block the dev server. `--check` returns 1: it verified nothing.
+ *
+ * @returns The process exit code (0 = success / up-to-date / skipped; 1 = stale or not verified under `--check`).
  * @internal
  */
 export async function runTypegenCli(argv: string[], deps: TypegenCliDeps = {}): Promise<number> {
@@ -740,7 +757,14 @@ export async function runTypegenCli(argv: string[], deps: TypegenCliDeps = {}): 
 		});
 	}
 
-	const result = await generateHostingValuesDts({ ...genOptions, write: !check });
+	let result: TypegenResult;
+	try {
+		result = await generateHostingValuesDts({ ...genOptions, write: !check });
+	} catch (e) {
+		if (check || !(e instanceof TypeScriptUnavailableError)) throw e;
+		err(`${e.message} Skipped: nothing was written.`);
+		return 0;
+	}
 
 	const rel = (p: string) => relative(cwd ?? process.cwd(), p) || p;
 	for (const site of result.dynamicCallSites) {
