@@ -253,7 +253,6 @@ export { loadRemoteImage };
     // bundle at build time — it's never exported from astro.ts, so there's no
     // symbol to import. Evaluating its body via `new Function` is the only way
     // to exercise the actual injected code path without a full Astro build.
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const fn = new Function(harness.replace('.headers.get("location")', '.headers.get("location")'));
     const { okStatus, badStatus } = (await fn()) as { okStatus: number; badStatus: number };
     assert.equal(okStatus, 200, 'allowed redirect (picsum→fastly) is followed to the 200');

@@ -110,8 +110,8 @@ type NitroBuildInfo = {
      * Nitro WebSocket runtime. Lambda Function URLs and API Gateway
      * HTTP/REST cannot complete the WS upgrade (no persistent socket;
      * Nitro itself only lists Node/Bun/Deno/Cloudflare as WS-capable
-     * targets, not AWS Lambda) — we throw at adapter time rather than ship
-     * a runtime that silently 200s instead of 101s.
+     * targets, not AWS Lambda) — we warn at adapter time, since the
+     * runtime silently 200s instead of 101s.
      *
      * The flag was renamed across Nitro majors: Nitro 2.x used
      * `experimental.websocket`; Nitro 3 / the `nitro` package uses
@@ -122,7 +122,7 @@ type NitroBuildInfo = {
     /**
      * Cron-like tasks. Vercel/Cloudflare wire these to platform schedulers;
      * the managed hosting service has no EventBridge wiring today, so they would
-     * silently never fire. Throw at adapter time.
+     * silently never fire. We warn at adapter time.
      */
     scheduledTasks?: Record<string, string[]> | string[];
   };
@@ -1964,12 +1964,9 @@ const buildHeaders = (
     //    middleware applies; `cors: false` is a no-op (default behavior).
     if (rule.cors === true) {
       const corsHeaders = recordFor(source);
-      // eslint-disable-next-line @typescript-eslint/naming-convention
       corsHeaders['Access-Control-Allow-Origin'] = '*';
-      // eslint-disable-next-line @typescript-eslint/naming-convention
       corsHeaders['Access-Control-Allow-Methods'] =
         'GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD';
-      // eslint-disable-next-line @typescript-eslint/naming-convention
       corsHeaders['Access-Control-Allow-Headers'] =
         'Content-Type, Authorization';
     }
@@ -1990,7 +1987,6 @@ const buildHeaders = (
       const value = isSwr
         ? `public, s-maxage=${maxAge}, stale-while-revalidate=${SWR_STALE_WINDOW_SECONDS}`
         : `public, max-age=${maxAge}, s-maxage=${maxAge}`;
-      // eslint-disable-next-line @typescript-eslint/naming-convention
       cacheHeaders['Cache-Control'] = value;
     }
     // 3. User-declared `headers: { ... }` wins over the auto-emit

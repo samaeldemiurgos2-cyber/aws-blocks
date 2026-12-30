@@ -342,10 +342,8 @@ export class MonitoringConstruct extends Construct {
       // Rate-based error alarm: errors / invocations * 100 >= threshold%.
       // A math expression keeps the alarm meaningful across traffic
       // levels — `5 absolute errors` is background noise at 10K RPM and a
-      // full outage at 2 RPM. `fillMetric: 0` on invocations avoids a
-      // divide-by-missing when there's no traffic in the window (the
-      // expression then yields 0, below threshold, so a quiet period
-      // doesn't false-alarm).
+      // full outage at 2 RPM. With no invocations there is no datapoint, and
+      // `treatMissingData: NOT_BREACHING` keeps a quiet window from alarming.
       const errorRatePercent = props.ssrErrorRatePercent ?? 1;
       const errorRate = new MathExpression({
         expression: '(errors / invocations) * 100',

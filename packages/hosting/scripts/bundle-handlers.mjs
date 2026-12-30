@@ -102,5 +102,4 @@ writeFileSync(
   ),
 );
 
-// eslint-disable-next-line no-console
 console.log(`✓ bundled ${handlers.length} hosting handler(s) for Lambda`);

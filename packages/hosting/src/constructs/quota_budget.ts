@@ -20,24 +20,12 @@
  * payload, CloudFormation's 500 resources) are deliberately NOT modelled here —
  * a number a customer can never raise is a guard, not a knob, and exposing it
  * as configurable would only relocate the failure and mislead the operator.
- *
- * History: the KVS single-behavior migration eliminated the per-route
- * cache-behavior and per-pattern response-headers-policy caps (route tables +
- * header rules are now KVS DATA, not CloudFront resources), so those quotas no
- * longer need running-total accounting. An earlier version carried a
- * consume/used/remaining/assertWithinLimits ledger for that; it was never on
- * the live enforcement path after the migration and has been removed. Today the
- * only consumer is the override-aware {@link QuotaBudget.limit} lookup (the
- * Lambda@Edge function-count and cache-behavior caps in `cdn_construct.ts`,
- * which compare against a known up-front count). Reintroduce a ledger only if a
- * future quota again needs incremental, multi-consumer accounting.
  */
 
 /** A tracked, adjustable quota. */
 export type QuotaKind =
   | 'cacheBehaviors'
   | 'edgeFunctions'
-  | 'headerPolicies'
   | 'cacheKeyCookies'
   | 'cacheKeyHeaders';
 
@@ -69,12 +57,8 @@ export type QuotaOverrides = {
    */
   edgeFunctions?: number;
   /**
-   * Max CloudFront response headers policies per account. AWS Service Quota
-   * "Response headers policies per AWS account", default 20 (raisable to 200).
-   * Note this is an ACCOUNT-wide quota shared by
-   * every distribution in the account — the budget here only bounds the
-   * policies THIS distribution creates, so leave headroom for others.
-   * @default 20
+   * Accepted, but has no effect: header rules are stored in the
+   * KeyValueStore and create no response headers policies.
    */
   headerPolicies?: number;
   /**
@@ -113,7 +97,6 @@ export const AWS_DEFAULT_QUOTAS: Record<QuotaKind, number> = {
   // behavior as a consumer, so the override value maps 1:1 to the AWS quota.
   cacheBehaviors: 25,
   edgeFunctions: 25,
-  headerPolicies: 20,
   cacheKeyCookies: 10,
   cacheKeyHeaders: 10,
 };
@@ -141,8 +124,6 @@ export class QuotaBudget {
         overrides?.cacheBehaviors ?? AWS_DEFAULT_QUOTAS.cacheBehaviors,
       edgeFunctions:
         overrides?.edgeFunctions ?? AWS_DEFAULT_QUOTAS.edgeFunctions,
-      headerPolicies:
-        overrides?.headerPolicies ?? AWS_DEFAULT_QUOTAS.headerPolicies,
       cacheKeyCookies:
         overrides?.cacheKeyCookies ?? AWS_DEFAULT_QUOTAS.cacheKeyCookies,
       cacheKeyHeaders:

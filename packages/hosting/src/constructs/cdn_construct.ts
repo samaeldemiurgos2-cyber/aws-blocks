@@ -137,10 +137,8 @@ export type CdnConstructProps = {
   /** CloudFront ResponseHeadersPolicy for security headers. */
   securityHeadersPolicy: IResponseHeadersPolicy;
   /**
-   * Optional Content-Security-Policy value used when building per-pattern
-   * ResponseHeadersPolicies for `manifest.headers[]`. Should match the
-   * value used to build `securityHeadersPolicy`. If omitted, the
-   * built-in default CSP is used.
+   * Not read. The CSP comes from `securityHeadersPolicy`.
+   * @deprecated Has no effect. Set the CSP on `securityHeadersPolicy`.
    */
   contentSecurityPolicy?: string;
   /** Map of compute name → Function URL for per-origin routing. */
@@ -404,12 +402,8 @@ export class CdnConstruct extends Construct {
     assertCacheGuardIgnoredCookies(props.cacheKeyCookies, props.cacheGuardIgnoredCookies);
 
     // ---- Lambda@Edge function-count validation ----
-    // The KVS single-behavior model removed the per-route cache-behavior and
-    // response-headers-policy caps that used to need running-total accounting,
-    // so the ONLY adjustable quota this construct still enforces is the
-    // Lambda@Edge function count. We read its (possibly overridden) limit and
-    // check eagerly — the count is known up front. `QuotaBudget` is used purely
-    // for the override-aware `limit()` lookup here.
+    // The route count is known up front, so check it eagerly against the
+    // (possibly overridden) limit.
     const budget = new QuotaBudget(props.quotas);
     const edgeRouteCount = props.routeEdgeFunctions?.size ?? 0;
     const edgeLimit = budget.limit('edgeFunctions');
@@ -437,10 +431,10 @@ export class CdnConstruct extends Construct {
     const skewMaxAge = props.skewProtection?.maxAge ?? 86400;
     const skewHostPrefix = skewEnabled && props.skewProtection?.hostPrefix === true;
     // Redirects (basePath-prefixed) are written into the KVS route table by
-    // buildKvsEntries(); the edge router evaluates them per request. No CF
+    // renderKvsEntries(); the edge router evaluates them per request. No CF
     // Function redirect table or 100-entry cap anymore.
 
-    // ---- Build ID rewrite function ----
+    // ---- Default 404 page ----
     // Multi-page static site (not SPA) that emitted no 404.html of its
     // own AND whose user supplied no custom notFound page → fill the gap
     // with a built-in default 404 so missing paths render a branded page
@@ -467,9 +461,8 @@ export class CdnConstruct extends Construct {
     // ---- Origins ----
     // Every origin gets a STABLE origin id so the KVS edge router can target
     // it with cf.selectRequestOriginById(). The S3 origin backs the single
-    // default behavior; the server + image origins are attached to the
-    // distribution via an L1 override (CloudFront allows origins that no
-    // behavior references — they're reachable only via the router).
+    // default behavior; never-routed sentinel behaviors (below) bind the
+    // server + image origins to the distribution.
     const s3Origin = S3BucketOrigin.withOriginAccessControl(bucket, {
       originId: ORIGIN_ID.s3,
     });
@@ -1091,7 +1084,7 @@ export class CdnConstruct extends Construct {
     // Origins reachable from the router (by stable origin id):
     //   - ORIGIN_ID.s3      → static assets (the default behavior's origin)
     //   - ORIGIN_ID.server  → SSR Lambda via REST API GW (if compute)
-    //   - ORIGIN_ID.image   → image-opt Lambda Function URL (if present)
+    //   - ORIGIN_ID.image   → image-opt Lambda via Function URL or REST API GW (if present)
     // The server/image origins are bound to the distribution via sentinel
     // behaviors on never-routed patterns (so CDK materializes them + their OAC
     // correctly); the router, not those behaviors, is what actually directs

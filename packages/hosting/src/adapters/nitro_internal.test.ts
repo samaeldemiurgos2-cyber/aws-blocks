@@ -24,8 +24,7 @@ import { getProjectPackageInfo } from './shared/package_info.js';
  * cross-OS production bugs. Targets:
  *   - `resolveNitroBundlePath` (chunks/nitro/ vs chunks/_/ vs other)
  *   - `patchNitroHandlerForApiGateway` (handler may live in any .mjs)
- *   - `extractJsonObjectAfter` (brace counter must survive strings,
- *     regex literals, escapes, template literals)
+ *   - `extractJsonObjectAfter` (brace counter must survive strings and escapes)
  */
 
 const writeFile = (file: string, contents: string): void => {

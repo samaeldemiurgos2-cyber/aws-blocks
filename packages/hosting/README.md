@@ -2165,7 +2165,7 @@ synth. `error.name` and `error.code` hold the name in the table, and
 | `InvalidCertificateRegionError` | The CloudFront door's `certificate` is not in us-east-1. |
 | `InvalidFrontDoorOptionError` | A door option is unknown for the kind or has the wrong type. |
 | `InvalidFrontDoorSettingError` | A `features` setting has an unknown key, an unknown `geoRestriction.type`, or a `serverOrigin.verifySecretRotation` that is not a non-negative integer. |
-| `InvalidSkewProtectionMaxAgeError` | `skewProtection.maxAge` is outside 0 to 2592000 seconds (30 days), or exceeds `storage.buildRetentionDays`. |
+| `InvalidSkewProtectionMaxAgeError` | `skewProtection.maxAge` exceeds `storage.buildRetentionDays`. |
 | `InvalidWebFunctionOptionError` | `maxConcurrencyPerEnvironment` is not an integer in 1–128, `maxEnvironments` is not an integer in 2–10000, or `rateLimit` is not 0, 100–1000 in steps of 100, or 2000–10000 in steps of 1000. |
 | `LoggingV2RegionError` | `logging.version: 'v2'` in a stack outside us-east-1. |
 | `MiddlewareNeedsCloudFrontDoorError` | The app's Next.js middleware is built as a separate Lambda@Edge function (`middleware: { external: true }` in a hand-written `open-next.config.ts`) and the door is not CloudFront. Middleware bundled into the server function (the default) works behind every door. |

@@ -499,8 +499,8 @@ export interface HostingProps {
    *     rules, assetPrefix, and the error-page behavior.
    *   - `edgeFunctions` — Lambda@Edge associations per distribution
    *     (default 25). Consumed by `runtime: 'edge'` routes.
-   *   - `headerPolicies` — "Response headers policies per AWS account"
-   *     (default 20, account-wide).
+   *   - `headerPolicies` — accepted, but has no effect: header rules are
+   *     stored in the KeyValueStore and create no response headers policies.
    *
    * Omitted fields use the AWS default. Set a field ONLY to match a quota
    * increase AWS has actually granted — synth cannot verify your real quota,

@@ -4,27 +4,11 @@
 /**
  * Pure allowlist matchers for the IPX image-optimization Lambda.
  *
- * Lifted out of `ipx_lambda_template.ts` so they can be unit-tested in
- * isolation — without spinning up an IPX server or constructing a
- * Lambda Function URL event. The template embeds the **stringified
- * source** of these functions (see `IPX_LAMBDA_HANDLER_SOURCE` for the
- * concatenation point), so the runtime behavior is byte-for-byte the
- * same as what the Lambda executes.
- *
- * Why pull them out: the bug Josh flagged on PR #3220 (`startsWith`
- * matching `/images-secret/anything` for an `/images` allowlist) was a
- * one-line fix in a 90-line block of security-critical URL-parsing
- * code with zero tests. Tests that go through the deployed Lambda
- * are slow and require AWS; tests that go through the template
- * string require eval/vm. Direct exports trade a small amount of
- * duplication (the template still inlines the source for the runtime)
- * for a fast, readable test surface that catches edge cases like
- * userinfo-spoofed hostnames, path-segment boundaries, and
- * protocol-relative URLs at build time.
- *
- * Anything in this file MUST be self-contained — no imports beyond
- * built-ins — because the template embeds it verbatim into a Lambda
- * bundle that runs without a bundler.
+ * Kept outside `ipx_lambda_template.ts` so they can be unit-tested without an
+ * IPX server or a deploy. The template embeds only `looksLikeSvg` verbatim, into
+ * a Lambda bundle that runs without a bundler, so that function MUST stay
+ * self-contained: no imports beyond built-ins. The template has hand-written
+ * copies of the other matchers, which must be kept in step with this file.
  */
 
 /**

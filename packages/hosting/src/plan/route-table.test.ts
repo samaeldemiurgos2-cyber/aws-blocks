@@ -21,7 +21,7 @@ describe('buildRouteTable — classification', () => {
       { pattern: '/api/echo', target: 'server' },
       { pattern: '/_next/image', target: 'image-optimization' },
     ]);
-    const entries = buildRouteTable({ manifest, hasServer: true, hasImage: true });
+    const entries = buildRouteTable({ manifest, hasImage: true });
     const byPattern = Object.fromEntries(entries.map((e) => [e.pattern, e.kind]));
     assert.equal(byPattern['/assets/*'], 'static');
     assert.equal(byPattern['/api/echo'], 'server');
@@ -31,7 +31,6 @@ describe('buildRouteTable — classification', () => {
   it('treats `s3` target as static', () => {
     const entries = buildRouteTable({
       manifest: manifestWith([{ pattern: '/f.txt', target: 's3' }]),
-      hasServer: false,
       hasImage: false,
     });
     assert.equal(entries[0]?.kind, 'static');
@@ -43,7 +42,6 @@ describe('buildRouteTable — classification', () => {
         { pattern: '/*', target: 'server' },
         { pattern: '/a', target: 'static' },
       ]),
-      hasServer: true,
       hasImage: false,
     });
     assert.deepEqual(
@@ -58,7 +56,6 @@ describe('buildRouteTable — classification', () => {
         { pattern: '/edge', target: 'edge1' },
         { pattern: '/a', target: 'static' },
       ]),
-      hasServer: true,
       hasImage: false,
       edgeTargets: new Set(['edge1']),
     });
@@ -71,7 +68,6 @@ describe('buildRouteTable — classification', () => {
   it('classifies a Nuxt IPX prefix route as image via imagePrefix', () => {
     const entries = buildRouteTable({
       manifest: manifestWith([{ pattern: '/_ipx/*', target: 'static' }]),
-      hasServer: true,
       hasImage: true,
       imagePrefix: '/_ipx',
     });
@@ -81,7 +77,6 @@ describe('buildRouteTable — classification', () => {
   it('does not classify as image when no image origin exists', () => {
     const entries = buildRouteTable({
       manifest: manifestWith([{ pattern: '/_next/image', target: 'image-optimization' }]),
-      hasServer: true,
       hasImage: false,
     });
     assert.equal(entries[0]?.kind, 'server'); // not static (target isn't static/s3), falls to compute
@@ -95,7 +90,7 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
       { pattern: '/blog/b', target: 'static' },
       { pattern: '/blog/c', target: 'static' },
     ];
-    const entries = buildRouteTable({ manifest: manifestWith(routes), hasServer: false, hasImage: false });
+    const entries = buildRouteTable({ manifest: manifestWith(routes), hasImage: false });
     assert.deepEqual(entries, [{ pattern: '/blog/*', kind: 'static' }]);
   });
 
@@ -106,7 +101,6 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
     ];
     const entries = buildRouteTable({
       manifest: manifestWith(routes, { basePath: '/app' }),
-      hasServer: true,
       hasImage: false,
       basePath: '/app',
     });
@@ -122,7 +116,7 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
       { pattern: '/blog/b', target: 'static' },
       { pattern: '/blog/x/admin', target: 'server' },
     ];
-    const entries = buildRouteTable({ manifest: manifestWith(routes), hasServer: true, hasImage: false });
+    const entries = buildRouteTable({ manifest: manifestWith(routes), hasImage: false });
     // /blog/x/admin (3 literal segs) must sort before the coalesced /blog/* (1 seg).
     assert.equal(entries[0]?.pattern, '/blog/x/admin');
   });
@@ -139,7 +133,7 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
       { pattern: '/BUILD_ID', target: 's3' },
       { pattern: '/_next/*', target: 's3' },
     ];
-    const entries = buildRouteTable({ manifest: manifestWith(routes), hasServer: true, hasImage: false });
+    const entries = buildRouteTable({ manifest: manifestWith(routes), hasImage: false });
     assert.deepEqual(
       entries.filter((e) => e.pattern === '/_next/*'),
       [{ pattern: '/_next/*', kind: 'static' }],
@@ -164,7 +158,7 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
       ]),
       { pattern: '/*', target: 'default' },
     ];
-    const entries = buildRouteTable({ manifest: manifestWith(routes), hasServer: true, hasImage: false, isrActive: true });
+    const entries = buildRouteTable({ manifest: manifestWith(routes), hasImage: false, isrActive: true });
     assert.ok(entries.length <= 4, `expected a bounded table, got ${entries.length} rows`);
     assert.ok(entries.some((e) => e.pattern === '/blog/*'));
   });
@@ -181,7 +175,7 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
       { pattern: '/*', target: 'default' },
     ];
     const manifest = manifestWith(routes, { cache: { computeResource: 'default', driver: 'nitro-s3' } });
-    const entries = buildRouteTable({ manifest, hasServer: true, hasImage: false, isrActive: true });
+    const entries = buildRouteTable({ manifest, hasImage: false, isrActive: true });
     assert.deepEqual(
       entries.filter((e) => e.pattern.startsWith('/blog')),
       [
@@ -201,7 +195,7 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
       { pattern: '/*', target: 'default' },
     ];
     const manifest = manifestWith(routes, { cache: { computeResource: 'default', driver: 'nitro-s3' } });
-    const entries = buildRouteTable({ manifest, hasServer: true, hasImage: false, isrActive: true });
+    const entries = buildRouteTable({ manifest, hasImage: false, isrActive: true });
     assert.deepEqual(
       entries.filter((e) => e.pattern === '/blog/featured/*'),
       [{ pattern: '/blog/featured/*', kind: 'static' }],
@@ -215,7 +209,7 @@ describe('buildRouteTable — coalescing, basePath, ordering', () => {
       { pattern: '/blog/featured/*', target: 'static' },
       { pattern: '/*', target: 'default' },
     ];
-    const entries = buildRouteTable({ manifest: manifestWith(routes), hasServer: true, hasImage: false });
+    const entries = buildRouteTable({ manifest: manifestWith(routes), hasImage: false });
     assert.deepEqual(
       entries.filter((e) => e.pattern === '/blog/*'),
       [{ pattern: '/blog/*', kind: 'static' }],

@@ -1534,11 +1534,9 @@ void describe('HostingConstruct — Multi-compute', () => {
     // OAC still grants InvokeFunctionUrl for the non-SSR compute.
     const permissions = template.findResources('AWS::Lambda::Permission');
     const invokeUrlPermissions = Object.values(permissions).filter(
-      /* eslint-disable @typescript-eslint/naming-convention */
       (p: Record<string, unknown>) =>
         (p as { Properties?: { Action?: string } }).Properties?.Action ===
         'lambda:InvokeFunctionUrl',
-      /* eslint-enable @typescript-eslint/naming-convention */
     );
     assert.ok(
       invokeUrlPermissions.length >= 1,
@@ -2608,8 +2606,6 @@ void describe('HostingConstruct — KMS Key Policy', () => {
     void it('uses provided ARN on the distribution WebACLId', () => {
       const staticDir = createStaticDir();
       const stack = createStack();
-      // prettier-ignore
-      // eslint-disable-next-line spellcheck/spell-checker
       const testArn = 'arn:aws:wafv2:us-east-1:123456789012:global/webacl/my-waf/abc123';
 
       new HostingConstruct(stack, 'Hosting', {
@@ -2628,8 +2624,6 @@ void describe('HostingConstruct — KMS Key Policy', () => {
     void it('does NOT create WAF construct when webAclArn is provided', () => {
       const staticDir = createStaticDir();
       const stack = createStack();
-      // prettier-ignore
-      // eslint-disable-next-line spellcheck/spell-checker
       const testArn = 'arn:aws:wafv2:us-east-1:123456789012:global/webacl/my-waf/abc123';
 
       new HostingConstruct(stack, 'Hosting', {

@@ -16,7 +16,7 @@ import { keepProviderLogGroupsOwned } from './owned_log_group.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // The handler is PRE-BUNDLED at build time (scripts/bundle-handlers.mjs →
-// `kv_keys_handler.bundle.mjs`, with the kvs SDK + signature-v4a inlined into a
+// `kv_keys_handler_bundle.mjs`, with the kvs SDK + signature-v4a inlined into a
 // single self-contained file). We ship that asset and use a plain
 // `Code.fromAsset` instead of `NodejsFunction`.
 //

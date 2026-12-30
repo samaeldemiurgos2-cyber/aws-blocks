@@ -115,7 +115,6 @@ describe('ApiGatewayConstruct — Next.js routes with no image function', () => 
         { pattern: '/_next/*', target: 's3' },
       ],
     },
-    hasServer: true,
     hasImage: false,
   });
   const plan: HostingPlan = {

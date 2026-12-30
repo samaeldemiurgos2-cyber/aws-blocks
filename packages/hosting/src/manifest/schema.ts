@@ -184,12 +184,9 @@ export const deployManifestSchema = z
         'assetPrefix must start with / and contain only letters, digits, dashes, underscores, and slashes',
       )
       .optional(),
-    // eslint-disable-next-line @typescript-eslint/naming-convention
     errorPages: z
       .object({
-        // eslint-disable-next-line @typescript-eslint/naming-convention
         404: z.string().optional(),
-        // eslint-disable-next-line @typescript-eslint/naming-convention
         500: z.string().optional(),
       })
       .partial()

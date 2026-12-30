@@ -881,7 +881,6 @@ const buildManifest = (input: {
       port: SVELTEKIT_SERVER_PORT,
       placement: 'regional',
       runtime: FRAMEWORK_COMPUTE_RUNTIME,
-      /* eslint-disable @typescript-eslint/naming-convention */
       environment: {
         // Behind CloudFront the SSR server must reconstruct the public origin
         // from proxy headers so redirects / form-action URLs / cookies point
@@ -901,7 +900,6 @@ const buildManifest = (input: {
         // adapter-node's default is 512 KB, which silently 413s file uploads.
         BODY_SIZE_LIMIT: String(bodySizeLimit),
       },
-      /* eslint-enable @typescript-eslint/naming-convention */
     },
   };
 

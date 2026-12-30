@@ -1,11 +1,8 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, it } from 'node:test';
+import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import * as fs from 'fs';
-import * as path from 'path';
-import * as os from 'os';
 import { createHash } from 'node:crypto';
 import { App, CfnParameter, Duration, Stack } from 'aws-cdk-lib';
 import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
@@ -139,16 +136,6 @@ const createSsrFunction = (stack: Stack) => {
 // ================================================================
 
 void describe('CdnConstruct', () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cdn-construct-test-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
   // ---- SPA mode ----
 
   void describe('SPA mode (no compute)', () => {
@@ -2053,7 +2040,6 @@ void describe('CdnConstruct', () => {
       });
 
       const template = Template.fromStack(stack);
-      // eslint-disable-next-line @typescript-eslint/naming-convention
       const json = template.toJSON() as Record<string, unknown>;
       const resources = json['Resources'] as Record<
         string,
@@ -3744,7 +3730,6 @@ void describe('CdnConstruct', () => {
           .Properties;
         const fnName = props.FunctionName as Record<string, unknown>;
 
-        // eslint-disable-next-line spellcheck/spell-checker
         // CDK uses { 'Fn::GetAtt': [logicalId, 'Arn'] } or { Ref: logicalId }
         const refId = fnName['Fn::GetAtt']
           ? (fnName['Fn::GetAtt'] as string[])[0]
@@ -4020,8 +4005,7 @@ void describe('CdnConstruct — header drop at behavior cap (P0.3)', () => {
     buildId: 'test-hdrcap-1',
   });
 
-  // 24 distinct header patterns fill the additional-behavior cap; the 25th
-  // overflows. (MAX_ADDITIONAL_BEHAVIORS = 24.)
+  // 25 rules: one more than the 24 additional cache behaviors CdnConstruct allows by default.
   const fill = (last: Record<string, string>) => {
     const rules: { source: string; headers: Record<string, string> }[] = [];
     for (let i = 0; i < 24; i++) {
@@ -4070,10 +4054,8 @@ void describe('CdnConstruct — header drop at behavior cap (P0.3)', () => {
     const stack = createStack();
     const bucket = new Bucket(stack, 'Bucket');
     const policy = createSecurityHeadersPolicy(stack, 'SH', {});
-    // Should synth fine (the cosmetic header is dropped with a warning).
-    // The 24 distinct filler policies would themselves exceed the default
-    // account RHP quota (20); raise headerPolicies so this test isolates the
-    // BEHAVIOR cap it actually exercises (the RHP quota has its own test).
+    // Should synth fine: header rules are KVS rows, so none is dropped.
+    // `headerPolicies` is still an accepted option; CdnConstruct does not read it.
     assert.doesNotThrow(
       () =>
         new CdnConstruct(stack, 'Cdn', {

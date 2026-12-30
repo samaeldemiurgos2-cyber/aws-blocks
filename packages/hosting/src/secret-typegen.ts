@@ -213,7 +213,6 @@ function collectFromSourceFile(
 	allowed: Set<string>,
 	secretKeys: Set<string>,
 	configKeys: Set<string>,
-	schemaKeys: { secret: Set<string>; config: Set<string> },
 	dynamicCallSites: DynamicCallSite[],
 ): boolean {
 	const bindings = buildMarkerBindings(ts, sourceFile, allowed);
@@ -230,7 +229,6 @@ function collectFromSourceFile(
 				if (arg && ts.isStringLiteralLike(arg)) {
 					(fn === 'secret' ? secretKeys : configKeys).add(arg.text);
 					if (schemaArgOf(ts, node)) {
-						schemaKeys[fn].add(arg.text);
 						hasSchema = true;
 					}
 				} else if (arg) {
@@ -441,15 +439,12 @@ export async function scanValueKeys(options: TypegenOptions = {}): Promise<ScanR
 	const ts = await loadTypeScript();
 	const secretKeys = new Set<string>();
 	const configKeys = new Set<string>();
-	const schemaKeys = { secret: new Set<string>(), config: new Set<string>() };
 	const dynamicCallSites: DynamicCallSite[] = [];
 
 	const schemaFiles: string[] = [];
 	for (const { file, text } of candidates) {
 		const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, /* setParentNodes */ true);
-		if (
-			collectFromSourceFile(ts, sourceFile, file, allowed, secretKeys, configKeys, schemaKeys, dynamicCallSites)
-		) {
+		if (collectFromSourceFile(ts, sourceFile, file, allowed, secretKeys, configKeys, dynamicCallSites)) {
 			schemaFiles.push(file);
 		}
 	}
@@ -645,7 +640,6 @@ export async function watchHostingValues(options: WatchOptions = {}): Promise<()
 	// Aborted during the first scan (Ctrl+C before it finished): an `abort` listener added
 	// now would never fire, so don't open any watchers at all.
 	if (options.signal?.aborted) {
-		if (timer) clearTimeout(timer);
 		return () => {};
 	}
 

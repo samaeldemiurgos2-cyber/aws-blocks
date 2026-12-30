@@ -340,7 +340,6 @@ export async function handler(event: Event): Promise<{ PhysicalResourceId: strin
       try {
         await supersedeBuild(event.ResourceProperties.BucketName, oldBuildId);
       } catch (err) {
-        // eslint-disable-next-line no-console
         console.warn(
           `Failed to tag superseded build ${oldBuildId}; it will not be expired by ` +
             `the DeleteOldBuilds lifecycle rule until re-tagged. ${String(err)}`,
@@ -355,7 +354,6 @@ export async function handler(event: Event): Promise<{ PhysicalResourceId: strin
         try {
           await clearBuildState(event.ResourceProperties.BucketName, newBuildId);
         } catch (err) {
-          // eslint-disable-next-line no-console
           console.warn(
             `Failed to clear the build-state tag on incoming build ${newBuildId}; ` +
               `a rollback to it could be expired by the DeleteOldBuilds lifecycle ` +

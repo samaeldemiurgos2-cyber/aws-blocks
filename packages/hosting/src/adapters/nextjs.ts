@@ -353,7 +353,7 @@ export const stripBasePathPrefix = (
  * WHY: Next.js bakes its configured `basePath` into the OpenNext behavior
  * patterns (`app/_next/*`) AND into `routes-manifest.json` redirect/header
  * sources + destinations (`/app/legacy-home` → `/app`). The L3
- * (`buildKvsEntries`) then prepends `manifest.basePath` to every emitted
+ * (`buildHostingPlan`) then prepends `manifest.basePath` to every emitted
  * pattern — producing the DOUBLE prefix `/app/app/_next/*`, `/app/app/legacy`,
  * which matches nothing in the route table at request time, so every asset
  * falls through to the SSR Lambda and 404s (the reported bug). Stripping here
@@ -533,7 +533,7 @@ const applyNextImageConfig = (
  * KVS entries the viewer-request function reads at runtime), not literals
  * inlined into the function source — so the old 10 KB-CloudFront-Function
  * code limit no longer applies. The real bound is the KVS store/chunk budget
- * enforced centrally in `buildKvsEntries` (kvs_router.ts), which throws a
+ * enforced centrally in `renderKvsEntries` (kvs_router.ts), which throws a
  * friendly `TooManyRoutesError` / `RouteTableTooLargeError` if a deploy's
  * tables genuinely exceed the safe per-request read budget.
  *
@@ -647,7 +647,7 @@ const applyTrailingSlashRedirects = (
   if (ts.length === 0) return;
   const existing = manifest.redirects ?? [];
   // Append ALL trailing-slash redirects — no count cap. The KVS store/chunk
-  // budget in buildKvsEntries is the authoritative limit (see comment above).
+  // budget in renderKvsEntries is the authoritative limit (see comment above).
   manifest.redirects = [...existing, ...ts];
 };
 
@@ -1016,17 +1016,9 @@ export const detectEdgeRoutes = (projectDir: string): EdgeRoute[] => {
 };
 
 /**
- * Strip JS line + block comments + string literals from source so a
- * subsequent token scan sees only executable code. Without this, a
- * `// TODO: switch to aws-apigw-v1` comment would falsely satisfy the
- * presence check, and a string like `const NOTE = 'aws-apigw-v1'` in
- * an unrelated context would too.
- *
- * We replace strings with empty quotes (preserving outer structure) so
- * the resulting source still parses for our anchored regex matches —
- * those expect to find the override values *inside* `'...'` or `"..."`.
- * Therefore we apply a *separate* pass that preserves only the relevant
- * key:value pairs (see `findOverride`).
+ * Strip JS line and block comments, so that a `// TODO: switch to aws-apigw-v1`
+ * comment can't satisfy the presence check. String literals are kept:
+ * `findOverride` matches the quoted override values.
  */
 const stripCommentsForScan = (source: string): string => {
   // Block comments first (greedy multi-line), then line comments. Order
@@ -1568,8 +1560,7 @@ export const bundleHasCdnInvalidation = (bundleDir: string): boolean => {
  *
  * Patterns are CloudFront cache-behavior patterns and require a leading
  * slash (per the SplittedFunctionOptions.patterns JSDoc in OpenNext:
- * "Cloudfront compatible patterns. i.e. /api/*"). The detection code
- * stores them slash-less for ergonomics, so we prepend here.
+ * "Cloudfront compatible patterns. i.e. /api/*"); `detectEdgeRoutes` adds it.
  *
  * Per OpenNext docs, `placement: 'global'` deploys to Lambda@Edge in
  * us-east-1 and replicates to CloudFront PoPs. The Lambda@Edge converter
@@ -1854,7 +1845,7 @@ export const patchStreamingWrapperForApiGateway = (
     //   else { identity }
     // Neuter the br and deflate checks so a request that accepts gzip takes
     // the gzip branch and anything else takes the identity branch. The gzip
-    // check is left alone: the server must compress (see the doc comment).
+    // check is rewritten separately below.
     for (const algo of ['br', 'deflate']) {
       const re = new RegExp(`\\.includes\\("${algo}"\\)`, 'g');
       if (re.test(src)) {

@@ -1090,7 +1090,6 @@ void describe('nitroAdapter — routeRules header lift (cors, cache.maxAge)', ()
         '/api/**': {
           cors: true,
           cache: { maxAge: 30 },
-          // eslint-disable-next-line @typescript-eslint/naming-convention
           headers: {
             'Access-Control-Allow-Origin': 'https://example.com',
             'Cache-Control': 'public, max-age=300',

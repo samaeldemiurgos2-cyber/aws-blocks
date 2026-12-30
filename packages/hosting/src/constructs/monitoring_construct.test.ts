@@ -25,7 +25,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { Annotations as CdkAnnotations, App, Duration, Stack } from 'aws-cdk-lib';
+import { Annotations as CdkAnnotations, App, Stack } from 'aws-cdk-lib';
 import { Match, Template, Annotations } from 'aws-cdk-lib/assertions';
 import { Distribution } from 'aws-cdk-lib/aws-cloudfront';
 import { S3Origin } from 'aws-cdk-lib/aws-cloudfront-origins';
@@ -427,14 +427,11 @@ void describe('MonitoringConstruct', () => {
       // Every alarm has an SNS action wired up. Drop into the
       // synthesized JSON because `Template.hasResourceProperties`
       // can't loop-assert against every match.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const json = template.toJSON() as any;
       const alarmResources: unknown[] = Object.values(json.Resources).filter(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (r: any) => r['Type'] === 'AWS::CloudWatch::Alarm',
       );
       for (const alarm of alarmResources) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const props = (alarm as any)['Properties'];
         assert.ok(
           Array.isArray(props['AlarmActions']) &&
@@ -539,10 +536,8 @@ void describe('MonitoringConstruct', () => {
       const template = Template.fromStack(stack);
 
       assert.ok(m.encryptionKey, 'construct should expose the topic key');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const json = template.toJSON() as any;
       const topicIds = Object.keys(json.Resources).filter(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (id) => (json.Resources[id] as any)['Type'] === 'AWS::SNS::Topic',
       );
       assert.strictEqual(topicIds.length, 1);
@@ -553,11 +548,9 @@ void describe('MonitoringConstruct', () => {
       );
 
       const alarm = Object.values(json.Resources).find(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (r: any) => r['Type'] === 'AWS::CloudWatch::Alarm',
       );
       assert.deepStrictEqual(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         (alarm as any)['Properties']['AlarmActions'],
         [{ Ref: encryptedTopicId }],
       );
@@ -592,5 +585,3 @@ void describe('MonitoringConstruct', () => {
     });
   });
 });
-
-void Duration; // silence unused-import in a few node TS configs

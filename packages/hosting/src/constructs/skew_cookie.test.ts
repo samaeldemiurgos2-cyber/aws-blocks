@@ -37,7 +37,6 @@ const kvs = (entries: Record<string, string>) => ({
 /** Run a generated CloudFront Function (repo-controlled source) against a KVS map. */
 async function run(code: string, entries: Record<string, string>, event: Record<string, unknown>): Promise<any> {
   const body = code.replace(/^import cf from 'cloudfront';\n?/, '').replace(/^import crypto from 'crypto';\n?/m, '');
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
   const handler = new Function('cf', 'crypto', `${body}\nreturn handler;`)(kvs(entries), {});
   return handler(event);
 }

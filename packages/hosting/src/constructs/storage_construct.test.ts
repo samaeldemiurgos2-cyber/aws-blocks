@@ -342,7 +342,6 @@ void describe('StorageConstruct', () => {
             Match.objectLike({
               Effect: 'Deny',
               Condition: {
-                // eslint-disable-next-line spellcheck/spell-checker
                 Bool: { 'aws:SecureTransport': 'false' },
               },
             }),
@@ -455,7 +454,6 @@ void describe('StorageConstruct', () => {
         key.includes('AccessLogBucket'),
       );
       assert.ok(accessLogBucket, 'Should find AccessLogBucket');
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const props = (accessLogBucket[1] as any).Properties;
       assert.strictEqual(
         props?.OwnershipControls?.Rules?.[0]?.ObjectOwnership,

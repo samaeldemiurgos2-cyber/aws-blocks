@@ -117,9 +117,7 @@ export const spaAdapter = (
   // error → /index.html with status 200), which is wrong for static-site
   // generators that emit their own 404.
   const errorPages: {
-    // eslint-disable-next-line @typescript-eslint/naming-convention
     404?: string;
-    // eslint-disable-next-line @typescript-eslint/naming-convention
     500?: string;
   } = {};
   if (fs.existsSync(path.join(buildOutputDir, '404.html'))) {

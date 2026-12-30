@@ -330,8 +330,7 @@ export const renderKvsEntries = (
   // buildId + chunk counts) MUST be the last key written. The KvKeys handler
   // batches UpdateKeys in ≤50-key groups; if `meta` landed in an early batch a
   // concurrent request could read the new buildId/chunk-counts against
-  // still-stale r*/d*/h* chunks mid-deploy. Writing meta last means readers see
-  // a coherent (old) view until every data chunk is in place, then flip.
+  // still-stale r*/d*/h* chunks mid-deploy.
   const entries: Record<string, string> = {};
   routeChunks.forEach((c, i) => {
     entries[`r${i}`] = c;

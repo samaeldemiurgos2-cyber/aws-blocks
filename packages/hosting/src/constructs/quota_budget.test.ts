@@ -10,24 +10,20 @@ void describe('QuotaBudget', () => {
     const b = new QuotaBudget();
     assert.strictEqual(b.limit('cacheBehaviors'), AWS_DEFAULT_QUOTAS.cacheBehaviors);
     assert.strictEqual(b.limit('edgeFunctions'), AWS_DEFAULT_QUOTAS.edgeFunctions);
-    assert.strictEqual(b.limit('headerPolicies'), AWS_DEFAULT_QUOTAS.headerPolicies);
   });
 
   void it('honors per-quota overrides and leaves others at default', () => {
     const b = new QuotaBudget({ cacheBehaviors: 50 });
     assert.strictEqual(b.limit('cacheBehaviors'), 50);
     assert.strictEqual(b.limit('edgeFunctions'), AWS_DEFAULT_QUOTAS.edgeFunctions);
-    assert.strictEqual(b.limit('headerPolicies'), AWS_DEFAULT_QUOTAS.headerPolicies);
   });
 
-  void it('honors all three overrides at once', () => {
+  void it('honors both overrides at once', () => {
     const b = new QuotaBudget({
       cacheBehaviors: 40,
       edgeFunctions: 30,
-      headerPolicies: 200,
     });
     assert.strictEqual(b.limit('cacheBehaviors'), 40);
     assert.strictEqual(b.limit('edgeFunctions'), 30);
-    assert.strictEqual(b.limit('headerPolicies'), 200);
   });
 });

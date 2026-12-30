@@ -114,7 +114,7 @@ const BRIDGE_NODE_MODE_FILE = 'node-mode';
 /** Resolved id of `@astrojs/node`'s options module (10 or later). */
 const ASTRO_NODE_CONFIG_MODULE_ID = '\0virtual:astro-node:config';
 
-/** Pinned to match astro@^5/^6 peer-dep. Bump in lockstep on Astro majors. */
+/** Pinned to match the astro@^5 peer-dep. Bump in lockstep on Astro majors. */
 const ASTROJS_NODE_PIN = '@astrojs/node@^9';
 
 /**
@@ -305,7 +305,7 @@ export const astroAdapter = (options: AstroAdapterOptions): DeployManifest => {
   // inlined into the function source — so the old 10 KB-CloudFront-Function
   // code limit that motivated the cap no longer applies. The authoritative
   // bound is the KVS store/chunk budget enforced centrally in
-  // `buildKvsEntries` (kvs_router.ts), which throws a friendly
+  // `renderKvsEntries` (kvs_router.ts), which throws a friendly
   // `TooManyRoutesError` / `RouteTableTooLargeError` if the tables genuinely
   // exceed the safe per-request read budget.
   if (liftedRedirects.length > 0) {
@@ -368,8 +368,6 @@ export const astroAdapter = (options: AstroAdapterOptions): DeployManifest => {
       fs.rmSync(strayNodeModules, { recursive: true, force: true });
     }
   }
-
-  warnIfImageOptUnreachable(manifest, staticDir);
 
   // No image function (`skipImageOptimization`): the door answers `/_image`
   // itself, so record the allowlist it redirects remote sources to.
@@ -1510,7 +1508,6 @@ const buildSsrManifest = (input: {
   // which would (a) double-invoke (one Lambda@Edge + one regional
   // Lambda) and (b) collide with the CloudFront Function the L3 already
   // attaches to viewer-request for asset-prefix / build-id rewrites.
-  // The middleware bundle is still inspected later for diagnostics.
 
   // NOTE: Astro's image endpoint (`/_image`) is served by the standalone
   // server inside the SSR Lambda (it lives in `entry.mjs` alongside every
@@ -1547,13 +1544,8 @@ const buildSsrManifest = (input: {
   // it uses `buildStaticManifest`.)
   //
   // Emit a `<urlPath>/*` static (S3) route per prerendered page, matching
-  // the Nitro adapter. We do NOT cap the count here: the CloudFront
-  // 24-additional-behavior budget is enforced centrally by the L3
-  // (`CdnConstruct`) so both adapters share one consistent limit check,
-  // rather than each adapter applying its own divergent cap. The L3 also
-  // derives the bare `<urlPath>` behavior from each `<urlPath>/*` route, so
-  // both the bare and trailing-slash forms hit S3 (the bare path is needed
-  // because CloudFront `/about/*` does NOT match `/about`).
+  // the Nitro adapter. No count cap here: `renderKvsEntries` (kvs_router.ts)
+  // enforces the route-table budget.
   if (output !== 'static') {
     const prerendered = fg.sync('**/*.html', {
       cwd: clientDir,
@@ -1716,26 +1708,4 @@ const dedupeRoutes = (routes: RouteBehavior[]): RouteBehavior[] => {
 const writeRunShWrapper = (serverDir: string): void => {
   const dest = path.join(serverDir, RUN_SH_FILENAME);
   fs.writeFileSync(dest, RUN_SH_SOURCE, { encoding: 'utf-8', mode: 0o755 });
-};
-
-const warnIfImageOptUnreachable = (
-  manifest: DeployManifest,
-  staticDir: string,
-): void => {
-  if (!manifest.imageOptimization) return;
-  const domains = manifest.imageOptimization.domains ?? [];
-  if (domains.length > 0) return;
-  const localImages = fs.existsSync(staticDir)
-    ? fg.sync('**/*.{png,jpg,jpeg,gif,webp,avif,svg}', {
-        cwd: staticDir,
-        caseSensitiveMatch: false,
-      })
-    : [];
-  if (localImages.length === 0) {
-    process.stderr.write(
-      '⚠️  Image optimization is enabled but no allowed remote domains are configured\n' +
-        '   and no local images were found in the static assets. If you intend to\n' +
-        '   optimize remote images, set image.domains[] in astro.config.\n',
-    );
-  }
 };

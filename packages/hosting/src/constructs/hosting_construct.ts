@@ -440,10 +440,10 @@ export type HostingConstructProps = {
     webAclArn?: string;
     /**
      * Overrides for the adjustable AWS Service Quotas this distribution draws
-     * on — `cacheBehaviors` (CloudFront behaviors per distribution),
-     * `edgeFunctions` (Lambda@Edge associations), and `headerPolicies`
-     * (response-headers policies per account). Omitted fields use AWS
-     * defaults.
+     * on — `cacheBehaviors` (CloudFront behaviors per distribution) and
+     * `edgeFunctions` (Lambda@Edge associations). Omitted fields use AWS
+     * defaults. `headerPolicies` is accepted but has no effect: header rules
+     * are stored in the KeyValueStore and create no response headers policies.
      *
      * Set a field ONLY to match a quota increase AWS has actually granted:
      * synth cannot verify your real quota, so an over-set value does not raise
@@ -1353,8 +1353,7 @@ export class HostingConstruct extends Construct {
           // (low memory → low network throughput) and the sync times out at
           // 900 s mid-upload, hanging the stack on the custom resource. More
           // memory yields proportionally more CPU + network bandwidth, so the
-          // upload completes well within the window. Memory + timeout track
-          // the seed size; cap timeout at the 15-min Lambda max.
+          // upload completes well within the window.
           memoryLimit: 1024,
           ephemeralStorageSize: Size.gibibytes(2),
         });
@@ -1459,12 +1458,10 @@ export class HostingConstruct extends Construct {
           }
         }
 
-        // Image-opt safety knobs (Piece 4). These mirror the
-        // user-facing names from Next.js / Astro. OpenNext's image-opt
-        // adapter reads its config from a bundled `nextConfig` rather
-        // than process env, so these env vars are written here for
-        // forward-compat — the framework-side runtime can pick them up
-        // when it migrates to env-based config.
+        // Image-opt safety knobs, named after the Next.js / Astro settings. The
+        // IPX runtime reads IMAGE_ALLOW_SVG, IMAGE_REMOTE_PATTERNS and
+        // IMAGE_ALLOWED_HOSTNAMES. OpenNext's image adapter reads its bundled
+        // `nextConfig` instead of env; IMAGE_MIN_CACHE_TTL is forward-compat only.
         if (manifest.imageOptimization.dangerouslyAllowSVG !== undefined) {
           imageConstruct.function.addEnvironment(
             'IMAGE_ALLOW_SVG',
@@ -1523,11 +1520,6 @@ export class HostingConstruct extends Construct {
           timeout: 5,
           memorySize: 128,
         },
-        // Lambda@Edge logs land in us-east-1 + every PoP region. The
-        // L3 still passes logRetention so all replicas honor the same
-        // window — the singleton custom-resource-driven retention
-        // would have churned per-region log groups on every redeploy.
-        logRetention: props.compute?.logRetention,
         skipRegionValidation: props.skipRegionValidation,
       });
       this.computeFunctions.set('middleware', middlewareConstruct.function);
@@ -1808,7 +1800,6 @@ export class HostingConstruct extends Construct {
         bucket: this.bucket,
         manifest: manifestWithBuildId,
         securityHeadersPolicy,
-        contentSecurityPolicy: f.contentSecurityPolicy,
         computeFunctionUrls: this.computeFunctionUrls,
         computeFunctions: this.computeFunctions,
         computeAliases: this.computeAliases,
@@ -2369,10 +2360,8 @@ export class HostingConstruct extends Construct {
 
     // ---- 11. Error page deployment (SSR only) ----
     // Every BucketDeployment that writes to the new build's
-    // `builds/${buildId}/` prefix is collected here. After they are all
-    // declared, the CloudFront build-id functions are made to depend on
-    // them (see `cdn.addBuildAssetDependency` at the end of this method) so
-    // the buildId cutover never races ahead of the asset uploads.
+    // `builds/${buildId}/` prefix is collected here: the buildId cutover waits
+    // for all of them (see `cdn.addBuildAssetDependency` below).
     const buildAssetDeployments: BucketDeployment[] = [];
     if (hasCompute && cdn) {
       buildAssetDeployments.push(
@@ -2504,11 +2493,9 @@ export class HostingConstruct extends Construct {
     // ---- 12. Atomic Deployment (static assets) ----
     // Atomicity: every object below is written under a brand-new, immutable
     // `builds/${buildId}/` prefix that was never requested before, so there
-    // is nothing stale to invalidate. The CloudFront build-id functions are
-    // gated on these uploads (`cdn.addBuildAssetDependency`, end of method)
-    // so the distribution only starts routing at the new buildId AFTER the
-    // assets land - closing the window where new/cookieless visitors would
-    // otherwise hit 403 Access Denied on the not-yet-uploaded prefix.
+    // is nothing stale to invalidate. The buildId cutover waits for these
+    // uploads (`cdn.addBuildAssetDependency` below), so new/cookieless visitors
+    // don't hit 403 Access Denied on a not-yet-uploaded prefix.
     //
     // This is also why these deployments deliberately carry NO
     // `distribution` / `distributionPaths: ['/*']` invalidation: with
@@ -2671,10 +2658,7 @@ export class HostingConstruct extends Construct {
       // browsers reject fonts under CORS. We re-deploy *only* font
       // files with `contentType` set explicitly so the right MIME wires
       // through to the viewer. One BucketDeployment per extension —
-      // each is a CDK custom resource. Failure here would leave fonts
-      // with the wrong Content-Type, but the default monitoring
-      // construct (P3.1, opt-in) alarms on Lambda errors so silent
-      // failures surface in CloudWatch.
+      // each is a CDK custom resource.
       //
       // We reuse the same `staticSource` Source.asset declared above —
       // CDK dedups the staged asset zip across all BucketDeployments
@@ -2752,13 +2736,9 @@ export class HostingConstruct extends Construct {
     }
 
     // ---- 12c. Gate the build-id cutover on the asset uploads ----
-    // Make the CloudFront build-id functions (viewer-request, and the
-    // Next.js assetPrefix strip function) depend on every BucketDeployment
-    // that writes the new build's `builds/${buildId}/` prefix. CloudFormation
-    // therefore uploads all assets FIRST and only then publishes the
-    // functions / updates the distribution to route at the new buildId.
-    // Without this, the buildId could propagate globally before the assets
-    // landed, 403-ing new/cookieless visitors for the deploy window.
+    // CloudFormation must finish every upload before the KvKeys custom resource
+    // (`UpdateKeys`) flips the route table to the new buildId. Otherwise
+    // new/cookieless visitors get 403s for assets that have not landed yet.
     if (cdn) {
       for (const dep of buildAssetDeployments) {
         cdn.addBuildAssetDependency(dep);

@@ -206,8 +206,6 @@ export const routeSpecificity = (pattern: string): number => {
 /** Inputs to {@link buildRouteTable}. All service-agnostic. */
 export type BuildRouteTableInput = {
   manifest: DeployManifest;
-  /** Whether the deploy has a server (compute) origin. */
-  hasServer: boolean;
   /** Whether an image-optimization origin exists. */
   hasImage: boolean;
   /** basePath-relative image-opt prefix (e.g. Nuxt IPX `/_ipx`), or undefined. */

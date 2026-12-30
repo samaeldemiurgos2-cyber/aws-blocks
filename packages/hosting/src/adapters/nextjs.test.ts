@@ -1165,14 +1165,9 @@ void describe('patchStreamingWrapperForApiGateway — brittleness gating', () =>
     }
     assert.match(post, /\/\*hosting:accepts-gzip\*\/.*\(acceptEncoding\)/);
     assert.doesNotMatch(post, /__hosting_no_gzip__/);
-    // Snapshot: re-running the patcher against the post-patch bundle must
-    // be a no-op (the regexes don't match anymore) — proves the patcher
-    // is idempotent and not partially-undoing prior runs.
+    // The patched bundle has no signature left to match.
     const stat1 = fs.statSync(bundle).size;
-    // Second run on the now-patched bundle: nothing left to match, but
-    // because some other bundle in the tree DID match on the first run,
-    // we don't expect a throw. Reset the dir + re-run on the patched
-    // content alone to assert idempotency.
+    // Re-run on the patched content alone, in a fresh tree.
     const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'hosting-patch-idem-'));
     const dir2 = path.join(tmp2, 'server-functions', 'default');
     fs.mkdirSync(dir2, { recursive: true });
@@ -1493,7 +1488,7 @@ void describe('patchImageOptimizerForNext16 — fetchInternalImage arity', () =>
   };
 
   // Write a fake project whose node_modules/next reports `version`, so the
-  // adapter's version gate (semver.major(next) < 16 ⇒ skip) can be exercised.
+  // adapter's version gate (4-arg vs 5-arg `fetchInternalImage`) can be exercised.
   const writeProjectWithNext = (version: string): string => {
     const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hosting-proj-'));
     const nextPkgDir = path.join(projectDir, 'node_modules', 'next');
@@ -1537,10 +1532,10 @@ void describe('patchImageOptimizerForNext16 — fetchInternalImage arity', () =>
     assert.doesNotThrow(() => patchImageOptimizerForNext16(tmp));
   });
 
-  // ── Version gate (regression: Next 15.x must NOT be patched) ──────────
-  // The maximumResponseBody arg was added in Next 16, not 15.5. On Next 15.x
-  // OpenNext's 4-arg call is already correct; inserting `void 0` there broke
-  // every local image (500 TypeError). See patchImageOptimizerForNext16.
+  // ── Version gate (a 4-arg Next must NOT be patched) ──────────
+  // The maximumResponseBody arg arrived in patch releases (15.5.16, 16.2.5). On a
+  // 4-arg Next, inserting `void 0` breaks every local image (500 TypeError).
+  // See patchImageOptimizerForNext16.
 
   void it('does NOT patch on Next 15.x (4-arg signature is already correct)', () => {
     const bundle = writeBundle(
@@ -1701,7 +1696,6 @@ void describe('patchImageOptimizerSvgStatus — disallowed type fails closed (is
         return { svg, other };
       })();
     `;
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const fn = new Function(harness);
     return (fn() as Promise<{ svg: { status: number; msg: string }; other: { status: number } }>).then(
       ({ svg, other }) => {
@@ -1762,7 +1756,6 @@ void describe('patchImageOptimizerMissingSource — a missing source image is a 
         return out;
       });
     `;
-    // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const fn = new Function(harness)() as (errors: unknown[]) => Promise<Result[]>;
     return fn(loadErrors);
   };
