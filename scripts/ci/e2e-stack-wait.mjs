@@ -11,9 +11,11 @@
 //
 // E2E Teardown Verify runs it. It waits until every stack is gone. A stack that
 // lands in DELETE_FAILED gets its delete re-issued after a backoff (an API
-// Gateway throttle, the most common cause, clears on its own). Unlike the
-// retries of `destroy` / `sandbox:destroy` it does not empty S3 buckets first:
-// cleanup-stacks.yml does that. A stack still DELETE_FAILED after the retries,
+// Gateway throttle, the most common cause, clears on its own). Before that, like
+// the retries of `destroy`, it empties the stack's buckets that CloudFormation
+// could not delete because they hold objects: CloudFront can deliver access logs
+// after autoDeleteObjects emptied the log bucket, and a retried delete does not
+// empty it again. A stack still DELETE_FAILED after the retries,
 // or not gone within the budget, fails the step: it is named in an error
 // annotation and in the job summary, with the resources that blocked the
 // delete. cleanup-stacks.yml reclaims it later.
@@ -52,7 +54,8 @@
 // GITHUB_STEP_SUMMARY.
 
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { LIVE_STATUSES, stackMatcher, validId, validSuffix } from './_stack-match.mjs';
@@ -141,10 +144,14 @@ const error = (msg) => console.log(`::error title=E2E teardown verify::${msg}`);
 const warning = (msg) => console.log(`::warning title=E2E teardown verify::${msg}`);
 const minutes = (ms) => (ms / 60_000).toFixed(1);
 
-function aws(...cmd) {
+const aws = (...cmd) => awsCli('cloudformation', ...cmd);
+
+function awsCli(...cmd) {
 	const timeout = Math.max(10_000, Math.min(60_000, deadline - Date.now()));
-	const r = spawnSync('aws', ['cloudformation', ...cmd, '--output', 'json', '--cli-read-timeout', '20'], {
+	const r = spawnSync('aws', [...cmd, '--output', 'json', '--cli-read-timeout', '20'], {
 		encoding: 'utf8',
+		// A page of 1000 object versions can pass the default 1 MiB.
+		maxBuffer: 16 * 1024 * 1024,
 		timeout,
 	});
 	const err = (r.error?.message ?? r.stderr ?? '').trim();
@@ -162,6 +169,50 @@ function statusOf(name) {
 // Errors that won't clear by polling.
 const FATAL = /AccessDenied|not authorized|ExpiredToken|InvalidClientTokenId|UnrecognizedClient/;
 
+// The account the buckets must belong to, looked up once.
+let account;
+
+// Deletes every object version and delete marker in a bucket, a page at a time.
+// A failure is only a warning: the re-issued delete then fails on the bucket
+// again, and the stack is reported.
+function emptyBucket(stack, bucket) {
+	const failed = (why) => warning(`${stack}: could not empty ${bucket}: ${why}`);
+	if (!account) {
+		const id = awsCli('sts', 'get-caller-identity', '--query', 'Account');
+		if (!id.ok) return failed(id.err);
+		account = JSON.parse(id.out);
+	}
+	const target = ['--bucket', bucket, '--expected-bucket-owner', account];
+	const dir = mkdtempSync(join(tmpdir(), 'e2e-stack-wait-'));
+	let deleted = 0;
+	try {
+		while (Date.now() < deadline) {
+			// One raw page: at most 1000 versions and delete markers together, the
+			// most delete-objects takes. (--max-items counts the versions only.)
+			const page = awsCli('s3api', 'list-object-versions', ...target, '--no-paginate');
+			if (!page.ok) return failed(page.err);
+			const { Versions, DeleteMarkers } = JSON.parse(page.out || '{}');
+			const objects = [...(Versions ?? []), ...(DeleteMarkers ?? [])].map(({ Key, VersionId }) => ({ Key, VersionId }));
+			if (objects.length === 0) {
+				console.log(`${stack}: emptied ${bucket} (${deleted} objects).`);
+				return;
+			}
+			// In a file: a full page can be longer than a command-line argument may be.
+			const file = join(dir, 'delete.json');
+			writeFileSync(file, JSON.stringify({ Objects: objects, Quiet: true }));
+			const r = awsCli('s3api', 'delete-objects', ...target, '--delete', `file://${file}`);
+			if (!r.ok) return failed(r.err);
+			// The call succeeds even when single objects could not be deleted.
+			const errors = JSON.parse(r.out || '{}').Errors ?? [];
+			if (errors.length) return failed(`${errors.length} objects, first ${errors[0].Key}: ${errors[0].Code} ${errors[0].Message}`);
+			deleted += objects.length;
+		}
+		failed('out of time');
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
 // Re-issues the delete of a DELETE_FAILED stack, after the next backoff in
 // retryDelays. `s` keeps the schedule; returns false once the retries are spent.
 function retryDelete(name, s, now) {
@@ -171,6 +222,7 @@ function retryDelete(name, s, now) {
 		s.retryAt = now + delay;
 		console.log(`${name}: DELETE_FAILED, ${s.blockers}; retrying in ${Math.round(delay / 1000)} s.`);
 	} else if (now >= s.retryAt) {
+		for (const bucket of s.fullBuckets) emptyBucket(name, bucket);
 		const r = aws('delete-stack', '--stack-name', name);
 		console.log(`${name}: re-issued the delete${r.ok ? '' : ` (failed: ${r.err})`}.`);
 		s.retries++;
@@ -188,16 +240,18 @@ function retryDelete(name, s, now) {
 const THROTTLED_429 = /Status Code: 429|Too Many Requests|TooManyRequests/i;
 
 // The resources CloudFormation could not delete, with its reasons. Records them
-// on `s` once per failed delete, and counts the ones API Gateway throttled.
+// on `s` once per failed delete, with the buckets that were not empty, and
+// counts the ones API Gateway throttled.
 function observeFailure(name, s) {
 	if (s.failSeen) return;
 	s.failSeen = true;
+	s.fullBuckets = [];
 	const r = aws(
 		'list-stack-resources',
 		'--stack-name',
 		name,
 		'--query',
-		"StackResourceSummaries[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId, ResourceType, ResourceStatusReason]",
+		"StackResourceSummaries[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId, ResourceType, ResourceStatusReason, PhysicalResourceId]",
 	);
 	if (!r.ok) {
 		s.blockers = `(could not list its resources: ${r.err})`;
@@ -205,6 +259,7 @@ function observeFailure(name, s) {
 	}
 	const rows = JSON.parse(r.out || '[]');
 	s.throttled += rows.filter(([, type, why]) => /^AWS::ApiGateway(V2)?::/.test(type ?? '') && THROTTLED_429.test(why ?? '')).length;
+	s.fullBuckets = rows.filter(([, type, why, id]) => type === 'AWS::S3::Bucket' && id && /not empty/i.test(why ?? '')).map((row) => row[3]);
 	s.blockers = rows.length ? rows.map(([id, type, why]) => `${id} (${type}): ${why}`).join('; ') : '(no failed resource listed)';
 }
 

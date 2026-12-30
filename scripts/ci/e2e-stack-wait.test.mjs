@@ -20,6 +20,9 @@ const SCRIPT = fileURLToPath(new URL('./e2e-stack-wait.mjs', import.meta.url));
 // delete-stack call switches to the next script in `afterDelete`.
 // list-stack-resources (the DELETE_FAILED query) returns `failed`. list-stacks
 // returns `list` (or fails with `listError`). Each logged call ends with its time.
+// `buckets` maps a bucket to its object keys, with the keys that can't be
+// deleted in `locked`; a stack with a `bucket` that still holds objects stays
+// DELETE_FAILED when its delete is re-issued.
 const FAKE_AWS = `#!/usr/bin/env node
 const fs = require('node:fs');
 const statePath = process.env.FAKE_AWS_STATE;
@@ -32,6 +35,7 @@ const save = () => fs.writeFileSync(statePath, JSON.stringify(state));
 const s = state.stacks[name];
 const gone = () => fail('An error occurred (ValidationError) when calling the ' + args[1] + ' operation: Stack with id ' + name + ' does not exist');
 const play = (list) => (list.length > 1 ? list.shift() : list[0]);
+const bucket = args[args.indexOf('--bucket') + 1];
 switch (args[1]) {
 	case 'describe-stacks': {
 		if (!s) gone();
@@ -45,6 +49,7 @@ switch (args[1]) {
 	case 'delete-stack':
 		if (!s) gone();
 		if (s.deleteError) fail(s.deleteError);
+		if (s.bucket && state.buckets[s.bucket].length) break;
 		if (s.afterDelete && s.afterDelete.length) s.statuses = s.afterDelete.shift();
 		save();
 		break;
@@ -56,12 +61,36 @@ switch (args[1]) {
 		if (!s || s.statuses[0] === 'gone') gone();
 		process.stdout.write(JSON.stringify(s.failed || []));
 		break;
+	case 'get-caller-identity':
+		process.stdout.write('"111122223333"');
+		break;
+	case 'list-object-versions': {
+		if (args[args.indexOf('--expected-bucket-owner') + 1] !== '111122223333') fail('AccessDenied');
+		if (!args.includes('--no-paginate')) fail('expected one raw page');
+		const keys = state.buckets[bucket].slice(0, 1000);
+		const entries = keys.map((Key) => ({ Key, VersionId: 'null', IsLatest: true }));
+		// The last key is a delete marker.
+		process.stdout.write(JSON.stringify(keys.length ? { Versions: entries.slice(0, -1), DeleteMarkers: entries.slice(-1) } : {}));
+		break;
+	}
+	case 'delete-objects': {
+		if (args[args.indexOf('--expected-bucket-owner') + 1] !== '111122223333') fail('AccessDenied');
+		const { Objects } = JSON.parse(fs.readFileSync(args[args.indexOf('--delete') + 1].replace('file://', ''), 'utf8'));
+		if (Objects.length > 1000) fail('MalformedXML');
+		const locked = Objects.filter((o) => (state.locked || []).includes(o.Key));
+		const removed = new Set(Objects.filter((o) => !locked.includes(o)).map((o) => o.Key));
+		state.buckets[bucket] = state.buckets[bucket].filter((key) => !removed.has(key));
+		save();
+		// Like the CLI, prints nothing when a quiet delete had no errors.
+		if (locked.length) process.stdout.write(JSON.stringify({ Errors: locked.map(({ Key }) => ({ Key, Code: 'AccessDenied', Message: 'Access Denied' })) }));
+		break;
+	}
 	default:
 		fail('unexpected call: ' + args.join(' '));
 }
 `;
 
-function run(argv, { stacks = {}, list, listError, budget = '30', delays = '0,0', handover, handoverDir } = {}) {
+function run(argv, { stacks = {}, buckets = {}, locked, list, listError, budget = '30', delays = '0,0', handover, handoverDir } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), 'e2e-stack-wait-'));
 	const bin = join(dir, 'bin');
 	mkdirSync(bin);
@@ -70,7 +99,7 @@ function run(argv, { stacks = {}, list, listError, budget = '30', delays = '0,0'
 	const statePath = join(dir, 'state.json');
 	const logPath = join(dir, 'calls.log');
 	const summaryPath = join(dir, 'summary.md');
-	writeFileSync(statePath, JSON.stringify({ stacks, list, listError }));
+	writeFileSync(statePath, JSON.stringify({ stacks, buckets, locked, list, listError }));
 	// Each hand-over file's content, written to a file passed with --handover.
 	for (const [i, content] of (handover ?? []).entries()) {
 		const file = join(dir, `handover-${i}.txt`);
@@ -452,6 +481,47 @@ describe('e2e-stack-wait.mjs --handover', () => {
 		assert.deepEqual(deletes(r.calls), [LOST]);
 		for (const name of others) assert.ok(!r.calls.some((c) => c.includes(name)), `called AWS about ${name}`);
 		assert.match(r.out, new RegExp(`::warning title=E2E teardown verify::${LOST} is a stack of PR 9 that no hand-over names`));
+	});
+
+	describe('a bucket CloudFormation could not delete', () => {
+		const LOGS = 'my-access-logs';
+		const NOT_EMPTY = 'Resource handler returned message: "The bucket you tried to delete is not empty (Service: S3, Status Code: 409, Request ID: X)"';
+		const failedOn = (why) => ({
+			statuses: ['DELETE_FAILED'],
+			bucket: LOGS,
+			failed: [
+				['HostingStorageAccessLogBucket8E0C76F8', 'AWS::S3::Bucket', why, LOGS],
+				['ApiPermission', 'AWS::Lambda::Permission', 'concurrent update operation (Status Code: 409)', 'my-permission'],
+			],
+			afterDelete: [['DELETE_IN_PROGRESS', 'gone']],
+		});
+		const s3Calls = (calls) => calls.filter((c) => c[0] === 's3api');
+
+		it('is emptied page by page before the delete is re-issued', () => {
+			// Long keys: a full page does not fit in one command-line argument.
+			const keys = Array.from({ length: 2300 }, (_, i) => `${'k'.repeat(900)}${i}`);
+			const r = run([A], { stacks: { [A]: failedOn(NOT_EMPTY) }, buckets: { [LOGS]: keys } });
+			assert.equal(r.status, 0, r.out);
+			assert.equal(deletes(r.calls).length, 1);
+			assert.equal(r.calls.filter((c) => c[1] === 'delete-objects').length, 3);
+			assert.ok(s3Calls(r.calls).every((c) => c[c.indexOf('--bucket') + 1] === LOGS));
+			assert.match(r.out, /emptied my-access-logs \(2300 objects\)/);
+		});
+
+		it('is left alone when it failed for another reason', () => {
+			const r = run([A], { stacks: { [A]: failedOn('Access Denied (Service: S3, Status Code: 403)') }, buckets: { [LOGS]: ['a'] } });
+			assert.equal(r.status, 1, r.out);
+			assert.deepEqual(s3Calls(r.calls), []);
+		});
+
+		it('is reported, and the stack fails, when an object cannot be deleted', () => {
+			const r = run([A], { stacks: { [A]: failedOn(NOT_EMPTY) }, buckets: { [LOGS]: ['a', 'b', 'c'] }, locked: ['b'] });
+			assert.equal(r.status, 1, r.out);
+			// One try per re-issued delete, not a loop.
+			assert.equal(r.calls.filter((c) => c[1] === 'delete-objects').length, 2);
+			assert.match(r.out, /::warning .*could not empty my-access-logs: 1 objects, first b: AccessDenied Access Denied/);
+			assert.match(r.out, new RegExp(`::error title=E2E teardown verify::${A}: DELETE_FAILED. Blocked by HostingStorageAccessLogBucket8E0C76F8`));
+		});
 	});
 
 	it('with --pr-stacks, fails on a PR hosting stack stuck in DELETE_FAILED', () => {
