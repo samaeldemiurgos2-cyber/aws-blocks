@@ -130,6 +130,72 @@ test('CDK: opt-in enables WebSocket access logging + the account CloudWatch role
 	});
 });
 
+test('CDK: access logging also turns on INFO execution logging on the WebSocket stage, without data trace', async () => {
+	const stack = await setup({ ...BlocksPresets.production, accessLogging: true }, 'RtExecLogProdStack');
+	const template = Template.fromStack(stack);
+	template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+		DefaultRouteSettings: Match.objectLike({
+			LoggingLevel: 'INFO',
+			DataTraceEnabled: false,
+			// The override keeps the throttling the L2 stage sets.
+			ThrottlingRateLimit: 1000,
+			ThrottlingBurstLimit: 2000,
+		}),
+	});
+	// Still one account-level CloudWatch Logs role, shared with the access logs.
+	template.resourceCountIs('AWS::ApiGateway::Account', 1);
+});
+
+// `Custom::LogRetention` creates the group only if it doesn't exist yet. A plain
+// `AWS::Logs::LogGroup` would fail the deploy when a RETAINed group is already
+// there: turning `accessLogging` off and on again, or retrying after a rollback.
+function assertManagedExecutionLogs(template: Template, removalPolicy: string, retentionInDays: number): void {
+	const [apiId] = Object.keys(template.findResources('AWS::ApiGatewayV2::Api'));
+	const retentions = Object.entries(template.findResources('Custom::LogRetention'));
+	assert.strictEqual(retentions.length, 1, 'one log-retention resource for the execution log group');
+	const [retentionId, retention] = retentions[0];
+	// The name API Gateway uses for a WebSocket stage (a REST stage's is different).
+	assert.deepStrictEqual(retention.Properties.LogGroupName, {
+		'Fn::Join': ['', ['/aws/apigateway/', { Ref: apiId }, '/rt']],
+	});
+	assert.strictEqual(retention.Properties.RetentionInDays, retentionInDays);
+	assert.strictEqual(retention.Properties.RemovalPolicy, removalPolicy);
+	// No CloudFormation-owned group has a fixed name that could already exist.
+	for (const [id, group] of Object.entries(template.findResources('AWS::Logs::LogGroup'))) {
+		assert.ok(
+			!JSON.stringify(group.Properties?.LogGroupName ?? '').includes(apiId),
+			`${id} must not own a log group named after the API`,
+		);
+	}
+	// The stage waits for it, so the group has its retention before the first log
+	// line, and on stack delete the stage stops logging before the group goes.
+	const [stage] = Object.values(template.findResources('AWS::ApiGatewayV2::Stage'));
+	assert.ok(
+		(stage.DependsOn as string[] | undefined)?.includes(retentionId),
+		'stage DependsOn the log-retention resource',
+	);
+}
+
+test('CDK: the execution log group gets the production retention and is retained, without owning a fixed name', async () => {
+	const stack = await setup({ ...BlocksPresets.production, accessLogging: true }, 'RtExecLogGroupStack');
+	assertManagedExecutionLogs(Template.fromStack(stack), 'retain', BlocksPresets.production.logRetention);
+});
+
+test('CDK: the execution log group gets the sandbox retention and is deleted with the stack', async () => {
+	const stack = await setup({ ...BlocksPresets.sandbox, accessLogging: true }, 'RtExecLogGroupSandboxStack');
+	assertManagedExecutionLogs(Template.fromStack(stack), 'destroy', BlocksPresets.sandbox.logRetention);
+});
+
+test('CDK: without access logging the WebSocket stage has no execution logging', async () => {
+	const stack = await setup(BlocksPresets.production, 'RtExecLogDefaultOffStack');
+	const template = Template.fromStack(stack);
+	template.hasResourceProperties('AWS::ApiGatewayV2::Stage', {
+		DefaultRouteSettings: Match.objectLike({ LoggingLevel: Match.absent() }),
+	});
+	// Nor the custom resource (and its Lambda) that manages the execution log group.
+	template.resourceCountIs('Custom::LogRetention', 0);
+});
+
 test('CDK: access logging is off by default (production preset) — no account role', async () => {
 	const stack = await setup(BlocksPresets.production, 'RtAccessLogDefaultOffStack');
 	const template = Template.fromStack(stack);
