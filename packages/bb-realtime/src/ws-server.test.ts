@@ -334,7 +334,7 @@ describe('Mock middleware: token replay on reconnect (regression)', () => {
 		// rejected it as "missing token", silently dropping the subscription.
 		sub.connection.close();
 
-		// Wait for the middleware to reconnect and resubscribe (backoff starts ~1s).
+		// Wait for the middleware to reconnect and resubscribe.
 		await new Promise((r) => setTimeout(r, 1500));
 
 		localRealtimeBus.emit('broadcast', { channel: CHANNEL, data: { text: 'after reconnect' } });
@@ -382,7 +382,7 @@ describe('Mock middleware: token replay on reconnect (regression)', () => {
 		// onclose schedules a reconnect that resubscribes and then fires onReconnect.
 		sub.connection.close();
 
-		// Wait for the reconnect (backoff starts ~1s) and resubscribe to complete.
+		// Wait for the reconnect and resubscribe to complete.
 		await new Promise((r) => setTimeout(r, 1500));
 
 		assert.ok(events.includes('disconnect'), 'onDisconnect fires on the drop');

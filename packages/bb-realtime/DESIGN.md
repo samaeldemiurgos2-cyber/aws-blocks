@@ -265,11 +265,17 @@ API Gateway WebSocket has a hard 2-hour max connection duration plus a 10-minute
 
 The client transport (aws-middleware.ts, mirrored by mock-middleware.ts) reconnects on its own; the application does NOT re-subscribe manually. On an unexpected close it:
 
-1. **Reconnects with exponential backoff** (`min(1000·2^(n-1), MAX_DELAY_MS)`), capped at `MAX_RECONNECT` attempts. The attempt counter is reset per-outage (only once a resubscribe settles), not per socket-open, so a flapping socket still exhausts the cap.
+1. **Reconnects with a quick attempt, then exponential backoff** (`reconnect.ts`), capped at `MAX_RECONNECT` attempts. The first attempt comes at a random moment in the first 500 ms: most drops hit one socket while the server is up, and every message published during the wait is lost. The next five wait `1000·2^n` ms (n = 0 to 4) plus up to 50% of jitter, so clients that a throttled API Gateway turned away together (500 new connections per second by default) do not come back together. Jitter only adds to the wait: a shorter one would give up sooner on a server that is down. A connection gets one quick attempt per 30 seconds, because a server that confirms the resubscribe and then drops the socket resets the attempt counter each time. The attempt counter is reset per-outage (only once a resubscribe settles), not per socket-open, so a flapping socket still exhausts the cap.
 2. **Resubscribes every stored channel** by replaying its stored channel token, and re-arms the ~9-minute keep-alive ping on the fresh socket.
 3. **Fires `onReconnect`** per-channel: each channel's `onReconnect` fires once THAT channel's resubscribe is re-confirmed by the server. A channel whose resubscribe is rejected gets `onDisconnect('error')` and NOT `onReconnect` (see below).
 
 **Intent-based terminal classification.** Whether a close is terminal is decided by *intent*, not the close code: the transport reconnects on ANY unexpected close (a legitimate mid-connection drop can arrive as a clean `1000`/`1005` just as easily as `1001`/`1006`), and treats a close as terminal only when the client initiated it (`intentionalClose`: unsubscribe of the last channel, `__resetConnectionsForTest`, or the give-up path) or nothing remains to reconnect for (`subscriptions.size === 0`). On give-up (retries exhausted) it tears the pool entry down — rejecting pending establishments and firing a terminal `onDisconnect('error')` — so a later `subscribe()` rebuilds a fresh connection rather than reusing a zombie.
+
+The times here count only the waits between attempts. Each attempt adds the time it takes to fail, including up to 15 s for `refresh`. Nothing limits the WebSocket handshake or the server's answer to a subscribe, so a connection that stalls without failing holds up the next attempt, and `established` stays pending.
+
+Subscriptions of one channel can share a callback. It is called once per message or event, and counted (`counted-set.ts`, both clients), so that removing one subscription leaves it in place for the others.
+
+They also share one stored channel token, and all subscriptions of a connection share its connect token. A subscribe of the deployed client stores its tokens only if they were not issued before the stored ones: a handle that the app kept can carry older ones, and for the same channel and principal the newer one is valid for longer.
 
 ```typescript
 channel.subscribe({

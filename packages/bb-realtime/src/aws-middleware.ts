@@ -13,10 +13,12 @@
  * keep-alive pings to prevent the 10-minute idle timeout.
  */
 
+import { CountedSet } from './counted-set.js';
+import { MAX_RECONNECT, nextReconnectDelay } from './reconnect.js';
 import { registerMiddleware } from '@aws-cdk-blocks/core/client';
 import { blocksError, brandBlocksError } from '@aws-cdk-blocks/core';
 import type { RealtimeChannelDescriptor, RealtimeSubscription, SubscribeOptions, DisconnectReason } from './types.js';
-import { poolKey, principalOfToken } from './pool-key.js';
+import { newerToken, poolKey, principalOfToken } from './pool-key.js';
 
 /** Callback for receiving realtime messages. */
 export type MessageHandler<T = unknown> = (message: T) => void;
@@ -31,22 +33,18 @@ export interface RealtimeChannelClient<T = unknown> {
 
 const KEEP_ALIVE_MS = 9 * 60 * 1000;
 
-// ── Auto-reconnect caps (mirrors mock-middleware.ts) ────────────────────────
+// ── Auto-reconnect cap ──────────────────────────────────────────────────────
 
-// The cap is PER-OUTAGE, not per-session: reconnectAttempts resets once a
+// MAX_RECONNECT is PER-OUTAGE, not per-session: reconnectAttempts resets once a
 // resubscribe settles (see settleResubscribe), so an 8h agent stream that drops
 // and cleanly recovers many times is never itself capped — the cap only bounds a
-// single unrecoverable outage. 5 attempts with min(1000·2^(n-1), 30_000) backoff
-// spends ~1+2+4+8+16 ≈ 31s before giving up, which is tuned for a transient blip
-// (GW recycle, brief network flap): recovery within seconds is the norm, and a
-// partition that outlasts 31s is better surfaced to the app (terminal
-// onDisconnect('error') + pool teardown, so a later subscribe() rebuilds fresh)
-// than hidden behind minutes of silent backoff. A longer partition on a live
-// stream is the app's cue to re-fetch the channel and re-subscribe.
-/** Maximum reconnect attempts within a SINGLE outage before giving up (reset per settled resubscribe). */
-const MAX_RECONNECT = 5;
-/** Ceiling for exponential backoff between reconnect attempts. */
-const MAX_DELAY_MS = 30_000;
+// single unrecoverable outage. The waits between the attempts add up to 31 to 48s,
+// which is tuned for a transient blip (GW recycle, brief network flap):
+// recovery within seconds is the norm, and a longer partition is better surfaced
+// to the app (terminal onDisconnect('error') + pool teardown, so a later
+// subscribe() rebuilds fresh) than hidden behind minutes of silent backoff. A
+// longer partition on a live stream is the app's cue to re-fetch the channel and
+// re-subscribe.
 /**
  * Per-channel refresh deadline. A refresh fetch that HANGS at the moment a
  * reconnect fires (never resolving or rejecting) would otherwise leave the
@@ -76,7 +74,7 @@ interface Connection {
 	/** Connection-level auth token, replayed in the URL on every (re)connect. */
 	connectToken: string;
 	/** Per-channel message handlers. */
-	subscriptions: Map<string, Set<MessageHandler>>;
+	subscriptions: Map<string, CountedSet<MessageHandler>>;
 	/** Per-channel auth token, replayed on resubscribe after a reconnect. */
 	channelTokens: Map<string, string>;
 	/** Per-channel established promise callbacks. */
@@ -84,9 +82,9 @@ interface Connection {
 	/** Keep-alive interval handle. */
 	keepAliveTimer: ReturnType<typeof setInterval> | null;
 	/** Per-channel onDisconnect callbacks — keyed by channel so a drop/rejection notifies only that channel's owners. */
-	disconnectHandlers: Map<string, Set<(reason: DisconnectReason) => void>>;
+	disconnectHandlers: Map<string, CountedSet<(reason: DisconnectReason) => void>>;
 	/** Per-channel onReconnect callbacks — keyed by channel so only a channel that actually re-confirmed fires its own onReconnect. */
-	reconnectHandlers: Map<string, Set<() => void>>;
+	reconnectHandlers: Map<string, CountedSet<() => void>>;
 	/**
 	 * Per-channel token-refresh fns, set from `SubscribeOptions.refresh`. Keyed by
 	 * channel because the pool is keyed by `wsUrl` and ALL conversations of a
@@ -103,6 +101,8 @@ interface Connection {
 	refreshers: Map<string, () => Promise<RealtimeChannelDescriptor>>;
 	/** Consecutive reconnect attempts since the last successful open. */
 	reconnectAttempts: number;
+	/** See {@link nextReconnectDelay}. */
+	quickRetryAt?: number;
 	/** Pending reconnect timer, tracked so it can be cleared on teardown. */
 	reconnectTimer: ReturnType<typeof setTimeout> | null;
 	/** Channels awaiting resubscribe confirmation after a reconnect; when it drains, onReconnect fires. `null` outside a reconnect. */
@@ -591,9 +591,9 @@ function constructSocket(conn: Connection, isReconnect: boolean): void {
 }
 
 /**
- * Schedule a reconnect after an unexpected drop, using exponential backoff
- * (min(1000·2^(n-1), MAX_DELAY_MS)) and giving up after MAX_RECONNECT attempts
- * so a persistently-failing endpoint does not spin forever.
+ * Schedule a reconnect after an unexpected drop (see `nextReconnectDelay` for
+ * the wait), giving up after MAX_RECONNECT attempts so a persistently-failing
+ * endpoint does not spin forever.
  */
 function scheduleReconnect(conn: Connection): void {
 	// Nothing to reconnect for: no channels remain (e.g. every channel's token
@@ -653,8 +653,7 @@ function scheduleReconnect(conn: Connection): void {
 		if (connections.get(conn.key) === conn) { connections.delete(conn.key); }
 		return;
 	}
-	conn.reconnectAttempts++;
-	const delay = Math.min(1000 * 2 ** (conn.reconnectAttempts - 1), MAX_DELAY_MS);
+	const delay = nextReconnectDelay(conn);
 	// NIT: clear any timer still armed from a previous schedule before arming a
 	// new one, so a stale setTimeout can never fire a duplicate reconnect.
 	if (conn.reconnectTimer) { clearTimeout(conn.reconnectTimer); }
@@ -708,19 +707,22 @@ function subscribeTo(
 	const conn = getOrCreateConnection(wsUrl, connectToken);
 
 	if (!conn.subscriptions.has(channel)) {
-		conn.subscriptions.set(channel, new Set());
+		conn.subscriptions.set(channel, new CountedSet());
 	}
 	conn.subscriptions.get(channel)!.add(handler);
-	// Store the channel token so it can be replayed on resubscribe after a reconnect.
-	conn.channelTokens.set(channel, token);
+	// Store the channel token so it can be replayed on resubscribe after a reconnect. All subscribers of the channel
+	// share it, and a handle the app kept can carry an older one than the channel already has. The same goes for the
+	// connect token, which all subscribers of the connection share.
+	conn.channelTokens.set(channel, newerToken(conn.channelTokens.get(channel), token));
+	conn.connectToken = newerToken(conn.connectToken, connectToken);
 	// Register callbacks PER-CHANNEL so a drop/rejection/reconnect notifies only this
 	// channel's owners, never a sibling multiplexed on the same connection.
 	if (onDisconnect) {
-		if (!conn.disconnectHandlers.has(channel)) { conn.disconnectHandlers.set(channel, new Set()); }
+		if (!conn.disconnectHandlers.has(channel)) { conn.disconnectHandlers.set(channel, new CountedSet()); }
 		conn.disconnectHandlers.get(channel)!.add(onDisconnect);
 	}
 	if (onReconnect) {
-		if (!conn.reconnectHandlers.has(channel)) { conn.reconnectHandlers.set(channel, new Set()); }
+		if (!conn.reconnectHandlers.has(channel)) { conn.reconnectHandlers.set(channel, new CountedSet()); }
 		conn.reconnectHandlers.get(channel)!.add(onReconnect);
 	}
 	// Store the token-refresh fn PER-CHANNEL so a reconnect can re-mint fresh tokens
@@ -748,10 +750,15 @@ function subscribeTo(
 		conn.ws.send(JSON.stringify({ action: 'subscribe', channel, token }));
 	}
 
+	let removed = false;
+
 	return {
 		unsubscribe() {
+			if (onDisconnect) { try { onDisconnect('client'); } catch {} }
+			// A second call must not remove a function that another subscription shares.
+			if (removed) { return; }
+			removed = true;
 			if (onDisconnect) {
-				try { onDisconnect('client'); } catch {}
 				const ds = conn.disconnectHandlers.get(channel);
 				if (ds) { ds.delete(onDisconnect); if (ds.size === 0) { conn.disconnectHandlers.delete(channel); } }
 			}

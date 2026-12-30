@@ -67,7 +67,7 @@ Returned by `subscribe()` on a channel handle:
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `unsubscribe()` | `() => void` | Stop receiving messages. |
+| `unsubscribe()` | `() => void` | Stop receiving messages. If other subscriptions on the channel use the same callback, it is still called once per message until all of them have unsubscribed. |
 | `established` | `Promise<void>` | Resolves when the server confirms the subscription. Rejects on auth failure (e.g., invalid token). |
 | `connection` | `WebSocket \| undefined` | The underlying WebSocket. Present on client-side subscriptions. Multiple channels on the same endpoint share a single connection. |
 
@@ -208,7 +208,7 @@ await announce.submit({ id: card.id, version: card.version });
 
 ## Disconnects and reconnects
 
-API Gateway closes a WebSocket after 2 hours, or after 10 minutes idle, so a long-lived subscription is dropped and re-established over its lifetime. On an unexpected drop the client reconnects with exponential backoff and resubscribes every active channel with its stored token. A keep-alive ping about every 9 minutes avoids the idle timeout.
+API Gateway closes a WebSocket after 2 hours, or after 10 minutes idle, so a long-lived subscription is dropped and re-established over its lifetime. On an unexpected drop the client tries to reconnect within half a second, retries with exponential backoff if that fails, and resubscribes every active channel with its stored token. The waits are random, so clients that are cut off together do not reconnect together. A keep-alive ping about every 9 minutes avoids the idle timeout.
 
 Use the options form of `subscribe()` to observe the lifecycle:
 
@@ -229,7 +229,10 @@ const sub = channel.subscribe({
 });
 ```
 
-If the stored channel token has expired or the user's access was revoked, the server can reject the resubscribe and the client reports `onDisconnect('error')`. A reconnect can also fail before resubscription: without `refresh`, the client reuses its stored connect token, which expires after 2 hours. After five failed reconnect attempts, the client gives up and reports a final `onDisconnect('error')`.
+If the stored channel token has expired or the user's access was revoked, the server can reject the resubscribe and the client reports `onDisconnect('error')`. A reconnect can also fail before resubscription: without `refresh`, the client reuses its stored connect token, which expires after 2 hours. When six reconnect attempts, with waits of 31 to 48 seconds in total, have failed, the client gives up and reports a final `onDisconnect('error')`.
+
+This time counts only the waits between attempts. Each attempt adds the time it takes to fail, including up to 15 seconds for `refresh`. The client sets no time limit for a connection that stalls without failing, or for a server that never answers a subscribe: `established` then stays pending.
+
 Without a `refresh` callback, re-fetch the channel from your API and subscribe again if the user still has access.
 
 ### Outliving the token TTLs with `refresh`
@@ -249,7 +252,7 @@ const sub = channel.subscribe({
 ```
 
 - `refresh: () => Promise<RealtimeChannelDescriptor>` runs before the socket is reopened on each reconnect, once for each channel on the connection.
-- A `refresh` that rejects or takes longer than 15 seconds falls back to the stored token if another channel refreshed successfully. If none did, the client retries with backoff and fires `onDisconnect('error')` for each failed attempt (up to five). Only the deployed client fires a final `'error'` when it gives up.
+- A `refresh` that rejects or takes longer than 15 seconds falls back to the stored token if another channel refreshed successfully. If none did, the client retries with backoff and fires `onDisconnect('error')` for each failed attempt (up to six). Only the deployed client fires a final `'error'` when it gives up.
 - The server method behind `refresh` re-issues a channel token, so it must apply the same authorization as the method that issued the original channel.
 - `refresh` also renews a live subscription in place. The server re-checks open subscriptions on every keep-alive ping and ends one whose channel token has expired; a channel with `refresh` then calls it and subscribes again on the same socket, with no `onDisconnect` and no `onReconnect`.
 - A channel without `refresh`, or whose `refresh` fails, gets `onDisconnect('error')`.

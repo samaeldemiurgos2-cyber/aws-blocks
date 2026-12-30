@@ -30,13 +30,14 @@ import type { RealtimeChannelClient } from './aws-middleware.js';
 // wiring can be asserted alongside the production one in this file.
 import { hydrate as mockHydrate, __resetConnectionsForTest as mockReset } from './mock-middleware.js';
 import type { SubscribeOptions } from './types.js';
+import { mintChannelToken, mintConnectToken } from './utils.js';
 
 // Mirror the mock's caps so the intended production behavior is asserted 1:1.
-const MAX_RECONNECT = 5;
+const MAX_RECONNECT = 6;
 const KEEP_ALIVE_MS = 9 * 60 * 1000;
 // Mirror aws/mock-middleware's refresh deadline so the timeout behavior is asserted 1:1.
 const REFRESH_TIMEOUT_MS = 15_000;
-// Backoff ceiling, mirrored so a timeout test can tick past one full backoff + refresh deadline.
+// Longer than any reconnect wait, so a timeout test can tick past one full wait + refresh deadline.
 const MAX_DELAY_MS = 30_000;
 
 const CHANNEL = 'my-app-rt/chat/room-1';
@@ -1699,5 +1700,234 @@ describe('Mock (local-dev) middleware: token refresh on reconnect', () => {
 			1,
 			'a timed-out mock refresh must not reopen a socket (not 1-socket-forever-pending)',
 		);
+	});
+});
+
+for (const [name, hydrateDescriptor, reset] of [
+	['AWS (production)', hydrate, __resetConnectionsForTest],
+	['Mock (local-dev)', mockHydrate, mockReset],
+] as const) {
+	describe(`${name} middleware: when it reconnects`, () => {
+		/** What Math.random returns: seeded (mulberry32), so every wait is the same on each run. */
+		let random: () => number;
+		function seededRandom(seed: number): () => number {
+			let state = seed;
+			return () => {
+				state = (state + 0x6d2b79f5) | 0;
+				let t = Math.imul(state ^ (state >>> 15), 1 | state);
+				t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+				return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+			};
+		}
+
+		/** Open and confirm one subscription; a different `wsUrl` is a different client (its own socket). */
+		function connect(wsUrl = WS_URL) {
+			const client = hydrateDescriptor({
+				__blocks: 'realtime/channel',
+				channel: CHANNEL,
+				wsUrl,
+				connectToken: CONNECT_TOKEN,
+				token: CHANNEL_TOKEN,
+			});
+			assert.ok(isChannelClient(client), 'hydrate should return a channel client');
+			const sub = client.subscribe(() => {});
+			confirm(latestSocket());
+			return sub;
+		}
+		const latestSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+		const confirm = (socket: FakeWebSocket) => {
+			socket.emitOpen();
+			socket.emitMessage({ type: 'subscribe_success', channel: CHANNEL });
+		};
+
+		/** Run the clock for `ms` and return when each new socket was opened; `answer` plays the server. */
+		function socketsOpenedIn(ms: number, answer: (socket: FakeWebSocket) => void): number[] {
+			const openedAt: number[] = [];
+			let seen = FakeWebSocket.instances.length;
+			for (let t = 10; t <= ms; t += 10) {
+				mock.timers.tick(10);
+				for (; seen < FakeWebSocket.instances.length; seen++) {
+					openedAt.push(t);
+					answer(FakeWebSocket.instances[seen]);
+				}
+			}
+			return openedAt;
+		}
+
+		beforeEach(() => {
+			FakeWebSocket.reset();
+			Object.defineProperty(globalThis, 'WebSocket', {
+				value: FakeWebSocket,
+				configurable: true,
+				writable: true,
+			});
+			mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_700_000_000_000 });
+			random = seededRandom(1);
+			mock.method(Math, 'random', () => random());
+		});
+
+		afterEach(() => {
+			mock.timers.reset();
+			mock.restoreAll();
+			reset();
+		});
+
+		it('retries within half a second, also when the socket drops again hours later', () => {
+			connect();
+			for (let drop = 0; drop < 3; drop++) {
+				latestSocket().emitServerClose(1001);
+				const openedAt = socketsOpenedIn(5_000, confirm);
+				assert.strictEqual(openedAt.length, 1, `one attempt is enough, saw ${openedAt}`);
+				assert.ok(openedAt[0] <= 510, `retried after ${openedAt[0]}ms`);
+				mock.timers.tick(2 * 60 * 60 * 1000);
+			}
+		});
+
+		it('spreads clients that are cut off together', () => {
+			const clients = 1_000;
+			for (let i = 0; i < clients; i++) connect(`${WS_URL}/${i}`);
+			for (const socket of [...FakeWebSocket.instances]) socket.emitServerClose(1006);
+			const perWindow: number[] = [];
+			for (const t of socketsOpenedIn(5_500, (socket) => socket.emitServerClose(1006))) {
+				const window = Math.floor(t / 100);
+				perWindow[window] = (perWindow[window] ?? 0) + 1;
+			}
+			const peak = (windows: number[]) => windows.reduce((max, n) => Math.max(max, n), 0);
+			assert.ok(peak(perWindow) <= clients * 0.3, `${peak(perWindow)} of ${clients} clients connected in the same 100ms`);
+			// The server turned every client away, so from the third attempt on they are further apart.
+			const later = peak(perWindow.slice(25));
+			assert.ok(later > 0 && later <= clients * 0.15, `${later} of ${clients} clients came back in the same 100ms`);
+		});
+
+		for (const [waits, value] of [['shortest', 0], ['longest', 0.999999]] as const) {
+			it(`with the ${waits} waits, a server that is down gets one attempt more than at 1, 3, 7, 15 and 31s`, () => {
+				connect();
+				random = () => value;
+				latestSocket().emitServerClose(1006);
+				const openedAt = socketsOpenedIn(120_000, (socket) => socket.emitServerClose(1006));
+				assert.strictEqual(openedAt.length, MAX_RECONNECT, `attempts at ${openedAt}`);
+				[1_000, 3_000, 7_000, 15_000, 31_000].forEach((earliest, i) => {
+					assert.ok(openedAt[i + 1] >= earliest, `attempt ${i + 2} at ${openedAt[i + 1]}ms, before ${earliest}ms`);
+				});
+				assert.ok(openedAt[MAX_RECONNECT - 1] <= 47_500, `gave up only after ${openedAt[MAX_RECONNECT - 1]}ms`);
+			});
+		}
+
+		it('makes as many attempts when the server goes down right after a quick reconnect', () => {
+			connect();
+			latestSocket().emitServerClose(1006);
+			assert.strictEqual(socketsOpenedIn(5_000, confirm).length, 1);
+			latestSocket().emitServerClose(1006);
+			const openedAt = socketsOpenedIn(120_000, (socket) => socket.emitServerClose(1006));
+			assert.strictEqual(openedAt.length, MAX_RECONNECT, `attempts at ${openedAt}`);
+			assert.ok(openedAt[0] >= 1_000, `no second quick attempt, saw ${openedAt[0]}ms`);
+		});
+
+		it('keeps a subscription when another one with the same functions is unsubscribed, even twice', () => {
+			const client = hydrateDescriptor({
+				__blocks: 'realtime/channel',
+				channel: CHANNEL,
+				wsUrl: WS_URL,
+				connectToken: CONNECT_TOKEN,
+				token: CHANNEL_TOKEN,
+			});
+			assert.ok(isChannelClient(client), 'hydrate should return a channel client');
+			const events: string[] = [];
+			const options: SubscribeOptions = {
+				onMessage: (message) => { events.push(String(message)); },
+				onDisconnect: (reason) => { events.push(reason); },
+				onReconnect: () => { events.push('reconnected'); },
+			};
+			const publish = (data: string) => latestSocket().emitMessage({ type: 'message', channel: CHANNEL, data });
+			client.subscribe(options);
+			confirm(latestSocket());
+			const second = client.subscribe(options);
+			latestSocket().emitMessage({ type: 'subscribe_success', channel: CHANNEL });
+			publish('once');
+			second.unsubscribe();
+			second.unsubscribe();
+			publish('still');
+			latestSocket().emitServerClose(1000);
+			socketsOpenedIn(510, confirm);
+			publish('after');
+			assert.deepStrictEqual(events, ['once', 'client', 'client', 'still', 'unknown', 'reconnected', 'after']);
+		});
+
+		it('does not hammer a server that confirms the subscription and drops it again', () => {
+			connect();
+			latestSocket().emitServerClose(1006);
+			const openedAt = socketsOpenedIn(60_000, (socket) => {
+				confirm(socket);
+				socket.emitServerClose(1006);
+			});
+			assert.ok(openedAt.length <= 60, `${openedAt.length} connects in 60s`);
+			assert.ok(openedAt[openedAt.length - 1] > 55_000, 'and it keeps trying');
+		});
+	});
+}
+
+describe('AWS (production) middleware: subscribes with tokens of different ages', () => {
+	beforeEach(() => {
+		FakeWebSocket.reset();
+		Object.defineProperty(globalThis, 'WebSocket', {
+			value: FakeWebSocket,
+			configurable: true,
+			writable: true,
+		});
+		mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_700_000_000_000 });
+	});
+
+	afterEach(() => {
+		mock.timers.reset();
+		__resetConnectionsForTest();
+	});
+
+	for (const newest of ['first', 'second'] as const) {
+		it(`reconnects with the newest tokens when the ${newest} subscribe brought them`, () => {
+			const mint = () => ({ connectToken: mintConnectToken('my-app-rt', 'secret'), token: mintChannelToken(CHANNEL, 'secret') });
+			const older = mint();
+			mock.timers.tick(60_000);
+			const newer = mint();
+			for (const tokens of newest === 'first' ? [newer, older] : [older, newer]) {
+				const client = hydrate({ __blocks: 'realtime/channel', channel: CHANNEL, wsUrl: WS_URL, ...tokens });
+				assert.ok(isChannelClient(client), 'hydrate should return a channel client');
+				client.subscribe(() => {});
+				if (FakeWebSocket.instances[0].readyState !== FakeWebSocket.OPEN) FakeWebSocket.instances[0].emitOpen();
+				FakeWebSocket.instances[0].emitMessage({ type: 'subscribe_success', channel: CHANNEL });
+			}
+			FakeWebSocket.instances[0].emitServerClose(1006);
+			mock.timers.tick(500);
+			const socket = FakeWebSocket.instances[1];
+			socket.emitOpen();
+			assert.strictEqual(new URL(socket.url).searchParams.get('token'), newer.connectToken);
+			assert.strictEqual(socket.framesFor('subscribe')[0].token, newer.token);
+		});
+	}
+});
+
+describe('AWS (production) middleware: unsubscribe while waiting to reconnect', () => {
+	beforeEach(() => {
+		FakeWebSocket.reset();
+		Object.defineProperty(globalThis, 'WebSocket', {
+			value: FakeWebSocket,
+			configurable: true,
+			writable: true,
+		});
+		mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+	});
+
+	afterEach(() => {
+		mock.timers.reset();
+		__resetConnectionsForTest();
+	});
+
+	it('opens no socket', () => {
+		const sub = hydrateClient().subscribe(() => {});
+		FakeWebSocket.instances[0].emitOpen();
+		FakeWebSocket.instances[0].emitMessage({ type: 'subscribe_success', channel: CHANNEL });
+		FakeWebSocket.instances[0].emitServerClose(1006);
+		sub.unsubscribe();
+		mock.timers.tick(60_000);
+		assert.strictEqual(FakeWebSocket.instances.length, 1);
 	});
 });

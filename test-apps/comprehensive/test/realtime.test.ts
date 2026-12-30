@@ -429,8 +429,7 @@ export function realtimeTests(getApi: () => typeof apiType) {
 					sub.connection?.close();
 
 					// Wait for the transparent reconnect + resubscribe. Against the REAL AWS
-					// transport this is a full round-trip after backoff: >=1s reconnect
-					// backoff -> $connect handshake -> $default Lambda (possible cold start)
+					// transport this is a full round-trip: the reconnect wait -> $connect handshake -> $default Lambda (possible cold start)
 					// -> Secrets Manager token-secret fetch -> token validation -> DynamoDB
 					// put -> PostToConnection subscribe_success back to the client. That
 					// comfortably exceeds the mock's ~instant reconnect, so allow 60s here
