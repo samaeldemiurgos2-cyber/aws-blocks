@@ -968,6 +968,30 @@ The streaming loop itself runs on a **Bedrock AgentCore Runtime** (provisioned b
 
 When `inferenceOnly: true`, the two `KVStore`s are skipped (no conversation persistence).
 
+### Permissions
+
+The AgentCore Runtime runs as the stack's shared CDK Blocks execution role (`BlocksRole`), the same role the Lambda handler runs as. A tool that uses another Building Block therefore works with no IAM setup. It also means the agent loop holds every grant in the stack, including grants made for Blocks its tools don't use.
+
+The Agent adds these statements to the shared role, once per backend:
+
+- **Trust:** `sts:AssumeRole` for the `bedrock-agentcore.amazonaws.com` service principal, scoped by `aws:SourceAccount` and `aws:SourceArn` to AgentCore runtimes in this account and region.
+- **Model access:** `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`, `bedrock:GetFoundationModel`, `bedrock:ListFoundationModels` and `bedrock:GetInferenceProfile` on foundation models and inference profiles.
+- **Starting the loop:** `bedrock-agentcore:InvokeAgentRuntime` on this account's and region's `runtime/*`, so the handler can call the Runtime from `stream()` and `resume()`.
+
+It also adds these for each agent whose model needs them:
+
+- **Guardrail:** `bedrock:ApplyGuardrail` on the guardrail set in `ModelConfig.guardrail`.
+- **Bedrock Mantle:** `bedrock-mantle:CreateInference`, `bedrock-mantle:ListModels`, `bedrock-mantle:GetModel` and `bedrock-mantle:CallWithBearerToken`, for a [Mantle endpoint without an `apiKey`](./MODELS.md#bedrock-via-mantle).
+
+The loop also needs these permissions, which the role already gets from the Blocks the Agent composes and from the backend:
+
+- **Realtime publish:** `execute-api:ManageConnections` and access to the connections table, granted by the `${id}-rt` Realtime Block.
+- **Session storage:** read and write on the `${id}-sn` session bucket.
+- **Conversation history:** read and write on the `${id}-convos` and `${id}-messages` tables, only when `inferenceOnly` is `false`.
+- **Configuration:** read on the app's config blob, which the Runtime loads at startup like the handler does.
+
+On top of that, the loop holds the grants of whichever Blocks its tools use, and of every other Block in the stack. To keep the agent apart from the rest of a backend today, put it in a separate stack or account. The [security page](https://docs.aws.amazon.com/cdk/blocks/devguide/security.html) of the developer guide explains why all compute in a stack shares one role.
+
 ## Scaling and cost (AWS)
 
 - **Model:** Bedrock pay-per-token pricing. See [Bedrock pricing](https://aws.amazon.com/bedrock/pricing/).

@@ -258,6 +258,8 @@ The CDK class provisions:
 - **Handler grant:** the shared role is granted `bedrock-agentcore:InvokeAgentRuntime` (wildcard runtime
   ARN, to avoid a role↔runtime dependency cycle) so the RPC handler can start the loop.
 
+The README's [Permissions](./README.md#permissions) section lists these statements and the grants the loop inherits, for app authors.
+
 The container gets four environment variables: `BB_AGENT_ID`, `BLOCKS_STACK_NAME`, and the config
 location `BLOCKS_CONFIG_BUCKET` / `BLOCKS_CONFIG_KEY`. `BB_AGENT_ID` + `BLOCKS_STACK_NAME` let the
 co-bundled backend re-derive its resource names in-process (session bucket, conversation/message
