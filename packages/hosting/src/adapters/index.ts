@@ -11,6 +11,7 @@ import { nuxtAdapter } from './nuxt.js';
 import { astroAdapter } from './astro.js';
 import { preflightSvelteKitVersion, sveltekitAdapter } from './sveltekit.js';
 import type { DeployManifest } from '../manifest/types.js';
+import { readProjectDeps } from './shared/project_deps.js';
 
 export { spaAdapter } from './spa.js';
 export {
@@ -25,7 +26,7 @@ export { LAMBDA_WEB_ADAPTER_SUPPORTED_REGIONS, lambdaWebAdapterAvailableIn } fro
 export type { SpaAdapterOptions } from './spa.js';
 export { nextjsAdapter } from './nextjs.js';
 export type { NextjsAdapterOptions } from './nextjs.js';
-export { nitroAdapter } from './nitro.js';
+export { nitroAdapter, nitroBaseURL } from './nitro.js';
 export type { NitroAdapterOptions } from './nitro.js';
 export { nuxtAdapter } from './nuxt.js';
 export type { NuxtAdapterOptions } from './nuxt.js';
@@ -40,6 +41,7 @@ export { normalizeBasePath } from './shared/basepath.js';
 // Re-exported so core `Hosting` runs its `buildCommand` with the same
 // environment the adapters give the app's own build.
 export { appBuildEnv } from './shared/app_build_env.js';
+export { nitroServerHint, readProjectDeps } from './shared/project_deps.js';
 
 /**
  * A framework adapter function that produces a DeployManifest from a project.
@@ -106,34 +108,6 @@ export const assertFrameworkSupported = (
 };
 
 /**
- * Read the merged dependency map from the project's `package.json`.
- *
- * Merges `dependencies` + `devDependencies` + `peerDependencies` (later
- * sources win, matching install resolution order). Returns `{}` for any
- * read or parse failure — callers that need a hard error on syntax
- * problems should use {@link readProjectDepsStrict} instead.
- * @param projectDir - absolute path to the project root
- */
-export const readProjectDeps = (projectDir: string): Record<string, string> => {
-  const pkgPath = path.join(projectDir, 'package.json');
-  if (!fs.existsSync(pkgPath)) return {};
-  try {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-      peerDependencies?: Record<string, string>;
-    };
-    return {
-      ...pkg.dependencies,
-      ...pkg.devDependencies,
-      ...pkg.peerDependencies,
-    };
-  } catch {
-    return {};
-  }
-};
-
-/**
  * Strict variant of {@link readProjectDeps}: throws
  * {@link HostingError} `PackageJsonParseError` on syntactically invalid
  * JSON. Returns `{}` only when `package.json` is absent.
@@ -171,6 +145,7 @@ export const readProjectDepsStrict = (
 /**
  * Frameworks built on Nitro (covers Nuxt, SolidStart, Analog,
  * TanStack Start, and standalone Nitro projects with one adapter).
+ * Nitro 3's own package, `nitro`, is checked apart (see {@link detectFramework}).
  */
 const NITRO_PACKAGES = [
   'nuxt',
@@ -189,10 +164,15 @@ const NITRO_PACKAGES = [
  * transitive and peer dependencies installed by other packages — leading
  * to false positives (e.g. a Vite SPA being detected as Next.js because
  * another package declares `next` as a peer dep).
+ *
+ * A `nitro` dependency (Nitro 3) counts only when no other framework is
+ * declared and no `buildOutputDir` is set: the Nitro adapter doesn't deploy
+ * from that dir, so an app that sets it deploys a static site.
  * @param projectDir - absolute path to the project root
+ * @param options - `buildOutputDir`: the build output directory the app sets, if any
  * @returns the detected framework type
  */
-export const detectFramework = (projectDir: string): string => {
+export const detectFramework = (projectDir: string, options: { buildOutputDir?: string } = {}): string => {
   const deps = readProjectDeps(projectDir);
 
   if ('next' in deps) {
@@ -218,6 +198,10 @@ export const detectFramework = (projectDir: string): string => {
   // plain Svelte + Vite SPA, so we key on `@sveltejs/kit` specifically.
   if ('@sveltejs/kit' in deps) {
     return 'sveltekit';
+  }
+
+  if ('nitro' in deps && !options.buildOutputDir) {
+    return 'nitro';
   }
 
   return 'spa';

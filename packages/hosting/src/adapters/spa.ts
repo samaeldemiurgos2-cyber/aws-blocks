@@ -4,8 +4,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { HostingError } from '../hosting_error.js';
-import { DeployManifest } from '../manifest/types.js';
+import type { DeployManifest } from '../manifest/types.js';
 import { HOSTING_DIR, STATIC_DIR } from '../constants.js';
+import { nitroServerHint } from './shared/project_deps.js';
 
 /**
  * Filenames the SPA adapter strips from the static deploy: source maps,
@@ -63,6 +64,7 @@ export const spaAdapter = (
     throw new HostingError('BuildOutputNotFoundError', {
       message: `Build output directory not found at ${buildOutputDir}`,
       resolution:
+        nitroServerHint(projectDir) ??
         'Run your build command first. Expected output in dist/, build/, or out/ directory.',
     });
   }
@@ -79,7 +81,9 @@ export const spaAdapter = (
   if (!files.includes('index.html')) {
     throw new HostingError('MissingIndexHtmlError', {
       message: 'No index.html found in the build output directory.',
-      resolution: `Ensure your build command produces an index.html file in the output directory (${buildOutputDir}).`,
+      resolution:
+        nitroServerHint(projectDir) ??
+        `Ensure your build command produces an index.html file in the output directory (${buildOutputDir}).`,
     });
   }
 

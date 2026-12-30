@@ -567,7 +567,8 @@ guard has no shared cache to protect. Per framework:
 
 | Framework | Behind the ALB and API Gateway doors |
 |---|---|
-| Nuxt / Nitro | `routeRules` `swr` and `cache` still cache server-side in Hosting's S3 cache, so a cached route is served from the server function without re-rendering; `defineCachedEventHandler` uses that cache too when a route rule turns it on, otherwise it caches in memory per instance. No edge copy. |
+| Nuxt / Nitro 2 | `routeRules` `swr` and `cache` still cache server-side in Hosting's S3 cache, so a cached route is served from the server function without re-rendering; `defineCachedEventHandler` uses that cache too when a route rule turns it on, otherwise it caches in memory per instance. No edge copy. |
+| Nitro 3 without Nuxt (the `nitro` package, TanStack Start) | `swr` and `cache` rules cache in memory per instance, unless you set Nitro's `cache.driver: 'kv'` with a shared storage. No edge copy. |
 | Next.js | ISR (`revalidate`) still regenerates through OpenNext's incremental cache (unless `incrementalRegeneration: false`), but every request reaches the server function. No edge copy. |
 | Astro, SvelteKit | No server cache: every request renders. |
 
@@ -1605,8 +1606,8 @@ and Zeabur presets, not in the `aws-lambda` and `node-server` presets that
 `Hosting` builds. A route whose only caching rule is `isr` is not cached, and
 the build prints a warning naming it. Use `swr: <seconds>` instead.
 
-The server keeps what `swr` and `cache` store in an S3 bucket, under the build
-id that also names the deployed assets, so a page cached by an earlier build,
+For Nuxt and Nitro 2 apps, the server keeps what `swr` and `cache` store in an
+S3 bucket, under the build id that also names the deployed assets, so a page cached by an earlier build,
 whose script files the new build doesn't have, is not served after a deploy.
 The cost is a cold cache after each deploy: the first request for each entry
 renders or computes it again. That holds for everything in Nitro's `cache`
@@ -1618,6 +1619,35 @@ the cache, changes only when the static files do: after a server-only change,
 a cached page stays until it expires.
 While a deploy is running, a cached page can briefly reference script files
 that are not reachable yet, as an uncached page already can.
+
+An app that uses Nitro 3 without Nuxt (the `nitro` package, as TanStack Start
+does) gets no S3 cache from `Hosting`: each server instance keeps what `swr`
+and `cache` rules cache in its own memory. The build prints a warning naming
+those routes. To share the cache between instances, set `cache.driver: 'kv'`,
+in a Nitro version that has it, with a storage they can all reach. The warning
+can still appear then: a minified build hides the driver.
+
+An app without Nuxt that declares both `nitropack` and `nitro` counts as a
+Nitro 3 app. If it builds with `nitropack`, it gets no S3 cache either, and the
+build prints a warning naming the routes that would use it. Remove `nitro` from
+its `package.json` to keep the S3 cache.
+
+For an app that builds with Nitro 3 and without Nuxt, the front door does not
+apply the `headers`, `cors`, `redirect` and `proxy` route rules. The Nitro
+server applies them to the requests it answers; files served from S3 don't get
+those headers.
+
+If such an app sets a `baseURL`, set `basePath` on `Hosting` to the same value
+(`basePath: '/app'` for `baseURL: '/app/'`). Without it the browser gets a 404
+for the app's scripts and styles. Synth warns with
+`@aws-cdk-blocks/core:NitroBaseUrlWithoutBasePath` when it finds a `baseURL`
+and no `basePath`; it can't find the `baseURL` of an app that replaces Nitro's
+default error handler.
+
+Browsers revalidate the files in such an app's `assets/` on each load, because
+Vite also copies unhashed files from `public/assets/` there. If every file in
+it has a content hash in its name, set `immutablePaths: ['assets/*']` on
+`Hosting` to have browsers keep them for a year.
 
 Synth checks only `ssrDefaultTtl`. It does not see routes the origin makes
 cacheable (`s-maxage`, Next.js `revalidate`, Nuxt `routeRules`, Astro SSR).

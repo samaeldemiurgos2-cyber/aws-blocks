@@ -6,6 +6,7 @@ import assert from 'node:assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { HostingError } from '../hosting_error.js';
 import { spaAdapter } from './spa.js';
 import { getAdapter } from './index.js';
 import { deployManifestSchema } from '../manifest/schema.js';
@@ -212,6 +213,37 @@ void describe('spaAdapter', () => {
       () => spaAdapter(tmpDir),
       (error: Error) => {
         assert.strictEqual(error.name, 'MissingIndexHtmlError');
+        return true;
+      },
+    );
+  });
+
+  void it('points a TanStack Start app without nitro to the Nitro plugin when there is no static build', () => {
+    fs.writeFileSync(
+      path.join(tmpDir, 'package.json'),
+      JSON.stringify({ dependencies: { '@tanstack/react-start': '^1.170.0' } }),
+    );
+    const namesNitro = (code: string) => (error: unknown) => {
+      assert.ok(error instanceof HostingError);
+      assert.strictEqual(error.code, code);
+      assert.match(error.resolution, /nitro\/vite/);
+      assert.match(error.resolution, /framework: 'nitro'/);
+      return true;
+    };
+    fs.unlinkSync(path.join(buildDir, 'index.html'));
+    assert.throws(() => spaAdapter(tmpDir), namesNitro('MissingIndexHtmlError'));
+    fs.rmSync(buildDir, { recursive: true });
+    assert.throws(() => spaAdapter(tmpDir), namesNitro('BuildOutputNotFoundError'));
+  });
+
+  void it('tells an app that depends on nitro to remove its static build settings when there is no index.html', () => {
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ dependencies: { nitro: '^3.0.0' } }));
+    fs.unlinkSync(path.join(buildDir, 'index.html'));
+    assert.throws(
+      () => spaAdapter(tmpDir, { buildOutputDir: 'dist' }),
+      (error: unknown) => {
+        assert.ok(error instanceof HostingError);
+        assert.match(error.resolution, /framework: 'nitro'` and remove `buildCommand` and `buildOutputDir`/);
         return true;
       },
     );

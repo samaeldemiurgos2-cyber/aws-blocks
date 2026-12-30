@@ -1551,6 +1551,11 @@ backend:
       const projects: Record<string, unknown>[] = [
         ...SELF_BUILDING_PROJECTS.map(({ framework: _framework, ...deps }) => deps),
         { dependencies: { nitropack: '*' } },
+        { dependencies: { nitro: '*' } },
+        { dependencies: { nitro: '*', astro: '*' } },
+        { dependencies: { nitro: '*' }, devDependencies: { '@sveltejs/kit': '*' } },
+        { dependencies: { nitro: '*', next: '*' } },
+        { dependencies: { '@tanstack/react-start': '*' } },
         { dependencies: { '@solidjs/start': '*' } },
         { dependencies: { '@analogjs/platform-server': '*' } },
         { dependencies: { '@tanstack/start': '*' } },

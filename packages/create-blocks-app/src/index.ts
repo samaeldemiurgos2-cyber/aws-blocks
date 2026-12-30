@@ -1434,13 +1434,15 @@ function usesNext(pkg: PackageDeps): boolean {
 /** The frameworks `Hosting` detects from a project's package.json (`detectFramework` in `@aws-cdk-blocks/hosting/adapters`). */
 export type ProjectFramework = 'nextjs' | 'nitro' | 'astro' | 'sveltekit' | 'spa';
 
-/** The packages that make a project a Nitro app (Nuxt and the other Nitro frameworks), in the order Hosting checks them. */
+/** The packages that make a project a Nitro app (Nuxt and the other Nitro frameworks), in the order Hosting checks them. Nitro 3's `nitro` is checked apart. */
 const NITRO_PACKAGES = ['nuxt', 'nitropack', '@solidjs/start', '@analogjs/platform-server', '@tanstack/start'];
 
 /**
  * The framework `Hosting` detects for a project from its package.json, by the rules of
  * `detectFramework` in `@aws-cdk-blocks/hosting/adapters` (which this CLI doesn't load: the
- * project may not have installed it yet). A test checks that the two agree.
+ * project may not have installed it yet). A test checks that the two agree. `Hosting` takes
+ * a `nitro` project that sets `buildOutputDir` for an SPA, so fitHostingToFramework must
+ * set none for `nitro`.
  */
 export function detectProjectFramework(pkg: PackageDeps & { peerDependencies?: Record<string, unknown> }): ProjectFramework {
   const deps = { ...pkg.dependencies, ...pkg.devDependencies, ...pkg.peerDependencies };
@@ -1448,6 +1450,7 @@ export function detectProjectFramework(pkg: PackageDeps & { peerDependencies?: R
   if (NITRO_PACKAGES.some(name => name in deps)) return 'nitro';
   if ('astro' in deps) return 'astro';
   if ('@sveltejs/kit' in deps) return 'sveltekit';
+  if ('nitro' in deps) return 'nitro';
   return 'spa';
 }
 
