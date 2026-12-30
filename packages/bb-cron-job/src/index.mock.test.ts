@@ -312,4 +312,29 @@ describe('CronJob mock – daylight saving time', () => {
 		const fired = firesDuring('cron(45 1 * * ? *)', 'Australia/Lord_Howe', '2026-04-04T14:00:00Z', 3);
 		assert.deepStrictEqual(fired, ['2026-04-04T15:15:00Z']);
 	});
+
+	test('a UTC schedule never goes back to a past slot during the host\'s repeated hour', (t) => {
+		const originalTimezone = process.env.TZ;
+		t.after(() => {
+			if (originalTimezone === undefined) delete process.env.TZ;
+			else process.env.TZ = originalTimezone;
+		});
+		process.env.TZ = 'America/New_York';
+		// Start in the second 01:05 in New York, after the clocks went back.
+		mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-11-01T06:05:00Z') });
+		const fired: string[] = [];
+		new CronJob(fakeScope, 'host-dst', {
+			schedule: 'cron(0/15 * * * ? *)',
+			timezone: 'UTC',
+			handler: async ({ scheduledTime }) => {
+				fired.push(scheduledTime);
+			},
+		});
+		mock.timers.tick(10 * 60_000 - 1);
+		assert.deepStrictEqual(fired, []);
+		mock.timers.tick(1);
+		assert.deepStrictEqual(fired, ['2026-11-01T06:15:00Z']);
+		mock.timers.tick(1000);
+		assert.deepStrictEqual(fired, ['2026-11-01T06:15:00Z']);
+	});
 });

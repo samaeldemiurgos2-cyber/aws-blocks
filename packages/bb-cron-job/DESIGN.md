@@ -177,7 +177,7 @@ No `fromExisting()` — wrapping an existing EventBridge schedule is not support
 ### Cron Next-Fire-Time Algorithm
 
 The mock computes the next cron fire time by:
-1. Starting 1 minute after `now`, or after the slot that just ran if that is later (a timer can fire slightly early), with seconds zeroed.
+1. Starting 1 minute after the later of `now` and the slot that just ran (a timer can fire slightly early). Seconds are zeroed in UTC so a repeated hour in the host's timezone cannot move the candidate into the past.
 2. Iterating minute-by-minute (up to 525,600 iterations = 1 year).
 3. Checking if the candidate time matches all cron fields (minute, hour, day-of-month, month, day-of-week).
 4. For timezone-aware schedules, components are extracted via `Intl.DateTimeFormat`.

@@ -218,7 +218,7 @@ const MAX_TIMEOUT_MS = 2_147_483_647;
 function nextCronTime(fields: CronFields, after: Date, timezone?: string): Date | null {
 	// Work in the target timezone by converting to local components
 	const candidate = new Date(after.getTime() + 60_000); // start 1 minute ahead
-	candidate.setSeconds(0, 0);
+	candidate.setUTCSeconds(0, 0);
 
 	for (let i = 0; i < 525_600; i++) { // max 1 year of minutes
 		const { minute, hour, day, month, dow } = getComponents(candidate, timezone);
