@@ -18,6 +18,7 @@ import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import type { IWidget } from 'aws-cdk-lib/aws-cloudwatch';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import { Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { Code, type IFunction, Function as LambdaFunction, Runtime } from 'aws-cdk-lib/aws-lambda';
 import type { Construct } from 'constructs';
 import { API_NAMESPACE_COMPUTE, ApiNamespace } from '../api.js';
@@ -26,6 +27,7 @@ import { type ComputeApiIngress, ComputeBase } from './compute/compute.js';
 import { getComputes } from './compute/compute-registry.js';
 import { Scope } from './index.js';
 import { createSharedGateway, resolveNamespaceRoutes } from './shared-gateway.js';
+import { finalizeTracing, registerTracer } from './tracer-registry.js';
 
 before(() => {
 	process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ''} --conditions=cdk`;
@@ -793,5 +795,65 @@ describe('createSharedGateway — load-balanced computes', () => {
 		const types = methods.map((m) => m.Properties.Integration.Type);
 		assert.ok(types.includes('AWS_PROXY'), 'Lambda proxy for the function compute');
 		assert.strictEqual(types.filter((t) => t === 'HTTP_PROXY').length, 2, 'one HTTP proxy for the container namespace per prefix');
+	});
+});
+
+// ── Transport security and tracing ──────────────────────────────────────────
+
+describe('createSharedGateway — TLS security policy', () => {
+	test('the default edge-optimized endpoint refuses TLS 1.0 and 1.1', () => {
+		const { stack, compute } = setup('SharedGwTlsEdge');
+		createSharedGateway(stack, { defaultCompute: compute, defaults: BlocksPresets.production });
+		Template.fromStack(stack).hasResourceProperties('AWS::ApiGateway::RestApi', {
+			EndpointConfiguration: Match.absent(),
+			SecurityPolicy: 'SecurityPolicy_TLS12_2018_EDGE',
+			EndpointAccessMode: 'BASIC',
+		});
+	});
+
+	test('a REGIONAL endpoint (CloudFront front door) takes TLS 1.2+ with post-quantum key exchange', () => {
+		const { stack, compute } = setup('SharedGwTlsRegional');
+		createSharedGateway(stack, {
+			defaultCompute: compute,
+			defaults: BlocksPresets.production,
+			regionalEndpoint: true,
+		});
+		Template.fromStack(stack).hasResourceProperties('AWS::ApiGateway::RestApi', {
+			EndpointConfiguration: { Types: ['REGIONAL'] },
+			SecurityPolicy: 'SecurityPolicy_TLS13_1_2_PQ_2025_09',
+			EndpointAccessMode: 'BASIC',
+		});
+	});
+
+	test('the sandbox preset gets the same policy', () => {
+		const { stack, compute } = setup('SharedGwTlsSandbox');
+		createSharedGateway(stack, { defaultCompute: compute, defaults: BlocksPresets.sandbox });
+		Template.fromStack(stack).hasResourceProperties('AWS::ApiGateway::RestApi', {
+			SecurityPolicy: 'SecurityPolicy_TLS12_2018_EDGE',
+		});
+	});
+});
+
+describe('createSharedGateway — stage tracing (presence-gated on a Tracer)', () => {
+	function withGateway(id: string) {
+		const { stack, compute } = setup(id);
+		const gateway = createSharedGateway(stack, { defaultCompute: compute, defaults: BlocksPresets.production });
+		// What buildSharedGateway records on the backend root.
+		Reflect.set(stack, '_sharedGateway', gateway);
+		const role = new Role(stack, 'ExecRole', { assumedBy: new ServicePrincipal('lambda.amazonaws.com') });
+		return { stack, role };
+	}
+
+	test('a Tracer in the app turns on X-Ray tracing on the REST stage', () => {
+		const { stack, role } = withGateway('SharedGwTracingOn');
+		registerTracer(stack); // stands in for `new Tracer(scope, id)`
+		finalizeTracing(stack, role);
+		Template.fromStack(stack).hasResourceProperties('AWS::ApiGateway::Stage', { TracingEnabled: true });
+	});
+
+	test('without a Tracer the stage is not traced', () => {
+		const { stack, role } = withGateway('SharedGwTracingOff');
+		finalizeTracing(stack, role);
+		Template.fromStack(stack).hasResourceProperties('AWS::ApiGateway::Stage', { TracingEnabled: Match.absent() });
 	});
 });

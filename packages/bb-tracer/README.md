@@ -2,9 +2,10 @@
 
 Distributed tracing backed by AWS X-Ray.
 
-**AWS services:** AWS X-Ray. Tracer provisions no resources of its own; it turns on active tracing for the app's Lambda computes.
+**AWS services:** AWS X-Ray. Tracer provisions no resources of its own; it turns on active tracing for the app's Lambda computes and X-Ray tracing on the shared API Gateway REST API stage.
 
-> An enabled `Tracer` turns on X-Ray Active tracing for every Lambda compute in the app.
+> An enabled `Tracer` turns on X-Ray Active tracing for every Lambda compute in the app,
+> and X-Ray tracing on the stage of the app's shared REST API, so a trace starts at API Gateway.
 > Setting `enabled: false` opts out only that instance. Container computes do not provision
 > an X-Ray collector. X-Ray is billed per trace recorded or retrieved.
 
@@ -89,7 +90,7 @@ Mock data persists to disk at `.cdk-blocks/local/data/{fullId}/traces.json` acro
 - **Lambda daemon:** No additional charge — the X-Ray daemon is built into the Lambda runtime
 - **Cost drivers:** Number of traced invocations × sampling rate
 - **Cost optimization:** Configure X-Ray sampling rules to keep recorded-trace volume (and cost) low for high-throughput functions
-- With no enabled `Tracer`, Blocks does not turn on Lambda Active tracing.
+- With no enabled `Tracer`, Blocks does not turn on Lambda Active tracing or API Gateway stage tracing.
 
 ## See also
 

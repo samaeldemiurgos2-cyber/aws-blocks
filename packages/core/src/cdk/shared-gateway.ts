@@ -139,7 +139,14 @@ export interface SharedGateway {
  *
  * The stage carries request throttling from `defaults.throttling` so a runaway
  * client cannot saturate the backend, and optional structured JSON access
- * logging when `defaults.accessLogging` is on.
+ * logging when `defaults.accessLogging` is on. X-Ray tracing on the stage
+ * follows the app's tracing switch: `finalizeTracing` turns it on when the app
+ * contains a `Tracer`.
+ *
+ * The default `execute-api` endpoint accepts TLS 1.2 or later: an enhanced
+ * security policy for its endpoint type (`SecurityPolicy_TLS12_2018_EDGE`
+ * edge-optimized, `SecurityPolicy_TLS13_1_2_PQ_2025_09` Regional) with the
+ * `BASIC` endpoint access mode.
  * REST access logging requires the account-level CloudWatch Logs role,
  * provisioned once per stack via {@link ensureApiGatewayAccount}; the stage
  * depends on it so a clean-account first deploy applies the account setting
@@ -204,6 +211,24 @@ export function createSharedGateway(scope: Construct, props: SharedGatewayProps)
 				: {}),
 		},
 	});
+
+	// TLS 1.2 or later on the default `execute-api` endpoint. A REST API without
+	// a policy gets API Gateway's TLS_1_0 default, which also accepts TLS 1.0 and
+	// 1.1. `RestApi` has no prop for the API's own policy (only `DomainName` has
+	// one), so it is set on the CloudFormation resource. Each endpoint type has
+	// its own policy set: the edge-optimized one keeps the TLS 1.2 suites of the
+	// legacy `TLS_1_2` policy; the Regional one is the policy the REST front
+	// door's custom domain uses (TLS 1.2 and 1.3, preferring hybrid post-quantum
+	// key exchange). An existing API can't move from TLS_1_0 to the legacy
+	// TLS_1_2, so both are enhanced `SecurityPolicy_*` policies, which need an
+	// endpoint access mode: `BASIC` adds no host-matching check (`STRICT` would).
+	// Both properties update in place; API Gateway takes about 15 minutes to
+	// apply a policy change and keeps serving requests meanwhile.
+	const cfnRestApi = restApi.node.defaultChild as apigateway.CfnRestApi;
+	cfnRestApi.securityPolicy = regionalEndpoint
+		? apigateway.SecurityPolicy.TLS13_1_2_PQ_2025_09
+		: apigateway.SecurityPolicy.TLS12_2018_EDGE;
+	cfnRestApi.endpointAccessMode = apigateway.EndpointAccessMode.BASIC;
 
 	// The stage must be created after the account setting is in place, or a
 	// clean-account first deploy fails at CreateStage.

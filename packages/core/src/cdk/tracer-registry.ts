@@ -1,5 +1,6 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
+import type { CfnStage, RestApi } from 'aws-cdk-lib/aws-apigateway';
 import { type IRole, PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import type { Construct } from 'constructs';
 import { getComputes } from './compute/compute-registry.js';
@@ -38,13 +39,23 @@ function hasTracer(root: Construct): boolean {
  * compute only flips its own tracing mode (e.g. Lambda `TracingConfig: Active`);
  * the permission to publish segments is a single stack-level concern.
  *
+ * It also turns on X-Ray tracing on the stage of the backend's shared REST API
+ * (when one was built), so a trace starts at API Gateway rather than at the
+ * function. API Gateway sends those segments itself; the execution role needs
+ * no grant for them.
+ *
  * @param scope - Any construct in the backend (used to locate the backend root + computes).
  * @param executionRole - The shared execution role every compute assumes; granted
  *   X-Ray publish once when tracing is enabled.
  */
 export function finalizeTracing(scope: Construct, executionRole: IRole): void {
-	if (!hasTracer(getBlocksRoot(scope))) return;
+	const root = getBlocksRoot(scope);
+	if (!hasTracer(root)) return;
 	for (const compute of getComputes(scope)) compute.enableTracing();
+	// The shared gateway is built before this runs (see buildSharedGateway). The
+	// L2 Stage takes `tracingEnabled` only at construction, so set the L1.
+	const gateway = (root as { _sharedGateway?: { restApi: RestApi } })._sharedGateway;
+	if (gateway) (gateway.restApi.deploymentStage.node.defaultChild as CfnStage).tracingEnabled = true;
 	// One grant on the shared role rather than one per traced compute.
 	executionRole.addToPrincipalPolicy(
 		new PolicyStatement({

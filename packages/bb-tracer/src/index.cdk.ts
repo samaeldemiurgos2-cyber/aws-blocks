@@ -13,10 +13,11 @@ export type { AnnotationValue, Segment, TracerOptions } from './types.js';
  *
  * Tracing is **presence-gated and fleet-wide**: constructing a `Tracer` records
  * that the app wants tracing, and at synth the framework enables X-Ray on every
- * compute in the stack. `enabled: false` only opts *this* Tracer
+ * compute in the stack and on the stage of the shared API Gateway REST API, so a
+ * trace starts at API Gateway. `enabled: false` only opts *this* Tracer
  * out of that vote — it is **not** a global off switch: if any other `Tracer`
- * exists, X-Ray still turns on for every compute. To keep X-Ray off, construct
- * no `Tracer` at all. (X-Ray is a costed service, so this is deliberately opt-in.)
+ * exists, X-Ray still turns on for every compute and the REST API stage. To keep
+ * X-Ray off, construct no `Tracer` at all. (X-Ray is a costed service, so this is deliberately opt-in.)
  */
 export class Tracer extends Scope {
 	constructor(scope: ScopeParent, id: string, options?: TracerOptions) {
@@ -24,7 +25,8 @@ export class Tracer extends Scope {
 
 		if (options?.enabled !== false) {
 			// Tracing is presence-gated: creating a Tracer signals that the app
-			// wants tracing. At finalize, every compute in the stack is enabled.
+			// wants tracing. At finalize, every compute in the stack and the
+			// shared REST API's stage are enabled.
 			// The Tracer never pokes an individual compute directly.
 			registerTracer(this);
 		}

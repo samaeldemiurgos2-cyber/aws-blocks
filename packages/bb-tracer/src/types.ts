@@ -64,7 +64,8 @@ export interface TracerOptions {
 	 * **At deploy time this is not a global off switch.** Tracing is presence-gated
 	 * and fleet-wide: `enabled: false` only means *this* `Tracer` doesn't opt in.
 	 * If any other `Tracer` exists in the app, X-Ray is still enabled on every
-	 * compute. To keep X-Ray off, don't construct a `Tracer` at all.
+	 * compute and on the shared REST API's stage. To keep X-Ray off, don't
+	 * construct a `Tracer` at all.
 	 */
 	enabled?: boolean;
 
