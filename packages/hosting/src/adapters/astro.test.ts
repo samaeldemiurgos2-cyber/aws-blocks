@@ -907,3 +907,298 @@ void describe('astroAdapter — build of an app that configures its own adapter'
     );
   });
 });
+
+// `@astrojs/node` raises its minimum Astro version in minor and patch
+// releases too, so the Astro major alone doesn't pick a release that installs.
+void describe('astroAdapter — the @astrojs/node release for an app without an adapter', () => {
+  /** Astro peer range per `@astrojs/node` release, a sample of the published ones. */
+  const PUBLISHED: Record<string, string> = {
+    '7.0.4': '^4.0.0',
+    '8.3.4': '^4.2.0',
+    '9.5.3': '^5.14.3',
+    '9.5.5': '^5.17.3',
+    '10.0.6': '^6.0.0',
+    '10.1.1': '^6.3.0',
+    '10.1.4': '^6.3.0',
+    '11.1.2': '^7.0.0',
+    '11.1.15': '^7.2.1',
+    '11.2.3': '^7.5.0',
+  };
+
+  let tmp: string;
+  let commands: string[][];
+  let stderr: string;
+  /** What `npm view` prints; an `Error` makes it fail. */
+  let registryAnswer: string | Error;
+  let failingCommand: string | undefined;
+  /** The package versions an install command puts in node_modules. */
+  let installedByCommand: Record<string, string>;
+  let lookups: { command: string[]; options: Parameters<typeof spawn.output>[2] }[];
+
+  const installPackage = (name: string, manifest: Record<string, unknown>): void => {
+    const dir = path.join(tmp, 'node_modules', name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, main: 'index.js', ...manifest }));
+    fs.writeFileSync(path.join(dir, 'index.js'), '');
+  };
+
+  /** Runs the adapter with `astroVersion` installed and returns the commands that ran before the build. */
+  const installsFor = (astroVersion: string): string[][] => {
+    installPackage('astro', { version: astroVersion });
+    commands = [];
+    astroAdapter({ projectDir: tmp, skipBuild: false });
+    return commands.slice(0, -1);
+  };
+
+  const errorFor = (astroVersion: string): HostingError => {
+    let caught: HostingError | undefined;
+    assert.throws(
+      () => installsFor(astroVersion),
+      (error: HostingError) => {
+        caught = error;
+        return true;
+      },
+    );
+    assert.ok(caught);
+    return caught;
+  };
+
+  const npmInstall = (...spec: string[]): string[] =>
+    ['npm', 'install', '--save', '--no-audit', '--no-fund', '--silent', ...spec];
+
+  beforeEach(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'astro-adapter-node-version-'));
+    fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ name: 'app', scripts: { build: 'astro build' } }));
+    fs.writeFileSync(
+      path.join(tmp, 'astro.config.mjs'),
+      "export default { output: 'server', image: { service: { entrypoint: 'astro/assets/services/noop' } } };\n",
+    );
+    commands = [];
+    stderr = '';
+    failingCommand = undefined;
+    installedByCommand = {};
+    lookups = [];
+    registryAnswer = JSON.stringify(
+      Object.entries(PUBLISHED).map(([version, range]) => ({ version, 'peerDependencies.astro': range })),
+    );
+    mock.method(process.stderr, 'write', (chunk: string) => {
+      stderr += chunk;
+      return true;
+    });
+    mock.method(spawn, 'output', (...[bin, args, options]: Parameters<typeof spawn.output>) => {
+      lookups.push({ command: [bin, ...args], options });
+      if (registryAnswer instanceof Error) throw registryAnswer;
+      return registryAnswer;
+    });
+    mock.method(spawn, 'sync', (bin: string, args: readonly string[]) => {
+      commands.push([bin, ...args]);
+      if (args[0] === failingCommand) throw new Error('Command failed (exit code 1)');
+      if (!args.includes('--config')) {
+        for (const [name, version] of Object.entries(installedByCommand)) installPackage(name, { version });
+        return;
+      }
+      fs.writeFileSync(path.join(tmp, '.hosting', 'astro', 'bundled'), '');
+      fs.mkdirSync(path.join(tmp, 'dist', 'server'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'dist', 'server', 'entry.mjs'), '');
+    });
+  });
+
+  afterEach(() => {
+    mock.restoreAll();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  for (const [astro, range] of [
+    ['4.16.19', '^8'],
+    ['5.18.2', '^9'],
+    ['6.4.8', '^10'],
+    ['7.5.4', '^11'],
+    ['7.6.0-beta.1', '^11'],
+  ]) {
+    it(`installs @astrojs/node ${range} for Astro ${astro}`, () => {
+      assert.deepStrictEqual(installsFor(astro), [npmInstall(`@astrojs/node@${range}`)]);
+    });
+  }
+
+  it('pins the newest release that accepts an Astro older than the newest release needs', () => {
+    assert.deepStrictEqual(installsFor('7.4.14'), [npmInstall('--save-exact', '@astrojs/node@11.1.15')]);
+  });
+
+  it('skips the releases that need Astro 6.4 on Astro 6.3', () => {
+    assert.deepStrictEqual(installsFor('6.3.8'), [npmInstall('--save-exact', '@astrojs/node@10.1.1')]);
+  });
+
+  it('looks the release up in the app directory, with a time limit', () => {
+    installsFor('7.4.14');
+    assert.strictEqual(lookups.length, 1);
+    const [{ command, options }] = lookups;
+    assert.deepStrictEqual(command.slice(0, 5), ['npm', 'view', '@astrojs/node@>=7', 'version', 'peerDependencies.astro']);
+    assert.ok(command.includes('--fetch-retries=1'));
+    assert.strictEqual(options.cwd, tmp);
+    assert.strictEqual(options.timeout, 30_000);
+  });
+
+  it('installs the newest 9.x with npm on an older Astro 5, without a lookup', () => {
+    assert.deepStrictEqual(installsFor('5.14.0'), [npmInstall('@astrojs/node@^9')]);
+    assert.deepStrictEqual(lookups, []);
+  });
+
+  it('stops with the Astro update when npm refuses the newest 9.x on an older Astro 5', () => {
+    failingCommand = 'install';
+    for (const astro of ['5.14.0', '5.17.2']) {
+      const error = errorFor(astro);
+      assert.strictEqual(error.code, 'AstroBridgeInstallError');
+      assert.ok(error.resolution.includes('astro@^5.17.3 @astrojs/node@^9.5.4`'), error.resolution);
+      assert.deepStrictEqual(commands, [npmInstall('@astrojs/node@^9')]);
+    }
+    assert.doesNotMatch(errorFor('5.17.3').resolution, /astro@\^/);
+  });
+
+  for (const [astro, node, warning] of [
+    ['6.4.8', '10.1.4', /advisories cover @astrojs\/node 10\.1\.4.*`npm install .*astro@latest @astrojs\/node@latest`/],
+    ['7.4.14', '11.1.11', /advisories cover @astrojs\/node 11\.1\.11/],
+    ['7.4.14', '11.1.12', /11\.1\.12 is not the newest release/],
+    ['7.4.14', '11.1.15', /11\.1\.15 is not the newest release.*`npm install .*astro@\^7\.5\.0 @astrojs\/node@\^11\.2\.0`/],
+    ['7.5.4', '11.2.3', undefined],
+  ] as const) {
+    it(`${warning ? 'warns' : 'does not warn'} after it installs @astrojs/node ${node} for Astro ${astro}`, () => {
+      installedByCommand = { '@astrojs/node': node };
+      installsFor(astro);
+      if (warning) assert.match(stderr, warning);
+      else assert.doesNotMatch(stderr, /⚠️/);
+    });
+  }
+
+  for (const { lockfile, command, exact } of [
+    { lockfile: 'pnpm-lock.yaml', command: ['pnpm', 'add', '--silent'], exact: ['--save-exact'] },
+    { lockfile: 'yarn.lock', command: ['yarn', 'add', '--silent'], exact: [] },
+    { lockfile: 'bun.lock', command: ['bun', 'add'], exact: [] },
+  ]) {
+    it(`installs the newest 9.x on Astro 5 with ${command[0]}, and looks the release up on other majors`, () => {
+      fs.writeFileSync(path.join(tmp, lockfile), '');
+      assert.deepStrictEqual(installsFor('5.14.0'), [[...command, '@astrojs/node@^9']]);
+      assert.deepStrictEqual(installsFor('7.4.14'), [[...command, ...exact, '@astrojs/node@11.1.15']]);
+    });
+  }
+
+  it('reads the single object npm prints when one release matches', () => {
+    registryAnswer = JSON.stringify({ version: '11.1.15', 'peerDependencies.astro': '^7.2.1' });
+    assert.deepStrictEqual(installsFor('7.4.14'), [npmInstall('@astrojs/node@^11')]);
+  });
+
+  it('fails before the install when no release accepts the installed Astro', () => {
+    const error = errorFor('8.0.0');
+    assert.strictEqual(error.code, 'AstroBridgeInstallError');
+    assert.match(error.message, /No @astrojs\/node release accepts the installed Astro 8\.0\.0/);
+    assert.match(error.resolution, /`npm install .*astro@latest @astrojs\/node@latest`/);
+    assert.deepStrictEqual(commands, []);
+  });
+
+  it('uses the release line of the Astro major when the lookup fails', () => {
+    registryAnswer = new Error('Command failed (exit code 1): npm view');
+    assert.deepStrictEqual(installsFor('6.4.8'), [npmInstall('@astrojs/node@^10')]);
+    assert.match(stderr, /Could not look up which @astrojs\/node releases accept Astro 6\.4\.8/);
+
+    // A registry that serves no peer ranges can't say which release fits either.
+    registryAnswer = JSON.stringify([{ version: '10.1.4' }]);
+    assert.deepStrictEqual(installsFor('6.4.8'), [npmInstall('@astrojs/node@^10')]);
+    // The newest 10.x and 11.x don't run on these.
+    assert.deepStrictEqual(installsFor('6.2.2'), [npmInstall('--save-exact', '@astrojs/node@10.0.6')]);
+    assert.deepStrictEqual(installsFor('6.3.8'), [npmInstall('--save-exact', '@astrojs/node@10.1.1')]);
+    assert.deepStrictEqual(installsFor('7.2.3'), [npmInstall('--save-exact', '@astrojs/node@11.1.15')]);
+    assert.deepStrictEqual(installsFor('7.5.5'), [npmInstall('--save-exact', '@astrojs/node@11.1.15')]);
+  });
+
+
+  for (const [astro, lockfile, command] of [
+    ['6.0.0', 'package-lock.json', 'npm install --save --no-audit --no-fund astro@^6.4.0 @astrojs/node@^10.1.4'],
+    ['6.0.6', 'pnpm-lock.yaml', 'pnpm add astro@^6.4.0 @astrojs/node@^10.1.4'],
+    ['7.0.0', 'pnpm-lock.yaml', 'pnpm add astro@^7.5.0 @astrojs/node@^11.2.0'],
+    ['7.2.2', 'package-lock.json', 'npm install --save --no-audit --no-fund astro@^7.5.0 @astrojs/node@^11.2.0'],
+  ]) {
+    it(`stops before the install on Astro ${astro} (${lockfile})`, () => {
+      fs.writeFileSync(path.join(tmp, lockfile), '');
+      const error = errorFor(astro);
+      assert.strictEqual(error.code, 'AstroBridgeInstallError');
+      assert.ok(error.message.includes(`the installed Astro ${astro} lack security fixes`), error.message);
+      assert.ok(error.resolution.includes(`\`${command}\``), error.resolution);
+      assert.deepStrictEqual(commands, []);
+    });
+  }
+
+  for (const adapter of ['', "adapter: { name: '@astrojs/node' }, "]) {
+    for (const { astro, node, update, serves } of [
+      { astro: '7.2.1', node: '11.1.3', update: 'astro@^7.5.0 @astrojs/node@^11.2.0', serves: ['7.2.3', '11.1.3'] },
+      { astro: '6.3.0', node: '10.0.6', update: '--save-exact @astrojs/node@10.1.1', serves: ['6.2.2', '10.0.6'] },
+      { astro: '6.4.8', node: '10.0.6', update: '@astrojs/node@^10.1.4', serves: ['6.4.8', '10.1.1'] },
+    ]) {
+      it(`fails on Astro ${astro} with an installed @astrojs/node ${node} (${adapter ? 'own' : 'no'} adapter)`, () => {
+        fs.writeFileSync(
+          path.join(tmp, 'astro.config.mjs'),
+          `export default { output: 'server', ${adapter}image: { service: { entrypoint: 'astro/assets/services/noop' } } };\n`,
+        );
+        installPackage('@astrojs/node', { version: node });
+        const error = errorFor(astro);
+        assert.strictEqual(error.code, 'AstroNodeVersionError');
+        assert.ok(error.resolution.includes(` ${update}\``), error.resolution);
+
+        installPackage('@astrojs/node', { version: serves[1] });
+        assert.deepStrictEqual(installsFor(serves[0]), []);
+      });
+    }
+  }
+
+  it('fails when the install also updates Astro to a version the installed release cannot start on', () => {
+    installedByCommand = { '@astrojs/node': '10.0.6', astro: '6.4.8' };
+    const error = errorFor('6.2.2');
+    assert.strictEqual(error.code, 'AstroNodeVersionError');
+    assert.match(error.message, /Astro 6\.4\.8 is installed/);
+  });
+
+  it('builds with the @astrojs/node 11.1.2 an Astro 7.0.0 app already has', () => {
+    installPackage('@astrojs/node', { version: '11.1.2', peerDependencies: { astro: '^7.0.0' } });
+    assert.deepStrictEqual(installsFor('7.0.0'), []);
+    assert.doesNotMatch(stderr, /accepts Astro/);
+  });
+
+  it('names the update of both packages when Astro 7.0.0 has an @astrojs/node 9', () => {
+    installPackage('@astrojs/node', { version: '9.5.5', peerDependencies: { astro: '^5.17.3' } });
+    assert.deepStrictEqual(installsFor('7.0.0'), []);
+    assert.ok(stderr.includes('astro@^7.5.0 @astrojs/node@^11.2.0`'), stderr);
+  });
+
+  it('suggests the command for the installed Astro when the install fails', () => {
+    failingCommand = 'install';
+    const error = errorFor('7.4.14');
+    assert.strictEqual(error.code, 'AstroBridgeInstallError');
+    assert.match(error.resolution, /`npm install --save --no-audit --no-fund --save-exact @astrojs\/node@11\.1\.15`/);
+  });
+
+  for (const [astro, node, astroRange] of [
+    ['5.7.0', '9.5.5', '^5.17.3'],
+    ['7.4.14', '11.2.3', '^7.5.0'],
+    ['4.0.0', '7.0.4', '^4.0.0'],
+  ]) {
+    it(`does not warn about an installed @astrojs/node ${node} on Astro ${astro}`, () => {
+      installPackage('@astrojs/node', { version: node, peerDependencies: { astro: astroRange } });
+
+      assert.deepStrictEqual(installsFor(astro), []);
+      assert.doesNotMatch(stderr, /accepts Astro/);
+    });
+  }
+
+  it('keeps an installed @astrojs/node made for another Astro major, and names the fix', () => {
+    installPackage('@astrojs/node', { version: '9.5.5', peerDependencies: { astro: '^5.17.3' } });
+
+    assert.deepStrictEqual(installsFor('7.4.14'), []);
+    assert.match(stderr, /@astrojs\/node 9\.5\.5 accepts Astro \^5\.17\.3, but Astro 7\.4\.14 is installed/);
+
+    failingCommand = 'run';
+    const error = errorFor('7.4.14');
+    assert.strictEqual(error.code, 'AstroBuildError');
+    assert.match(error.resolution, /Run `npm install .*--save-exact @astrojs\/node@11\.1\.15`/);
+
+    fs.writeFileSync(path.join(tmp, 'pnpm-lock.yaml'), '');
+    assert.match(errorFor('7.4.14').resolution, /Run `pnpm add --save-exact @astrojs\/node@11\.1\.15`/);
+  });
+});

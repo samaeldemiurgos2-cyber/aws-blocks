@@ -1013,9 +1013,35 @@ without the app's `node_modules`, so the Astro adapter makes the build bundle
 the app's dependencies into the server output. What it does depends on the
 `adapter` field of your `astro.config`:
 
-- **No `adapter`**, with `output: 'server'`: the build installs
-  `@astrojs/node`, saves it to your `package.json`, and builds with it in
-  `standalone` mode. You don't configure anything.
+- **No `adapter`**, with `output: 'server'`: the build installs an
+  `@astrojs/node` release that fits your installed Astro version, saves it to
+  your `package.json`, and builds with it in `standalone` mode. Commit that
+  change and the lockfile. In a pnpm workspace whose lockfile is not in the
+  app's directory, the build installs with npm, and the next
+  `pnpm install --frozen-lockfile` fails. There, add an `@astrojs/node` release
+  that fits your Astro to the app with `pnpm add` before the first deploy.
+
+  Use the newest release of your Astro major, and update `@astrojs/node`
+  together with Astro: some older versions fail to build. Synth stops with
+  `AstroBridgeInstallError` and the command that updates both packages when the
+  `@astrojs/node` releases that support your Astro lack security fixes that a
+  newer version of the same Astro major brings: on Astro 6.0.0 to 6.0.6, on
+  Astro 7.0.0 to 7.2.2, and on Astro 5 before 5.17.3 when the package manager
+  refuses `@astrojs/node` 9.5.4 or later. In other cases the build installs the
+  newest release that runs, and prints a warning with an update command when it
+  isn't the newest one or a security advisory covers it. That is always so on
+  Astro 4, 5 and 6, which have no `@astrojs/node` release without a known
+  advisory. If the registry lookup fails, the build prints a warning and can
+  install an older release.
+
+  An `@astrojs/node` that is already installed is kept. If it is made for
+  another Astro major, for example after an Astro upgrade, the build prints a
+  warning with the command that installs a matching release. Synth fails with
+  `AstroNodeVersionError` and an update command when the installed pair builds
+  but its server crashes at start, whether Hosting or you configured the
+  adapter: `@astrojs/node` 11.1.3 or later on Astro 7.0.0 to 7.2.2, and
+  `@astrojs/node` 10.0.x on Astro 6 from 6.3.0 on. You can get the second pair
+  when you update Astro 6 and keep the version that Hosting saved.
 - **`adapter: node({ mode: 'standalone' })`**: your adapter and the rest of
   your config are used as written, and the build also sets Vite's
   `ssr.noExternal: true`. This applies to the build that `Hosting` runs only,
