@@ -15,6 +15,7 @@ import fs, {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -97,6 +98,30 @@ for (const key of ['a', 'b', 'lost']) {
 // ── The current format ──────────────────────────────────────────────────────
 
 describe('the current format', () => {
+	test('a failed overwrite leaves the previous value readable', async () => {
+		const scope = testScope();
+		const store = new KVStore(scope, 'kv');
+		await store.put('a', 'original');
+		const dir = dataDir(scope, 'kv');
+		renameSync(dir, `${dir}.away`);
+		await assert.rejects(store.put('a', 'replacement'), { code: 'ENOENT' });
+		renameSync(`${dir}.away`, dir);
+		assert.equal(await store.get('a'), 'original');
+	});
+
+	test('the next successful put does not persist a failed insert', async () => {
+		const scope = testScope();
+		const store = new KVStore(scope, 'kv');
+		const dir = dataDir(scope, 'kv');
+		renameSync(dir, `${dir}.away`);
+		await assert.rejects(store.put('a', 'rejected'), { code: 'ENOENT' });
+		renameSync(`${dir}.away`, dir);
+		await store.put('b', 'saved');
+		const reopened = new KVStore(scope, 'kv');
+		assert.equal(await reopened.get('b'), 'saved');
+		assert.equal(await reopened.get('a'), null);
+	});
+
 	test('a write gives { version: 2, items } with the exact DynamoDB items', async () => {
 		const scope = testScope();
 		const store = new KVStore(scope, 'kv');

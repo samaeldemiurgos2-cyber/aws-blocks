@@ -202,6 +202,8 @@ export class KVStore<
 	/**
 	 * Store a value at the given key. Overwrites any existing value unless
 	 * conditions are specified.
+	 * If the local mock cannot save the write, the key keeps its previous value
+	 * or stays absent if it was new.
 	 *
 	 * On a store with a declared `key`, `put` writes the key fields from the key, so
 	 * the value may leave them out. A value whose key field disagrees with the key
@@ -264,15 +266,21 @@ export class KVStore<
 		// inputs (incl. the combined case). Conditions see an expired item until
 		// DynamoDB deletes it, as on AWS.
 		const condition = putCondition(this.model, present);
+		const existing = this.data.get(keyStr);
 		if (condition.existence || condition.check) {
-			const existing = this.data.get(keyStr);
 			const absentOk = condition.existence && existing === undefined;
 			const valueOk = condition.check !== undefined && valueCheckHolds(condition.check, existing);
 			if (!absentOk && !valueOk) throw conditionalCheckFailed(condition.retriable);
 		}
 
 		this.data.set(keyStr, item);
-		this.flushToDisk();
+		try {
+			this.flushToDisk();
+		} catch (error) {
+			if (existing === undefined) this.data.delete(keyStr);
+			else this.data.set(keyStr, existing);
+			throw error;
+		}
 	}
 
 	/**
