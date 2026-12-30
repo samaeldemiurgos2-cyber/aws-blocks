@@ -311,6 +311,8 @@ If you will immediately self-test the frontend, add `npm run deploy -- --wait-li
 
 **Stack naming.** The deploy scripts name stacks from `stackId` in `.cdk-blocks/config.json` (generated at scaffold time, e.g. `my-app-a3x9kf`): production is `<stackId>-prod`, sandbox is `<stackId>-<username>-<random>`. Use these names when inspecting stacks (e.g. `aws cloudformation describe-stacks --stack-name <stackId>-prod`). To rename, edit `stackId`; for computed names, edit `cdk-blocks/index.cdk.ts`. A stack name must not start with `aws` in any letter case: the deploy stops at synth with an error that names the fix.
 
+**Compliance checks.** To run cdk-nag or another CDK check on every synth, register it on the app at the end of `cdk-blocks/index.cdk.ts`, after `BlocksStack.create` and `Hosting`. It covers the resources CDK Blocks adds during synthesis too. Before acknowledging a finding about missing authorization, check every API method: those of a plain `ApiNamespace` are public by default. See [Running cdk-nag and other compliance checks](https://github.com/aws/cdk-blocks/blob/main/docs/guides/compliance-checks.md).
+
 ## CDK Blocks CLI
 
 Run the npm scripts from the app root. They call the `cdk-blocks` bin of the installed `aws-cdk-blocks`, without downloading a CLI. The bin is on `PATH` only inside package scripts, so always use `npm run <task>`. Pass positional arguments directly (`npm run docs KVStore`) and put flags after `--` (`npm run dev -- --port 4000`).

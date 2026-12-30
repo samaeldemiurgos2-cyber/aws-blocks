@@ -175,6 +175,37 @@ describe('ApiUrl output and the Hosting front-door claim', () => {
 	});
 });
 
+describe('app-level Aspects (cdk-nag and similar checks)', () => {
+	// docs/guides/compliance-checks.md says that a check an app adds with
+	// `Aspects.of(app).add(...)` after `BlocksStack.create` sees every resource.
+	// The `cloudfront` front-door Distribution is created by CDK Blocks' own Aspect
+	// during synthesis, so the guide's claim that the check still sees it rests on
+	// this test.
+	test('user aspect on the app visits the cloudfront front-door Distribution', async () => {
+		const app = new cdk.App();
+		await BlocksStack.create(app, 'UserAspectFrontDoorStack', {
+			backendHandlerPath: handlerPath,
+			backendCDKPath: sideEffectBackendPath,
+			defaults: BlocksPresets.production,
+			defaultComputeFactory: stubComputeFactory,
+			apiFrontDoor: 'cloudfront',
+		});
+		const visited = new Set<string>();
+		cdk.Aspects.of(app).add({
+			visit(node) {
+				if (cdk.CfnResource.isCfnResource(node)) visited.add(node.cfnResourceType);
+			},
+		});
+		const template = app.synth().getStackByName('UserAspectFrontDoorStack').template;
+		const types = Object.values(template.Resources as Record<string, { Type: string }>).map((r) => r.Type);
+		assert.ok(types.includes('AWS::CloudFront::Distribution'), 'the front door should be synthesized');
+		assert.ok(
+			visited.has('AWS::CloudFront::Distribution'),
+			`the app's Aspect should visit the front-door Distribution, visited: ${[...visited].sort().join(', ')}`,
+		);
+	});
+});
+
 describe('apiWaf', () => {
 	const withWaf = (scope: Construct, id: string, extra: Record<string, unknown>) =>
 		BlocksStack.create(scope, id, {
