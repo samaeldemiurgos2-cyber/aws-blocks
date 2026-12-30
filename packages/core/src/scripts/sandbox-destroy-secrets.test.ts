@@ -7,6 +7,7 @@
 import assert from 'node:assert';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
@@ -66,6 +67,43 @@ describe('sandbox destroy deletes the sandbox SSM secrets', () => {
 			throw awsError('ParameterNotFound');
 		});
 		assert.deepStrictEqual(deleted, []);
+	});
+
+	it('deletes with environment access keys before AWS_PROFILE, as the CDK deploy does', async () => {
+		const credentials = join(root, 'credentials');
+		writeFileSync(
+			credentials,
+			'[other-account]\naws_access_key_id = AKIAPROFILE\naws_secret_access_key = profile-secret\n',
+		);
+		const signedBy: string[] = [];
+		const ssm = createServer((req, res) => {
+			signedBy.push((req.headers.authorization ?? '').split('Credential=')[1]?.split('/')[0] ?? 'unsigned');
+			res.writeHead(200, { 'Content-Type': 'application/x-amz-json-1.1' });
+			res.end('{}');
+		});
+		await new Promise<void>((resolve) => ssm.listen(0, '127.0.0.1', resolve));
+		const savedEnv = { ...process.env };
+		try {
+			const address = ssm.address();
+			assert.ok(address && typeof address === 'object');
+			delete process.env.AWS_SESSION_TOKEN;
+			Object.assign(process.env, {
+				HOME: root,
+				AWS_ENDPOINT_URL_SSM: `http://127.0.0.1:${address.port}`,
+				AWS_REGION: 'eu-west-1',
+				AWS_ACCESS_KEY_ID: 'AKIAENVIRONMENT',
+				AWS_SECRET_ACCESS_KEY: 'environment-secret',
+				AWS_PROFILE: 'other-account',
+				AWS_SHARED_CREDENTIALS_FILE: credentials,
+				AWS_CONFIG_FILE: join(root, 'no-config'),
+			});
+			assert.deepStrictEqual(await deleteSandboxSecrets(root), ['/zz-app-dev-abc123-db-url']);
+			assert.deepStrictEqual(signedBy, ['AKIAENVIRONMENT']);
+		} finally {
+			process.env = savedEnv;
+			ssm.closeAllConnections();
+			ssm.close();
+		}
 	});
 
 	it('warns with the parameter name and the delete command when SSM refuses, and does not fail', async () => {

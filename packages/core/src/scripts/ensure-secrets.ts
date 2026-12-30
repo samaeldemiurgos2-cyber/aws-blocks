@@ -15,7 +15,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dbConnectionParameterName } from '../db-naming.js';
 import { getStackName } from './stack-id.js';
-import { resolveDeploymentTarget } from './deployment-target.js';
+import { deploymentClientCredentials, resolveDeploymentTarget } from './deployment-target.js';
 
 /** The one SSM call {@link deleteSandboxSecrets} makes; injectable for tests. */
 export type DeleteParameterSender = (name: string) => Promise<void>;
@@ -64,12 +64,12 @@ export async function deleteSandboxSecrets(
   return [parameterName];
 }
 
-/** DeleteParameter with the Region and CDK profile the sandbox deploy wrote the parameter with. */
+/** DeleteParameter with the Region and credentials the sandbox deploy used (see {@link deploymentClientCredentials}). */
 async function ssmDeleteParameter(projectRoot: string | undefined): Promise<DeleteParameterSender> {
   // Loaded on demand, so importing this module stays cheap.
   const { SSMClient, DeleteParameterCommand } = await import('@aws-sdk/client-ssm');
   const target = await resolveDeploymentTarget({ projectRoot });
-  const client = new SSMClient({ region: target.region ?? undefined, profile: target.profile });
+  const client = new SSMClient({ region: target.region ?? undefined, ...deploymentClientCredentials(target) });
   return async (name) => {
     await client.send(new DeleteParameterCommand({ Name: name }));
   };

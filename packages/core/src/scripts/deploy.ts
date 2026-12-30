@@ -18,7 +18,7 @@ import { join, relative, resolve, dirname } from 'node:path';
 import { loadProductionEnv } from './ensure-secrets.js';
 import { assertAwsCredentials } from './preflight-credentials.js';
 import { assemblyBootstrapFailure } from './preflight-bootstrap.js';
-import { resolveDeploymentTarget } from './deployment-target.js';
+import { deploymentClientCredentials, resolveDeploymentTarget } from './deployment-target.js';
 import { trackCommand } from '../telemetry/trackCommand.js';
 import { getCdkTelemetryEnv, getFrameworkSinkEnv } from './cdk-telemetry-env.js';
 import { runStreaming, buildCdkDeployArgs, buildCdkSynthArgs, formatDeploySignal } from './deploy-stream.js';
@@ -663,8 +663,9 @@ async function runDeploy(options: DeployOptions) {
       // For a compute deploy, also wait on the fire-and-forget `/*`
       // invalidation. The output carries `<distributionId>/<invalidationId>`;
       // parseInvalidationId degrades a malformed/empty pair to the config-only
-      // wait. Resolve the Region/profile the deploy itself used (SDK v3 clients
-      // don't read cdk.json or AWS_DEFAULT_PROFILE — see resolveDeploymentTarget),
+      // wait. Resolve the Region/credentials the deploy itself used (SDK v3 clients
+      // don't read cdk.json or AWS_DEFAULT_PROFILE, and prefer AWS_PROFILE over
+      // environment keys — see deploymentClientCredentials),
       // and load the CloudFront SDK lazily so a deploy without `--wait-live`, or
       // a pure-static one, never pays for it.
       let invalidationComplete: InvalidationProbe | undefined;
@@ -674,7 +675,7 @@ async function runDeploy(options: DeployOptions) {
         const { distributionId, invId } = parsedInvalidation;
         const target = await resolveDeploymentTarget({ projectRoot: options.projectRoot });
         const { CloudFrontClient, GetInvalidationCommand } = await import('@aws-sdk/client-cloudfront');
-        const cloudfront = new CloudFrontClient({ region: target.region ?? undefined, profile: target.profile });
+        const cloudfront = new CloudFrontClient({ region: target.region ?? undefined, ...deploymentClientCredentials(target) });
         destroyClient = () => cloudfront.destroy();
         invalidationComplete = makeInvalidationProbe(
           cloudfront,

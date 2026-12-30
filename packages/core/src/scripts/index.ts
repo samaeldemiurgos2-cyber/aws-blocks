@@ -31,7 +31,12 @@ export {
 } from './deploy-history.js';
 export { type DeployedStack, type DeployOptions, deploy } from './deploy.js';
 export { BACKEND_OUTPUT_KEY, OUTPUTS_DIR, OUTPUTS_FILE, type OutputsStage, outputsFileIn } from './deploy-outputs.js';
-export { type DeploymentTarget, resolveDeploymentTarget } from './deployment-target.js';
+export {
+	type DeploymentClientCredentials,
+	type DeploymentTarget,
+	deploymentClientCredentials,
+	resolveDeploymentTarget,
+} from './deployment-target.js';
 export { type DeployedStackOptions, type DestroyOptions, deployedStackExists, destroy } from './destroy.js';
 export {
 	type DevServerOptions,

@@ -7,6 +7,7 @@
 import assert from 'node:assert';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -26,9 +27,9 @@ interface Run {
 	stderr: string;
 }
 
-function run(args: string[], stdin?: string, env?: Record<string, string>): Promise<Run> {
+function run(args: string[], stdin?: string, env?: Record<string, string>, dir = cwd): Promise<Run> {
 	return new Promise((resolve) => {
-		const options = { cwd, env: { ...process.env, ...env } };
+		const options = { cwd: dir, env: { ...process.env, ...env } };
 		const child = execFile(process.execPath, [CLI, ...args], options, (error, stdout, stderr) => {
 			resolve({ code: error && typeof error.code === 'number' ? error.code : error ? 1 : 0, stdout, stderr });
 		});
@@ -111,6 +112,42 @@ describe('bb-database command line', () => {
 			json(result).error?.message ?? '',
 			/'never-stored' .* is not set, or is not a PostgreSQL connection string/,
 		);
+	});
+
+	test('--stage uses environment access keys before AWS_PROFILE, as the CDK deploy does', async () => {
+		const project = join(cwd, 'keys-and-profile');
+		mkdirSync(join(project, '.cdk-blocks'), { recursive: true });
+		mkdirSync(join(project, 'migrations'));
+		writeFileSync(join(project, '.cdk-blocks', 'config.json'), JSON.stringify({ stackId: 'zz-app' }));
+		const credentials = join(project, 'credentials');
+		writeFileSync(
+			credentials,
+			'[other-account]\naws_access_key_id = AKIAPROFILE\naws_secret_access_key = profile-secret\n',
+		);
+		const signedBy: string[] = [];
+		const ssm = createServer((req, res) => {
+			signedBy.push((req.headers.authorization ?? '').split('Credential=')[1]?.split('/')[0] ?? 'unsigned');
+			res.writeHead(400, { 'Content-Type': 'application/x-amz-json-1.1' });
+			res.end(JSON.stringify({ __type: 'ParameterNotFound' }));
+		});
+		await new Promise<void>((resolve) => ssm.listen(0, '127.0.0.1', resolve));
+		try {
+			const address = ssm.address();
+			assert.ok(address && typeof address === 'object');
+			await run(['status', '--stage', 'production', '--output', 'json'], undefined, {
+				HOME: project,
+				AWS_ENDPOINT_URL_SSM: `http://127.0.0.1:${address.port}`,
+				AWS_REGION: 'eu-west-1',
+				AWS_ACCESS_KEY_ID: 'AKIAENVIRONMENT',
+				AWS_SECRET_ACCESS_KEY: 'environment-secret',
+				AWS_PROFILE: 'other-account',
+				AWS_SHARED_CREDENTIALS_FILE: credentials,
+				AWS_CONFIG_FILE: join(project, 'no-config'),
+			}, project);
+			assert.deepStrictEqual(signedBy, ['AKIAENVIRONMENT']);
+		} finally {
+			ssm.close();
+		}
 	});
 
 	test('a missing migrations directory is a usage error', async () => {

@@ -95,13 +95,14 @@ async function stackNameFor(stage: Stage): Promise<string> {
 	return getStackName({ sandbox: stage === 'sandbox', projectRoot: process.cwd() });
 }
 
+/** An SSM client in the account and Region the app deploys to. */
 async function ssmClient() {
-	const [{ SSMClient }, { resolveDeploymentTarget }] = await Promise.all([
+	const [{ SSMClient }, { deploymentClientCredentials, resolveDeploymentTarget }] = await Promise.all([
 		import('@aws-sdk/client-ssm'),
 		import('@aws-cdk-blocks/core/scripts'),
 	]);
 	const target = await resolveDeploymentTarget({ projectRoot: process.cwd() });
-	return new SSMClient({ region: target.region ?? undefined, profile: target.profile });
+	return new SSMClient({ region: target.region ?? undefined, ...deploymentClientCredentials(target) });
 }
 
 /** The stored connection string of `name`: the stage's SSM parameter, or the local value. */
