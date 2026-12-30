@@ -229,7 +229,7 @@ The backend under [Client API](#client-api--createchat-recommended) applies thes
 | `inferenceConfig` | `{ temperature?, topP?, maxTokens?, stopSequences? }` | Optional inference parameters. |
 | `cacheConfig` | `false \| { strategy: 'auto' \| 'anthropic' }` | [Bedrock prompt caching](./MODELS.md#prompt-caching). On by default (`auto`); `false` sends no cache points. Ignored by other providers. |
 | `cannedResponses` | `Record<string, string> \| string` | Canned-provider response dictionary, or path to a JSON dictionary. Ignored by real model providers. |
-| `guardrail` | `{ identifier, version, trace? }` | Bedrock only. Attach an existing Amazon Bedrock guardrail to every model call. See [Bedrock Guardrails](./MODELS.md#bedrock-guardrails). |
+| `guardrail` | `{ identifier, version, trace?, guardLatestUserMessage?, streamProcessingMode? }` | Bedrock only. Attach an existing Amazon Bedrock guardrail to every model call. See [Bedrock Guardrails](./MODELS.md#bedrock-guardrails). |
 
 Set `model.local` to use a model in local development instead of the canned provider:
 

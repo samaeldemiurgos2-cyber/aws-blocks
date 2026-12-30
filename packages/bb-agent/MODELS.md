@@ -80,6 +80,11 @@ const agent = new Agent(scope, 'agent', {
 
 `identifier` takes a guardrail id or ARN. Create the guardrail outside AWS CDK Blocks (console, CLI, or a CDK `CfnGuardrail`). If the selected provider isn't `bedrock`, `guardrail` fails the turn: `complete()` rejects with `StreamFailed`, carrying the configuration error's message. See [Errors](./README.md#errors).
 
+Two optional settings control which inputs Bedrock checks and when it releases streamed output.
+
+- `guardLatestUserMessage: true` limits input checks to the latest user message containing text or images. Earlier messages fall outside that check. The default is `false`.
+- `streamProcessingMode` defaults to `'sync'`, so Bedrock checks chunks before sending them. With `'async'`, a client can receive text before Bedrock blocks the response. The final `done` chunk includes that text. If the agent saves conversation history, it also stores that text in the assistant’s reply. See [Streaming with guardrails](https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails-streaming.html).
+
 The `guardrails` field (plural) is deprecated: it has no effect, and the agent logs a warning when it is set.
 
 ## Health Checks

@@ -166,7 +166,9 @@ export interface AgentTurnPayload<TContext = DefaultToolContext> {
 
 // @public
 export interface BedrockGuardrail {
+    guardLatestUserMessage?: boolean;
     identifier: string;
+    streamProcessingMode?: 'sync' | 'async';
     trace?: 'enabled' | 'disabled' | 'enabled_full';
     version: string;
 }

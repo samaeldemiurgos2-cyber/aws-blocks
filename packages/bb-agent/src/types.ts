@@ -83,6 +83,13 @@ export interface BedrockGuardrail {
 	version: string;
 	/** Guardrail trace in model responses. Default: Bedrock's (`'enabled'`). */
 	trace?: 'enabled' | 'disabled' | 'enabled_full';
+	/** Limit input checks to the latest user message with text or images. Default: `false`. */
+	guardLatestUserMessage?: boolean;
+	/**
+	 * Check output before releasing it (`'sync'`, the default) or as it streams (`'async'`).
+	 * In async mode, text sent before a block can appear in the final `done` chunk and in stored history.
+	 */
+	streamProcessingMode?: 'sync' | 'async';
 }
 
 export interface InferenceConfig {

@@ -252,6 +252,8 @@ export async function createStrandsModel(config?: ModelConfig, log?: ChildLogger
 					guardrailIdentifier: config.guardrail.identifier,
 					guardrailVersion: config.guardrail.version,
 					...(config.guardrail.trace && { trace: config.guardrail.trace }),
+					...(config.guardrail.guardLatestUserMessage !== undefined && { guardLatestUserMessage: config.guardrail.guardLatestUserMessage }),
+					...(config.guardrail.streamProcessingMode && { streamProcessingMode: config.guardrail.streamProcessingMode }),
 				},
 			}),
 			...(customUserAgent && {

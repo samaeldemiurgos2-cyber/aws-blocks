@@ -3641,6 +3641,23 @@ describe('model-factory', () => {
 		assert.deepStrictEqual(config.guardrailConfig, { guardrailIdentifier: 'gr-abc123', guardrailVersion: '2', trace: 'disabled' });
 	});
 
+	test('forwards Bedrock guardrail options independently, including explicit false', async () => {
+		for (const options of [
+			{ guardLatestUserMessage: false },
+			{ streamProcessingMode: 'sync' },
+			{ guardLatestUserMessage: true, streamProcessingMode: 'async' },
+		] as const) {
+			const model = await createStrandsModel({
+				...BedrockModels.BALANCED,
+				guardrail: { identifier: 'gr-abc123', version: '2', ...options },
+			});
+			assert.ok(model instanceof BedrockModel);
+			assert.deepStrictEqual(model.getConfig().guardrailConfig, {
+				guardrailIdentifier: 'gr-abc123', guardrailVersion: '2', ...options,
+			});
+		}
+	});
+
 	test('omits guardrailConfig when no guardrail is set', async () => {
 		const model = await createStrandsModel({ provider: 'bedrock', modelId: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' });
 		const config = (model as unknown as { getConfig(): { guardrailConfig?: unknown } }).getConfig();
