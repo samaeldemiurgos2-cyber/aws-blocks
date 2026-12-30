@@ -6,14 +6,15 @@ import assert from 'node:assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { App, CfnResource, Duration, Stack } from 'aws-cdk-lib';
+import { App, AssetStaging, CfnResource, Duration, Stack } from 'aws-cdk-lib';
 import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { Certificate } from 'aws-cdk-lib/aws-certificatemanager';
 import type { CfnFunction } from 'aws-cdk-lib/aws-lambda';
 import { RetentionDays } from 'aws-cdk-lib/aws-logs';
 import * as subs from 'aws-cdk-lib/aws-sns-subscriptions';
 import { HostingConstruct, type HostingConstructProps } from './hosting_construct.js';
-import type { DeployManifest } from '../manifest/types.js';
+import { NITRO_CACHE_BUILD_ID_FILE } from '../adapters/nitro_cache_plugin_template.js';
+import type { ComputeResource, DeployManifest } from '../manifest/types.js';
 import { HostingError } from '../hosting_error.js';
 import { generateKvsRouterRequestCode } from './kvs_router.js';
 import {
@@ -1921,6 +1922,68 @@ void describe('HostingConstruct — Error paths', () => {
       VisibilityTimeout: 30,
     });
   });
+
+  /** Synthesize a Nitro app with a server cache; returns its template and the server's staged code asset. */
+  const synthNitroCache = (
+    props: { compute?: HostingConstructProps['compute']; buildId?: string; server?: Partial<ComputeResource> } = {},
+  ) => {
+    // CDK caches staged assets per path within a process; every deploy is a new one.
+    AssetStaging.clearAssetHashCache();
+    const staticDir = createStaticDir();
+    const { compute, ...manifest } = ssrManifest(staticDir, createBundleDir());
+    const app = new App();
+    const stack = new Stack(app, 'TestStack', { env: { account: '111111111111', region: 'us-west-2' } });
+    const hosting = new HostingConstruct(stack, 'Hosting', {
+      manifest: {
+        ...manifest,
+        buildId: props.buildId,
+        compute: { default: { ...compute.default, ...props.server } },
+        cache: { computeResource: 'default', driver: 'nitro-s3' },
+      },
+      compute: props.compute,
+      skipRegionValidation: true,
+    });
+    const template = Template.fromStack(stack);
+    const assets = fs
+      .readdirSync(app.outdir)
+      .filter((name) => fs.existsSync(path.join(app.outdir, name, NITRO_CACHE_BUILD_ID_FILE)));
+    assert.strictEqual(assets.length, 1, 'one code asset holds the build id');
+    return { hosting, template, asset: assets[0], assetDir: path.join(app.outdir, assets[0]) };
+  };
+
+  const webServer: Partial<ComputeResource> = { type: 'http-server', handler: undefined, entrypoint: 'index.mjs' };
+  for (const [host, props] of [
+    ['a Lambda handler', {}],
+    ['a server without the SSR cache guard', { server: { handler: 'missing.handler' } }],
+    ['a Web Function', { compute: { type: 'web-function' }, server: webServer }],
+  ] satisfies [string, Parameters<typeof synthNitroCache>[0]][]) {
+    void it(`ships the id of the deployed assets in the code of ${host}, not in its environment`, () => {
+      // No `buildId`: the construct generates one per deploy.
+      const { hosting, template, asset, assetDir } = synthNitroCache(props);
+
+      const buildId = fs.readFileSync(path.join(assetDir, NITRO_CACHE_BUILD_ID_FILE), 'utf-8');
+      assert.strictEqual(buildId, hosting.buildId);
+      const prefixes = Object.values(template.findResources('Custom::CDKBucketDeployment')).map(
+        (deployment) => deployment.Properties.DestinationBucketKeyPrefix,
+      );
+      assert.ok(prefixes.length > 0);
+      assert.deepStrictEqual([...new Set(prefixes)], [`builds/${buildId}/`]);
+
+      const servers = Object.values(template.toJSON().Resources as Record<string, { Properties?: unknown }>)
+        .map((resource) => JSON.stringify(resource.Properties ?? {}))
+        .filter((properties) => properties.includes('HOSTING_NITRO_CACHE_BUCKET'));
+      assert.strictEqual(servers.length, 1);
+      assert.ok(!servers[0].includes(buildId), 'the server configuration does not carry the build id');
+      assert.ok(JSON.stringify(template.toJSON()).includes(asset.replace('asset.', '')), 'the asset is deployed');
+    });
+  }
+
+  void it('keeps the server code asset of an unchanged build with a fixed build id', () => {
+    const first = synthNitroCache({ buildId: 'fixed-1' });
+    assert.strictEqual(synthNitroCache({ buildId: 'fixed-1' }).asset, first.asset);
+    assert.notStrictEqual(synthNitroCache({ buildId: 'fixed-2' }).asset, first.asset);
+  });
+
 });
 
 // ================================================================

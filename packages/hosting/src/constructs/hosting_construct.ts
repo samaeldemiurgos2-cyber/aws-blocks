@@ -61,6 +61,7 @@ import type { CdnConstruct, CdnConstructProps } from './cdn_construct.js';
 import { buildHostingPlan } from '../plan/hosting-plan.js';
 import { routeSpecificity } from '../plan/route-table.js';
 import { removeUnusedAwsCliLayers } from './aws_cli_layers.js';
+import { NITRO_CACHE_BUILD_ID_FILE } from '../adapters/nitro_cache_plugin_template.js';
 import { prependBasePath } from '../adapters/shared/basepath.js';
 import { albDoor } from './alb_door.js';
 import { AlbConstruct } from './alb_construct.js';
@@ -1097,6 +1098,10 @@ export class HostingConstruct extends Construct {
       // revalidation) are deployed without it.
       const isSsrCompute = name === 'default' || name === 'server';
       const servesServerRoutes = isSsrCompute || serverRouteComputes.has(name);
+
+      if (manifest.cache?.driver === 'nitro-s3' && manifest.cache.computeResource === name) {
+        writeShim(resource.bundle, NITRO_CACHE_BUILD_ID_FILE, buildId);
+      }
 
       // Web Functions host the SSR server only; auxiliary compute (image
       // optimization, revalidation, edge) stays on Lambda.
@@ -3267,7 +3272,7 @@ const frameworkErrorPagesOf = (
   return { ...(notFound ? { notFound } : {}), ...(serverError ? { serverError } : {}) };
 };
 
-/** Write a generated shim into a function's bundle, unless it is already there with the same content. */
+/** Write a generated file into a function's bundle, unless it is already there with the same content. */
 const writeShim = (bundle: string, file: string, code: string): void => {
   const shimPath = path.join(bundle, file);
   if (!fs.existsSync(shimPath) || fs.readFileSync(shimPath, 'utf-8') !== code) fs.writeFileSync(shimPath, code);

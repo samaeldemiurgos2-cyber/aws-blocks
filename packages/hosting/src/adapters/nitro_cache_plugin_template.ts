@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
+ * File at the root of the server bundle that holds the build id of the deployed
+ * assets. It ships with the code, not in an environment variable, because
+ * Lambda updates code and environment in separate steps: between them, the
+ * previous code would fill the new build's cache.
+ */
+export const NITRO_CACHE_BUILD_ID_FILE = 'blocks_cache_build_id';
+
+/**
  * Source for the S3 cache plugin written into the user's
  * `server/plugins/_hosting-cache.mjs` before `nuxt build`. Inlined as
  * a string so it ships inside the compiled package (TypeScript only
@@ -18,11 +26,18 @@
  *   - `HOSTING_NITRO_CACHE_BUCKET` — S3 bucket name
  *   - `HOSTING_NITRO_CACHE_REGION` — bucket region
  *
+ * Every object key starts with the build id the L3 construct writes to
+ * {@link NITRO_CACHE_BUILD_ID_FILE}, because cached HTML references script
+ * files that exist only in its own build. Without the bucket, the region or
+ * the build id, the plugin leaves Nitro's in-memory cache in place.
+ *
  * Honours user-defined cache mounts: if anything is already mounted
  * at `cache`, this plugin no-ops so it never overrides user choice.
  */
 export const NITRO_CACHE_PLUGIN_SOURCE = `import { defineNitroPlugin, useStorage } from '#imports';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { join } from 'node:path';
 
 // 2.3 — externalize @aws-sdk/client-s3 from Nitro's bundle. The
 // Lambda Node 20 runtime ships @aws-sdk/* under /var/runtime/node_modules
@@ -48,9 +63,49 @@ const lazyRequireS3 = () => createRequire(import.meta.url)('@aws-sdk/client-s3')
 const bucket = process.env.HOSTING_NITRO_CACHE_BUCKET;
 const region = process.env.HOSTING_NITRO_CACHE_REGION;
 
-const keyToS3 = (key) => key.replace(/:/g, '/');
+// Nitro loads plugins before import.meta.url is set to a real path. A Web
+// Function may not set LAMBDA_TASK_ROOT, or may set it to another directory;
+// its entry shim changes to the server's directory.
+const readBuildId = () => {
+  const file = [process.env.LAMBDA_TASK_ROOT, process.cwd()]
+    .filter(Boolean)
+    .map((dir) => join(dir, '${NITRO_CACHE_BUILD_ID_FILE}'))
+    .find((candidate) => existsSync(candidate));
+  return file ? readFileSync(file, 'utf-8') : undefined;
+};
+const buildId = bucket ? readBuildId() : undefined;
+
+const buildPrefix = \`\${buildId}/\`;
+const keyToS3 = (key) => buildPrefix + key.replace(/:/g, '/');
+const s3ToKey = (s3Key) => s3Key.slice(buildPrefix.length).replace(/\\//g, ':');
 const log = (msg) =>
   process.stderr.write(\`[hosting:cache] \${msg}\\n\`);
+
+const listKeys = async ({ client, S3Cmds }, base) => {
+  // ListObjectsV2 returns at most 1000 keys per call. Page through
+  // with ContinuationToken so a cache larger than 1000 entries
+  // doesn't silently truncate (which would make getKeys/clear miss
+  // objects and leak storage).
+  const prefix = keyToS3(base ?? '');
+  const keys = [];
+  let continuationToken;
+  do {
+    const res = await client.send(
+      new S3Cmds.ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      }),
+    );
+    for (const obj of res.Contents ?? []) {
+      keys.push(s3ToKey(obj.Key));
+    }
+    continuationToken = res.IsTruncated
+      ? res.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+  return keys;
+};
 
 const makeDriver = ({ client, S3Cmds }) => ({
   name: 'hosting-s3-cache',
@@ -102,46 +157,28 @@ const makeDriver = ({ client, S3Cmds }) => ({
     );
   },
 
-  async getKeys(base) {
-    // ListObjectsV2 returns at most 1000 keys per call. Page through
-    // with ContinuationToken so a cache larger than 1000 entries
-    // doesn't silently truncate (which would make getKeys/clear miss
-    // objects and leak storage).
-    const prefix = base ? keyToS3(base) : undefined;
-    const keys = [];
-    let continuationToken;
-    do {
-      const res = await client.send(
-        new S3Cmds.ListObjectsV2Command({
-          Bucket: bucket,
-          Prefix: prefix,
-          ContinuationToken: continuationToken,
-        }),
-      );
-      for (const obj of res.Contents ?? []) {
-        keys.push(obj.Key.replace(/\\//g, ':'));
-      }
-      continuationToken = res.IsTruncated
-        ? res.NextContinuationToken
-        : undefined;
-    } while (continuationToken);
-    return keys;
-  },
+  getKeys: (base) => listKeys({ client, S3Cmds }, base),
 
   async clear(base) {
     // Batch-delete via DeleteObjects (up to 1000 keys/call) instead of
     // one DeleteObject per key. Unbounded per-key deletes can hit S3's
     // ~3,500 DELETE/s per-prefix limit on a large cache and are far
-    // slower. getKeys already paginated, so this handles >1000 keys.
-    const keys = await this.getKeys(base);
+    // slower. listKeys already paginated, so this handles >1000 keys.
+    const keys = await listKeys({ client, S3Cmds }, base);
     for (let i = 0; i < keys.length; i += 1000) {
       const batch = keys.slice(i, i + 1000);
-      await client.send(
+      const { Errors } = await client.send(
         new S3Cmds.DeleteObjectsCommand({
           Bucket: bucket,
           Delete: { Objects: batch.map((k) => ({ Key: keyToS3(k) })) },
         }),
       );
+      // DeleteObjects answers 200 even when it could not delete some keys.
+      if (Errors?.length) {
+        throw new Error(
+          \`cache clear failed to delete \${Errors.length} of \${batch.length} keys (first: \${Errors[0].Code})\`,
+        );
+      }
     }
   },
 });
@@ -150,6 +187,13 @@ export default defineNitroPlugin((nitroApp) => {
   if (!bucket || !region) {
     log(
       'HOSTING_NITRO_CACHE_BUCKET / _REGION not set — cache stays in-memory ' +
+        '(per-Lambda-container, not shared)',
+    );
+    return;
+  }
+  if (!buildId) {
+    log(
+      '${NITRO_CACHE_BUILD_ID_FILE} not found in the server bundle — cache stays in-memory ' +
         '(per-Lambda-container, not shared)',
     );
     return;

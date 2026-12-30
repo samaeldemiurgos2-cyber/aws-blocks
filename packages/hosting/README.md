@@ -1577,6 +1577,20 @@ and Zeabur presets, not in the `aws-lambda` and `node-server` presets that
 `Hosting` builds. A route whose only caching rule is `isr` is not cached, and
 the build prints a warning naming it. Use `swr: <seconds>` instead.
 
+The server keeps what `swr` and `cache` store in an S3 bucket, under the build
+id that also names the deployed assets, so a page cached by an earlier build,
+whose script files the new build doesn't have, is not served after a deploy.
+The cost is a cold cache after each deploy: the first request for each entry
+renders or computes it again. That holds for everything in Nitro's `cache`
+storage, so also for `defineCachedFunction`, `defineCachedEventHandler` and
+what the app itself writes to `useStorage('cache')`. For data that must
+outlive a deploy, use storage of your own. Entries are deleted after 7 days.
+With `buildId: 'fixed'` in the `@aws-cdk-blocks/core` `Hosting`, the id, and so
+the cache, changes only when the static files do: after a server-only change,
+a cached page stays until it expires.
+While a deploy is running, a cached page can briefly reference script files
+that are not reachable yet, as an uncached page already can.
+
 Synth checks only `ssrDefaultTtl`. It does not see routes the origin makes
 cacheable (`s-maxage`, Next.js `revalidate`, Nuxt `routeRules`, Astro SSR).
 For those, the construct installs a runtime cache guard in front of the SSR
