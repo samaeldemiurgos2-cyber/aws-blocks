@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import type * as cdk from 'aws-cdk-lib';
+import * as cdk from 'aws-cdk-lib';
 import { CfnAccount } from 'aws-cdk-lib/aws-apigateway';
 import { ManagedPolicy, Role, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
 import { markBlocksOwned } from './blocks-roles.js';
@@ -36,14 +36,25 @@ const ACCOUNT_KEY = Symbol.for('BLOCKS_APIGATEWAY_ACCOUNT');
  * but this provisions one per CDK Blocks stack. If two CDK Blocks stacks in the same
  * account+region both enable access logging:
  *   - on deploy, the later stack's role wins (overwrites the account setting); and
- *   - on teardown of that later stack, its role is deleted and the account
- *     setting is left pointing at a now-deleted role — silently breaking access
- *     logging (or blocking `CreateStage`) for the surviving stack until it
- *     redeploys.
- * Enabling `accessLogging` is therefore safe for one CDK Blocks stack per region.
- * Multi-stack support (a shared/imported account) is deferred; if you run
- * multiple CDK Blocks stacks per region, manage the account role out-of-band and
- * leave `accessLogging` to a single owner.
+ *   - on teardown of that later stack, its role is retained (below), so the
+ *     account setting still names a working role and the surviving stack keeps
+ *     logging. Before the role was retained, teardown deleted it and left the
+ *     setting pointing at a now-deleted role — silently breaking access logging
+ *     (or blocking `CreateStage`) for the surviving stack until it redeployed.
+ * Enabling `accessLogging` is still meant for one CDK Blocks stack per region:
+ * the stacks keep repointing one shared setting. Multi-stack support (a
+ * shared/imported account) is deferred; if you run multiple CDK Blocks stacks
+ * per region, manage the account role out-of-band and leave `accessLogging` to
+ * a single owner.
+ *
+ * Both the role and the account resource are created with
+ * `RemovalPolicy.RETAIN`. Deleting an `AWS::ApiGateway::Account` does not reset
+ * the region's setting, so a role deleted with its stack (or when access
+ * logging is turned off) would leave the setting naming a role that no longer
+ * exists, and every other API in the region, CDK Blocks or not, would stop
+ * logging. The cost is one IAM role left behind each time such a stack is
+ * destroyed; it is safe to delete once no region's `aws apigateway get-account`
+ * names it. See D-034 in `docs/DECISIONS.md`.
  */
 export function ensureApiGatewayAccount(stack: cdk.Stack): CfnAccount {
 	const existing = (stack as unknown as Record<symbol, CfnAccount | undefined>)[ACCOUNT_KEY];
@@ -58,12 +69,17 @@ export function ensureApiGatewayAccount(stack: cdk.Stack): CfnAccount {
 	});
 	// Created at stack scope on a block's behalf (Realtime, the shared gateway).
 	markBlocksOwned(role);
+	// Outlives the stack: the region's setting keeps naming this role after the
+	// stack is gone, so deleting it would stop logging for every API in the region.
+	role.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
 
 	// `cloudWatchRoleArn: role.roleArn` already gives CDK an implicit dependency
 	// on the role, so no explicit node.addDependency is needed.
 	const account = new CfnAccount(stack, 'BlocksApiGatewayAccount', {
 		cloudWatchRoleArn: role.roleArn,
 	});
+	// Deleting this resource does not reset the setting; retain it to say so.
+	account.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
 
 	(stack as unknown as Record<symbol, CfnAccount | undefined>)[ACCOUNT_KEY] = account;
 	return account;

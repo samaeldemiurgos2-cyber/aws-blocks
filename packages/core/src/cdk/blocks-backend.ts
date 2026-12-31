@@ -139,7 +139,7 @@ export interface CoreBlocksBackendProps extends BlocksBackendProps {
  * `accessLogging` is deliberately off by default in BOTH presets (see the
  * {@link BlocksDefaults.accessLogging} field doc): enabling it provisions the
  * account/region-level API Gateway CloudWatch Logs role, an AWS-side singleton a
- * second CDK Blocks stack can repoint on deploy or break on teardown. We must NOT
+ * second CDK Blocks stack can repoint on deploy. We must NOT
  * flip that default, but a durable deployment silently having no request-level
  * audit trail is worth surfacing.
  *
@@ -171,7 +171,7 @@ function infoIfDurableWithoutAccessLogging(scope: Construct, defaults: BlocksDef
 			'teardown) but API Gateway access logging is disabled, so it has no request-level audit ' +
 			'trail. It is off by default because enabling it provisions the account/region-level API ' +
 			'Gateway CloudWatch Logs role — an AWS-side singleton that a second AWS CDK Blocks stack in the same ' +
-			'account+region can repoint on deploy or leave broken on teardown (see the `accessLogging` ' +
+			'account+region can repoint on deploy (see the `accessLogging` ' +
 			'field docs on the backend `defaults`). Once you have confirmed a single CDK Blocks stack owns ' +
 			"that role in the region, opt in by setting `accessLogging: true` in this backend's " +
 			'`defaults`; opting in also enables S3 server access logging for any FileBucket, each of ' +

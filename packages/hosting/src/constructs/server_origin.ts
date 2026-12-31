@@ -121,7 +121,9 @@ const ACCOUNT_KEY = Symbol.for('BLOCKS_APIGATEWAY_ACCOUNT');
  *
  * `AWS::ApiGateway::Account` is an account/region-level setting: a second
  * stack in the same account and region that also creates it repoints it on
- * deploy and, on teardown, leaves it pointing at a deleted role.
+ * deploy. Deleting the resource does not reset the setting, so the role and the
+ * account resource are both retained when the stack is deleted: the setting
+ * keeps naming a role that exists, and other APIs in the region keep logging.
  */
 export const ensureApiGatewayAccount = (stack: Stack): CfnAccount => {
   const registry = stack as unknown as Record<symbol, CfnAccount | undefined>;
@@ -136,7 +138,10 @@ export const ensureApiGatewayAccount = (stack: Stack): CfnAccount => {
       iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonAPIGatewayPushToCloudWatchLogs'),
     ],
   });
+  // Retained, like `@aws-cdk-blocks/core`'s: the setting outlives the stack.
+  role.applyRemovalPolicy(RemovalPolicy.RETAIN);
   const account = new CfnAccount(stack, 'BlocksApiGatewayAccount', { cloudWatchRoleArn: role.roleArn });
+  account.applyRemovalPolicy(RemovalPolicy.RETAIN);
   registry[ACCOUNT_KEY] = account;
   return account;
 };

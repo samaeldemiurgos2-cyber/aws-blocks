@@ -23,6 +23,22 @@ export interface FailedCreateLeftovers {
 	existing: LeftoverResource[];
 }
 
+/**
+ * The API Gateway CloudWatch Logs role and the account setting that names it
+ * (`ensureApiGatewayAccount()`). They are retained so that the region's
+ * setting never names a deleted role (D-034 in `docs/DECISIONS.md`), so a
+ * rollback keeps them too. They are not leftovers: neither takes a fixed name,
+ * so the next deploy does not collide with them, and deleting the role while
+ * the region's `aws apigateway get-account` names it stops access logging for
+ * every API in the region.
+ */
+function isApiGatewayAccountSetting({ resourceType, logicalId }: LeftoverResource): boolean {
+	return (
+		(resourceType === 'AWS::ApiGateway::Account' && logicalId === 'BlocksApiGatewayAccount') ||
+		(resourceType === 'AWS::IAM::Role' && /^BlocksApiGatewayCloudWatchRole[0-9A-F]{8}$/.test(logicalId))
+	);
+}
+
 /** The reason of a `CREATE_FAILED` event when the name is taken. Resource handlers end it with `HandlerErrorCode: AlreadyExists`. */
 const ALREADY_EXISTS = /\balready exists\b|\bAlreadyExists\b/i;
 
@@ -50,6 +66,9 @@ const EXISTING_IDENTIFIER = /with identifier '([^']+)' already exists/;
  *   resource is: it can be the leftover of an earlier failed deploy, a
  *   resource a destroyed production stack kept with its data, or a resource
  *   of something else.
+ *
+ * The API Gateway CloudWatch Logs role and its account setting are never
+ * `kept` (see {@link isApiGatewayAccountSetting}).
  */
 export function failedCreateLeftovers(events: readonly StackEvent[]): FailedCreateLeftovers {
 	const kept = new Map<string, LeftoverResource>();
@@ -67,7 +86,9 @@ export function failedCreateLeftovers(events: readonly StackEvent[]): FailedCrea
 		}
 	}
 	return {
-		kept: [...kept.values()].filter((resource) => !existing.has(resource.logicalId)),
+		kept: [...kept.values()].filter(
+			(resource) => !existing.has(resource.logicalId) && !isApiGatewayAccountSetting(resource),
+		),
 		existing: [...existing.values()],
 	};
 }

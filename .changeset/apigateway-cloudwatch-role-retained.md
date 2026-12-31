@@ -1,0 +1,7 @@
+---
+'@aws-cdk-blocks/core': patch
+'@aws-cdk-blocks/hosting': patch
+'aws-cdk-blocks': patch
+---
+
+The API Gateway CloudWatch Logs role that `defaults.accessLogging` and Hosting's `serverOrigin.accessLogging` create (`BlocksApiGatewayCloudWatchRole`) is now retained when the stack is deleted or access logging is turned off, and so is its `AWS::ApiGateway::Account`. The region's API Gateway account setting is not reset when that resource is deleted, so it used to name a deleted role, and every other API in the region stopped logging until someone fixed the setting by hand. The setting now keeps naming a role that exists. Each destroyed stack leaves one IAM role behind; delete it once no region's `aws apigateway get-account` names it. On an existing stack the update changes only the deletion policy: no resource is replaced and no logical id changes. CloudFormation applies the deployed template's deletion policy, so deploy an existing stack once with access logging still on before you destroy it or turn logging off. `RemovalPolicies.of(stack).destroy()` sets the role back to delete. The retained role keeps `defaults.permissionsBoundary`, and IAM doesn't delete a policy that is still a role's boundary: with access logging on, use a boundary policy owned outside the app, or retain the one the app creates. The report after a failed first deploy no longer lists the role and the `AWS::ApiGateway::Account` among the resources to consider deleting.

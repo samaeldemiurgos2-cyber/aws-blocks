@@ -1677,3 +1677,37 @@ Applied to the five, without changing a synthesized template:
 - D-016 and its amendment: the CloudFront 5xx alarm outside us-east-1
 - `scripts/ci/template-synth-warnings.mjs`: the check and `EXPECTED_TEMPLATE_WARNINGS`
 - aws-cdk-lib README, "Annotations": warnings, infos, acknowledgements and `--strict`
+
+## D-034: The API Gateway CloudWatch Logs role outlives its stack
+
+**Date**: 2026-12-24
+**Authors:** osama-rizk
+
+### Context
+API Gateway access logging needs the region's account setting (`AWS::ApiGateway::Account`) to name a CloudWatch Logs role. `ensureApiGatewayAccount()`, in `@aws-cdk-blocks/core` and in Hosting's copy, creates that role and the setting when `defaults.accessLogging` or Hosting's `serverOrigin.accessLogging` is on. The setting is one per account and region, and deleting the `AWS::ApiGateway::Account` resource does not reset it. Before this decision the role was deleted with its stack, or when access logging was turned off. The setting then named a deleted role: every other API in the region, CDK Blocks or not, stopped logging, and a new stage with logging failed at `CreateStage` until someone reset the setting by hand.
+
+### Decision
+The role and the `AWS::ApiGateway::Account` resource are created with `RemovalPolicy.RETAIN`. Deleting the stack, or turning access logging off, leaves the role in place, so the setting keeps naming a role that exists and grants API Gateway the CloudWatch Logs push permissions. The logical ids, the role's trust and its policy are unchanged.
+
+### Rationale
+- It never breaks another stack's logging. Any role that API Gateway can assume with `AmazonAPIGatewayPushToCloudWatchLogs` serves every API in the region, so the setting stays valid whichever stack set it last.
+- It is backward compatible. On an existing stack, the update changes only `DeletionPolicy` and `UpdateReplacePolicy`, which CloudFormation applies without touching the resources. Nothing is replaced and no logical id changes. The exported `ensureApiGatewayAccount()` still returns the `CfnAccount`.
+- It needs no AWS call at synth and no custom resource at deploy.
+
+### Consequences
+- Each destroyed stack that had access logging on leaves one IAM role behind (roles count toward the account's IAM role quota and have no charge). A retained role is safe to delete once no region's `aws apigateway get-account` names it. The CI cleanup workflow already sweeps such roles in the test accounts (`cleanup-stacks.yml`).
+- Deploying still replaces a role that was set before, including one from a non-CDK Blocks app. That app keeps logging, through this stack's role, after this stack is deleted.
+- A failed first deploy leaves the role too: the rollback keeps it, like any retained resource. The report of a failed create (`packages/core/src/scripts/failed-create.ts`) leaves the role and the `AWS::ApiGateway::Account` out of its leftovers: neither takes a fixed name, so the next deploy does not collide with them, and deleting the role while the setting names it brings the problem back.
+- The role keeps its permissions boundary, and IAM does not delete a managed policy that is still a role's boundary. With `defaults.permissionsBoundary` set to a policy the app creates in the same stack, the destroy fails on that policy. With access logging on, the boundary policy must be owned outside the app or retained; the `permissionsBoundary` docs say so.
+- CloudFormation applies the deletion policy of the deployed template. A stack deployed before this decision still deletes the role if it is destroyed, or turns access logging off, before one deploy with this version. `RemovalPolicies.of(stack).destroy()`, which some examples call, sets both resources back to delete. The docs say both.
+
+### Alternatives Considered
+- **Keep a role that is already set.** Rejected. Synth cannot know the current setting without an AWS call, and doing it at deploy needs a custom resource (a Lambda function and its role) in place of the `CfnAccount` that `ensureApiGatewayAccount()` returns, which changes its public return type. It also leaves the stack depending on a role it does not own, which its owner can delete.
+- **Restore the previous value on delete.** Rejected. It needs the same custom resource, and the value it restores can itself name a role that another stack has since deleted. Two stacks deleted out of order restore each other's stale values.
+- **One shared, fixed-name role per region.** Rejected. Renaming the role replaces it on existing stacks, and a second stack that creates the same name fails.
+- **Do not create the setting** (`cloudWatchRole: false`, as #437 proposed for CDK's own `RestApi` role). Rejected for access logging. A clean account's first deploy then fails at `CreateStage`, which is why `ensureApiGatewayAccount()` exists.
+
+### References
+- `packages/core/src/cdk/apigateway-account.ts` and `packages/hosting/src/constructs/server_origin.ts`: the two copies of `ensureApiGatewayAccount()`
+- #385: `defaults.accessLogging`; #775: Hosting's SSR `RestApi` stops creating CDK's own retained role
+- AWS CloudFormation User Guide, `AWS::ApiGateway::Account`: deleting the resource leaves the setting in place

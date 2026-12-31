@@ -50,6 +50,33 @@ describe('ensureApiGatewayAccount', () => {
 		});
 	});
 
+	// The account setting is one per account and region, and deleting the
+	// `AWS::ApiGateway::Account` resource does not reset it. If the role were
+	// deleted with the stack, the setting would name a deleted role and every
+	// other API in the region would stop logging. Both are retained so the
+	// setting always names a role that exists.
+	test('the role and the account setting outlive the stack', () => {
+		const stack = new cdk.Stack(new cdk.App(), 'ApiGatewayAccountStack');
+		ensureApiGatewayAccount(stack);
+		const template = Template.fromStack(stack);
+		for (const type of ['AWS::IAM::Role', 'AWS::ApiGateway::Account']) {
+			template.resourceCountIs(type, 1);
+			template.hasResource(type, { DeletionPolicy: 'Retain', UpdateReplacePolicy: 'Retain' });
+		}
+	});
+
+	test('keeps the logical ids existing stacks deployed with', () => {
+		const stack = new cdk.Stack(new cdk.App(), 'ApiGatewayAccountStack');
+		ensureApiGatewayAccount(stack);
+		const resources = Template.fromStack(stack).toJSON().Resources as Record<string, { Type: string }>;
+		const ids = Object.entries(resources).map(([id, r]) => `${r.Type} ${id}`);
+		assert.ok(
+			ids.some((id) => /^AWS::IAM::Role BlocksApiGatewayCloudWatchRole[0-9A-F]{8}$/.test(id)),
+			ids.join(', '),
+		);
+		assert.ok(ids.includes('AWS::ApiGateway::Account BlocksApiGatewayAccount'), ids.join(', '));
+	});
+
 	// The two copies create the same role under the same id and share one
 	// `Symbol.for` registry key, so whichever runs first on a stack decides the
 	// role's trust. They must stay identical.

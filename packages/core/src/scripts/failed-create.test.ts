@@ -88,6 +88,32 @@ describe('failedCreateLeftovers', () => {
 		assert.deepStrictEqual(failedCreateLeftovers(RETRY), { kept: [], existing: [cluster] });
 	});
 
+	// They are retained so that the region's API Gateway account setting never names a deleted role
+	// (D-034). They take no fixed name, so the next deploy does not collide with them, and deleting the
+	// role while the setting names it stops access logging for every API in the region.
+	it('leaves out the API Gateway CloudWatch Logs role and account setting the rollback kept', () => {
+		const role = 'shop-prod-BlocksApiGatewayCloudWatchRole1A2B3C4D-x9y8z7';
+		const events = [
+			ownEvent('ROLLBACK_COMPLETE'),
+			event('BlocksApiGatewayAccount', 'AWS::ApiGateway::Account', 'DELETE_SKIPPED', 'shop-p-Blocks-abc123'),
+			event('BlocksApiGatewayCloudWatchRole1A2B3C4D', 'AWS::IAM::Role', 'DELETE_SKIPPED', role),
+			event('mainAuroraCluster', 'AWS::RDS::DBCluster', 'DELETE_SKIPPED', CLUSTER),
+			ownEvent('ROLLBACK_IN_PROGRESS'),
+		];
+		assert.deepStrictEqual(failedCreateLeftovers(events), { kept: [cluster], existing: [] });
+	});
+
+	it('still reports another retained role', () => {
+		const events = [
+			ownEvent('ROLLBACK_COMPLETE'),
+			event('ReportsRole1A2B3C4D', 'AWS::IAM::Role', 'DELETE_SKIPPED', 'shop-prod-reports'),
+		];
+		assert.deepStrictEqual(failedCreateLeftovers(events), {
+			kept: [{ resourceType: 'AWS::IAM::Role', logicalId: 'ReportsRole1A2B3C4D', physicalId: 'shop-prod-reports' }],
+			existing: [],
+		});
+	});
+
 	it('finds nothing in a rollback that deleted everything', () => {
 		const deleted = [
 			ownEvent('ROLLBACK_COMPLETE'),
