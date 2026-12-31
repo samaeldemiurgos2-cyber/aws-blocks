@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isBlocksError } from '@aws-cdk-blocks/core';
 import { validateFileToken, LOCAL_FILE_SECRET } from './tokens.js';
+import { etagOf, matchesEtag, resolveRange } from './conditional-request.js';
 import { assertContainedPath } from './mock-utils.js';
 import { contentRoot, contentPath, deleteMarkerPath, metaPath, versionContentPath, versionMetaPath } from './paths.js';
 
@@ -54,6 +55,11 @@ function sendError(res: ServerResponse, status: number, error: string): void {
 	res.end(JSON.stringify({ error }));
 }
 
+/** Whether the key has a current object: a delete marker means it is deleted, even though content/{key} remains. */
+function hasCurrentObject(dataDir: string, path: string): boolean {
+	return existsSync(contentPath(dataDir, path)) && !existsSync(deleteMarkerPath(dataDir, path));
+}
+
 export function attach(httpServer: Server) {
 	const originalListeners = httpServer.listeners('request').slice() as Array<(req: IncomingMessage, res: ServerResponse) => void>;
 	httpServer.removeAllListeners('request');
@@ -82,7 +88,8 @@ export function attach(httpServer: Server) {
 		// 'tighten' this reflection without understanding the above.
 		res.setHeader('Access-Control-Allow-Origin', origin);
 		res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, OPTIONS');
-		res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+		res.setHeader('Access-Control-Allow-Headers', 'Content-Type, If-Match, If-None-Match, If-Range, Range');
+		res.setHeader('Access-Control-Expose-Headers', 'ETag, Accept-Ranges, Content-Range');
 
 		if (req.method === 'OPTIONS') {
 			res.writeHead(200);
@@ -133,9 +140,7 @@ export function attach(httpServer: Server) {
 				metaFilePath = versionMetaPath(dataDir, path, versionId);
 			}
 
-			// Without a versionId, a delete marker means the current version is
-			// deleted (S3 answers NoSuchKey) even though content/{key} remains.
-			if (!existsSync(readPath) || (!versionId && existsSync(deleteMarkerPath(dataDir, path)))) {
+			if (versionId ? !existsSync(readPath) : !hasCurrentObject(dataDir, path)) {
 				sendError(res, 404, 'NoSuchKey');
 				return;
 			}
@@ -149,6 +154,32 @@ export function attach(httpServer: Server) {
 			}
 
 			const body = readFileSync(readPath);
+			const etag = etagOf(body);
+
+			// Conditions come before the range, as in RFC 9110 section 13.2.2.
+			const ifMatch = req.headers['if-match'];
+			const ifNoneMatch = req.headers['if-none-match'];
+			if (ifMatch !== undefined && !matchesEtag(ifMatch, etag)) {
+				sendError(res, 412, 'PreconditionFailed');
+				return;
+			}
+			if (ifNoneMatch !== undefined && matchesEtag(ifNoneMatch, etag)) {
+				res.writeHead(304, { ETag: etag });
+				res.end();
+				return;
+			}
+
+			// If-Range asks for the whole body when the object has changed since
+			// the client got its first part.
+			const ifRange = req.headers['if-range'];
+			const range =
+				ifRange === undefined || ifRange === etag ? resolveRange(req.headers.range, body.length) : undefined;
+			if (range === 'unsatisfiable') {
+				sendError(res, 416, 'InvalidRange');
+				return;
+			}
+			const sent = range ? body.subarray(range.start, range.end + 1) : body;
+
 			// The stored object body and its Content-Type are attacker-controlled
 			// (any client with a presigned PUT can upload arbitrary bytes under an
 			// arbitrary content type). Serving that back inline turns the dev file
@@ -166,13 +197,16 @@ export function attach(httpServer: Server) {
 			// When the URL was created with `attachment`, serve the exact signed
 			// disposition (e.g. with a filename), as S3 does for a signed
 			// `response-content-disposition`.
-			res.writeHead(200, {
+			res.writeHead(range ? 206 : 200, {
 				'Content-Type': contentType,
-				'Content-Length': body.length.toString(),
+				'Content-Length': sent.length.toString(),
+				'Accept-Ranges': 'bytes',
+				ETag: etag,
+				...(range && { 'Content-Range': `bytes ${range.start}-${range.end}/${body.length}` }),
 				'X-Content-Type-Options': 'nosniff',
 				'Content-Disposition': valid.contentDisposition ?? 'attachment',
 			});
-			res.end(body);
+			res.end(sent);
 		} else if (req.method === 'PUT') {
 			const valid = validateFileToken(token, LOCAL_FILE_SECRET, fullId, path, 'PUT');
 			if (!valid) {
@@ -237,6 +271,22 @@ export function attach(httpServer: Server) {
 					);
 					return;
 				}
+				// Conditional writes, as on S3. put() writes before it first yields,
+				// so of several uploads that wait for a free key only one succeeds.
+				const ifMatch = req.headers['if-match'];
+				const exists = hasCurrentObject(dataDir, path);
+				if (ifMatch !== undefined && !exists) {
+					sendError(res, 404, 'NoSuchKey');
+					return;
+				}
+				if (
+					(ifMatch !== undefined && !matchesEtag(ifMatch, etagOf(readFileSync(contentPath(dataDir, path))))) ||
+					(req.headers['if-none-match']?.trim() === '*' && exists)
+				) {
+					sendError(res, 412, 'PreconditionFailed');
+					return;
+				}
+
 				// When a contentType was signed, it equals the (now validated)
 				// request header. Otherwise fall back to whatever the request
 				// sent, then octet-stream — matching S3's stored content type.
@@ -246,7 +296,7 @@ export function attach(httpServer: Server) {
 				await (bucket.put as (p: string, b: Buffer, o: { contentType: string }) => Promise<void>)(
 					path, body, { contentType },
 				);
-				res.writeHead(200);
+				res.writeHead(200, { ETag: etagOf(body) });
 				res.end();
 			}).catch((err) => {
 				// A rejected input (e.g. a body above maxUploadBytes) is a client

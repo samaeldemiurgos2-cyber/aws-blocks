@@ -15,6 +15,7 @@ import type { Server } from 'node:http';
 import { Scope } from '@aws-cdk-blocks/core';
 import { FileBucket } from './index.mock.js';
 import { attach } from './file-server.js';
+import { resolveRange } from './conditional-request.js';
 import { mintFileToken, LOCAL_FILE_SECRET } from './tokens.js';
 import { versionContentPath, versionMetaPath } from './paths.js';
 
@@ -372,6 +373,141 @@ describe('file-server: Content-Disposition', () => {
 		const res = await fetch(url);
 		assert.strictEqual(res.headers.get('content-disposition'), 'attachment');
 		await res.arrayBuffer();
+	});
+});
+
+// ── ETag, conditional requests and Range ────────────────────────────────────
+
+describe('file-server: ETag, conditional requests and Range', () => {
+	const MD5 = '"781e5e245d69b566979b86e28d23f2c7"'; // of '0123456789'
+	const local = (url: string) => url.replace(/localhost:\d+/, `localhost:${port}`);
+	const upload = async (bucket: FileBucket, key: string, body: string, headers: Record<string, string> = {}) =>
+		fetch(local(await bucket.putUrl(key, { contentType: 'text/plain' })), {
+			method: 'PUT',
+			body,
+			headers: { 'Content-Type': 'text/plain', ...headers },
+		});
+
+	test('GET sends the MD5 of the body as the ETag, and an upload returns the same one', async () => {
+		const bucket = new FileBucket(scope, 'fs-etag');
+		const put = await upload(bucket, 'a.txt', '0123456789');
+		assert.strictEqual(put.headers.get('etag'), MD5);
+		const res = await fetch(local(await bucket.getUrl('a.txt')));
+		assert.strictEqual(res.status, 200);
+		assert.strictEqual(res.headers.get('etag'), MD5);
+		assert.strictEqual(res.headers.get('accept-ranges'), 'bytes');
+		assert.strictEqual(await res.text(), '0123456789');
+	});
+
+	test('GET with a versionId sends the ETag of that version', async () => {
+		const bucket = new FileBucket(scope, 'fs-etag-ver', { versioned: true });
+		await bucket.put('a.txt', '0123456789');
+		await bucket.put('a.txt', 'new');
+		const oldest = (await bucket.listVersions('a.txt')).at(-1);
+		assert.ok(oldest);
+		const res = await fetch(local(await bucket.getUrl('a.txt', { versionId: oldest.versionId })));
+		assert.strictEqual(res.headers.get('etag'), MD5);
+		assert.strictEqual(await res.text(), '0123456789');
+	});
+
+	for (const [name, headers, status, body] of [
+		['If-None-Match with the ETag', { 'If-None-Match': MD5 }, 304, ''],
+		['If-None-Match with the ETag in a list', { 'If-None-Match': `"other", W/${MD5}` }, 304, ''],
+		['If-None-Match with another ETag', { 'If-None-Match': '"other"' }, 200, '0123456789'],
+		['If-Match with the ETag', { 'If-Match': MD5 }, 200, '0123456789'],
+		['If-Match with another ETag', { 'If-Match': '"other"' }, 412, '{"error":"PreconditionFailed"}'],
+		[
+			'If-Match with another ETag and a Range',
+			{ 'If-Match': '"other"', Range: 'bytes=2-5' },
+			412,
+			'{"error":"PreconditionFailed"}',
+		],
+		['Range', { Range: 'bytes=2-5' }, 206, '2345'],
+		['Range past the end', { Range: 'bytes=10-' }, 416, '{"error":"InvalidRange"}'],
+		['several ranges', { Range: 'bytes=0-1,4-5' }, 200, '0123456789'],
+		['Range with If-Range and the ETag', { Range: 'bytes=2-5', 'If-Range': MD5 }, 206, '2345'],
+		['Range with If-Range and another ETag', { Range: 'bytes=2-5', 'If-Range': '"other"' }, 200, '0123456789'],
+	] as const) {
+		test(`GET: ${name} returns ${status}`, async () => {
+			const bucket = new FileBucket(scope, 'fs-cond');
+			await bucket.put('a.txt', '0123456789', { contentType: 'text/plain' });
+			const res = await fetch(local(await bucket.getUrl('a.txt')), { headers });
+			assert.strictEqual(res.status, status);
+			assert.strictEqual(await res.text(), body);
+			assert.strictEqual(res.headers.get('content-range'), status === 206 ? 'bytes 2-5/10' : null);
+			if (status < 400) assert.strictEqual(res.headers.get('etag'), MD5);
+			if (status === 206) {
+				assert.strictEqual(res.headers.get('content-length'), '4');
+				assert.strictEqual(res.headers.get('x-content-type-options'), 'nosniff');
+				assert.strictEqual(res.headers.get('content-disposition'), 'attachment');
+			}
+		});
+	}
+
+	test('resolveRange clamps to the body and tells an unsatisfiable range from an invalid one', () => {
+		for (const [header, size, expected] of [
+			['bytes=0-', 10, { start: 0, end: 9 }],
+			['bytes=9-9', 10, { start: 9, end: 9 }],
+			['bytes=8-99', 10, { start: 8, end: 9 }],
+			['bytes=-3', 10, { start: 7, end: 9 }],
+			['bytes=-99', 10, { start: 0, end: 9 }],
+			['bytes=-0', 10, 'unsatisfiable'],
+			['bytes=0-', 0, 'unsatisfiable'],
+			['bytes=-5', 0, 'unsatisfiable'],
+			['bytes=5-2', 10, undefined],
+			['bytes=-', 10, undefined],
+			['lines=0-1', 10, undefined],
+			[undefined, 10, undefined],
+		] as const) {
+			assert.deepStrictEqual(resolveRange(header, size), expected, `${header} of ${size}`);
+		}
+	});
+
+	test('PUT with If-None-Match: * keeps an existing object and returns 412', async () => {
+		const bucket = new FileBucket(scope, 'fs-create');
+		assert.strictEqual((await upload(bucket, 'a.txt', 'first', { 'If-None-Match': '*' })).status, 200);
+		assert.strictEqual((await upload(bucket, 'a.txt', 'second', { 'If-None-Match': '*' })).status, 412);
+		assert.strictEqual((await bucket.get('a.txt'))?.body.toString(), 'first');
+	});
+
+	test('PUT with If-None-Match: * succeeds when the current version is a delete marker', async () => {
+		const bucket = new FileBucket(scope, 'fs-create-ver', { versioned: true });
+		await bucket.put('a.txt', 'first');
+		await bucket.delete('a.txt');
+		assert.strictEqual((await upload(bucket, 'a.txt', 'second', { 'If-None-Match': '*' })).status, 200);
+		assert.strictEqual((await bucket.get('a.txt'))?.body.toString(), 'second');
+	});
+
+	test('of several uploads at once with If-None-Match: *, one succeeds', async () => {
+		const bucket = new FileBucket(scope, 'fs-create-race');
+		const results = await Promise.all(
+			['a', 'b', 'c', 'd'].map(async (body) => ({
+				body,
+				status: (await upload(bucket, 'a.txt', body, { 'If-None-Match': '*' })).status,
+			})),
+		);
+		assert.deepStrictEqual(results.map((r) => r.status).sort(), [200, 412, 412, 412]);
+		const winner = results.find((r) => r.status === 200);
+		assert.strictEqual((await bucket.get('a.txt'))?.body.toString(), winner?.body);
+	});
+
+	test('PUT with If-Match replaces only the object that has the ETag', async () => {
+		const bucket = new FileBucket(scope, 'fs-replace');
+		assert.strictEqual((await upload(bucket, 'a.txt', 'x', { 'If-Match': MD5 })).status, 404);
+		assert.strictEqual(await bucket.get('a.txt'), null);
+		await bucket.put('a.txt', '0123456789');
+		assert.strictEqual((await upload(bucket, 'a.txt', 'new', { 'If-Match': MD5 })).status, 200);
+		assert.strictEqual((await upload(bucket, 'a.txt', 'late', { 'If-Match': MD5 })).status, 412);
+		assert.strictEqual((await bucket.get('a.txt'))?.body.toString(), 'new');
+	});
+
+	test('a cross-origin page may send these headers and read the answers', async () => {
+		const res = await fetch(`http://localhost:${port}/.bb-file-bucket/fsrv-cors/ping.txt`, { method: 'OPTIONS' });
+		const allowed = res.headers.get('access-control-allow-headers') ?? '';
+		for (const name of ['Content-Type', 'If-Match', 'If-None-Match', 'If-Range', 'Range'])
+			assert.ok(allowed.split(', ').includes(name), name);
+		const exposed = res.headers.get('access-control-expose-headers') ?? '';
+		for (const name of ['ETag', 'Content-Range']) assert.ok(exposed.split(', ').includes(name), name);
 	});
 });
 
