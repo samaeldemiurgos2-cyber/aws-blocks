@@ -997,6 +997,13 @@ const apiKeySecret = new Secret(scope, 'secret-api-key', {
   allowRuntimeWrite: true,
 });
 
+const validatedStringSecret = new Secret(scope, 'secret-validated-string', {
+  schema: z.string().min(1),
+  removalPolicy: 'destroy',
+  cacheTtlSeconds: 0,
+  allowRuntimeWrite: true,
+});
+
 // Typed JSON secret with schema validation (e.g. a set of related credentials).
 const dbSecretSchema = z.object({ host: z.string(), port: z.number() });
 // cacheTtlSeconds: 0 — deterministic read-after-write for the e2e (see secret-api-key).
@@ -3825,6 +3832,17 @@ export const testSupport = testSupportSecret
           await requireSecret(secret);
           await apiKeySecret.put(value);
           return { success: true };
+        },
+
+        async secretPutValidatedString(secret: string, value: string) {
+          await requireSecret(secret);
+          await validatedStringSecret.put(value);
+          return { success: true };
+        },
+
+        async secretGetValidatedString(secret: string) {
+          await requireSecret(secret);
+          return { value: await validatedStringSecret.get() };
         },
 
         async secretGetDbCredentials(secret: string) {

@@ -81,6 +81,8 @@ export const TEST_SUPPORT_METHODS = [
   'secretGetApiKeyVersion',
   'secretGetUnset',
   'secretGetGenerated',
+  'secretGetValidatedString',
+  'secretPutValidatedString',
   'secretWriteProbeOmitted',
   'secretWriteProbeFalse',
   'secretWriteProbeTrue',

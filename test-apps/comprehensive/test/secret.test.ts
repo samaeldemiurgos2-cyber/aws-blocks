@@ -41,6 +41,18 @@ export function secretTests(_getApi: () => typeof apiType) {
       assert.strictEqual(value, 'sk-test-second');
     });
 
+    test('Secret - validated strings preserve their literal contents', async () => {
+      const { testSupport, secret } = await getTestSupport();
+      for (const expected of ['hello', '123', 'null', '"quoted"']) {
+        await testSupport.secretPutValidatedString(secret, expected);
+        const { value } = await pollUntil(
+          () => testSupport.secretGetValidatedString(secret),
+          (r) => r.value === expected,
+        );
+        assert.strictEqual(value, expected);
+      }
+    });
+
     test('Secret - typed JSON secret put then get returns the typed object', async () => {
       const { testSupport, secret } = await getTestSupport();
       await testSupport.secretPutDbCredentials(secret, { host: 'db.internal', port: 5432 });

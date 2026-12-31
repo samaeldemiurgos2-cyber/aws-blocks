@@ -213,6 +213,10 @@ When `options.schema` (any `StandardSchemaV1`) is provided:
   text (which can quote the received value), or the issue path (which a record
   or map schema takes from the value's own keys); the issues and the first
   failing path are kept on the non-enumerable `cause`.
+  The mock validates stored strings directly first, preserving literal strings
+  and the schema's validated output. If the schema rejects the string itself,
+  it tries legacy JSON decoding before validation. Current, previous, and
+  explicit-version reads share this rule; the on-disk format is unchanged.
 
 Without a schema the value is an opaque `string` stored/returned verbatim. The
 schema library is never a runtime dependency of this package — it is the

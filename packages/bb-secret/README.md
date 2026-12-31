@@ -289,6 +289,8 @@ For anything deeper than the current/previous pair (full history, custom staging
 - The mock has no cache: every `get()` reads `.cdk-blocks/local/data/settings.json` again, so a value written to that file reaches the next call without a restart.
 - Wipe with `rm -rf .cdk-blocks/local/data .bb-data`.
 
+Schema-backed values are stored structurally in the mock, so a string schema preserves the literal string, including quotes or JSON-looking content. Legacy JSON strings are still decoded when the schema rejects the string itself (for example, when it expects an object). This applies to current and previous values and explicit version reads; no storage-format migration is needed.
+
 To simulate an externally set secret in a local test, add the value under that key, keeping the entries already in the file — for the secret declared with `{ name: 'my-app/stripe-key' }` above:
 
 ```json
