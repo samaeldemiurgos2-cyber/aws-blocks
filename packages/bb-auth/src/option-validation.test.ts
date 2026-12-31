@@ -436,6 +436,38 @@ describe('the store selects which provider options apply', () => {
 		);
 	});
 
+	test("keepSessionWithoutRefreshToken: a 'builtin' block's oidc provider only", () => {
+		const keep = { ...okta, keepSessionWithoutRefreshToken: true };
+		assert.deepStrictEqual(issues({ store: 'builtin', providers: { okta: keep } }), []);
+		assert.deepStrictEqual(conflicts({ store: 'builtin', providers: { okta: keep } }), []);
+		for (const store of [undefined, 'cognito']) {
+			const options = { store, providers: { okta: { ...keep, clientSecret: secret } } };
+			assert.deepStrictEqual(issues(options), []);
+			assert.deepStrictEqual(conflicts(options), [
+				['providers.okta.keepSessionWithoutRefreshToken', needsBuiltin],
+			]);
+		}
+		const gh = github({ clientId: 'Iv1', clientSecret: secret });
+		assert.deepStrictEqual(
+			only({ store: 'builtin', providers: { github: { ...gh, keepSessionWithoutRefreshToken: true } } }),
+			[
+				'providers.github.keepSessionWithoutRefreshToken',
+				"`keepSessionWithoutRefreshToken` is not accepted on a `type: 'oauth2'` provider",
+			],
+		);
+		assert.deepStrictEqual(
+			only({ store: 'builtin', providers: { corp: { ...stubIdp(), keepSessionWithoutRefreshToken: true } } }),
+			[
+				'providers.corp.keepSessionWithoutRefreshToken',
+				"`keepSessionWithoutRefreshToken` is not accepted on a `type: 'stub'` provider",
+			],
+		);
+		assert.deepStrictEqual(
+			invalid({ store: 'builtin', providers: { okta: { ...okta, keepSessionWithoutRefreshToken: 'yes' } } }),
+			[['providers.okta.keepSessionWithoutRefreshToken', 'must be `true` or `false`, got the string "yes"']],
+		);
+	});
+
 	test("attributesRequestMethod on a 'builtin' block's oidc provider needs store: 'cognito'", () => {
 		const options = { store: 'builtin', providers: { okta: { ...okta, attributesRequestMethod: 'POST' } } };
 		assert.deepStrictEqual(issues(options), []);

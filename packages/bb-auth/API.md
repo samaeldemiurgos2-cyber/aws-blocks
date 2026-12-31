@@ -646,6 +646,7 @@ export interface DirectOidcProvider extends OidcProviderBase {
     clientSecret?: ProviderSecretRef;
     exposeProviderTokens?: boolean;
     groupsClaim?: string;
+    keepSessionWithoutRefreshToken?: boolean;
     type: 'oidc';
 }
 
@@ -885,7 +886,7 @@ export type NoSharedMethodNames<P extends ApiMethods, M extends ApiMethods> = {
 };
 
 // @public
-export interface OAuth2Provider extends Omit<DirectOidcProvider, 'type'> {
+export interface OAuth2Provider extends Omit<DirectOidcProvider, 'type' | 'keepSessionWithoutRefreshToken'> {
     issuer: `oauth2:${string}`;
     oauth2: {
         endpoints: {
@@ -1248,7 +1249,7 @@ export interface StubIdpSettings {
 }
 
 // @public
-export interface StubProvider extends Omit<DirectOidcProvider, 'type'> {
+export interface StubProvider extends Omit<DirectOidcProvider, 'type' | 'keepSessionWithoutRefreshToken'> {
     issuer: 'aws-blocks:stub-idp';
     stubIdp: StubIdpSettings;
     type: 'stub';

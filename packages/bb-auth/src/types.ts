@@ -1238,6 +1238,59 @@ export interface DirectOidcProvider extends OidcProviderBase {
 	 * @default false
 	 */
 	exposeProviderTokens?: boolean;
+	/**
+	 * Keep a session from this provider for `session.ttlSeconds` when the
+	 * sign-in got no refresh token. Off by default: such a session ends when
+	 * the provider's token expires, typically an hour after sign-in, because
+	 * there is nothing to refresh it with. With an opaque access token (not a
+	 * JWT), that is the earlier of its `expires_in` and the ID token's `exp`.
+	 *
+	 * On, a sign-in that got no refresh token gets a session that lasts
+	 * `session.ttlSeconds` from sign-in, like its cookie and its row in the
+	 * session store. The block never attempts a refresh for it: neither use
+	 * nor `getAuthSession({ forceRefresh: true })` extends it or ends it
+	 * early, and the user signs in again when it ends. A sign-in that does
+	 * get a refresh token is unaffected: it refreshes as usual.
+	 *
+	 * Turn it on for a provider that never issues refresh tokens to your app:
+	 * Google without `access_type=offline` (which this block does not
+	 * request), or another IdP that issues none to a web client.
+	 *
+	 * ⚠️ **Trade-off.** Nothing checks the user with the provider again before
+	 * the session ends: a user disabled or removed at the provider stays
+	 * signed in for up to `session.ttlSeconds`, so pick a `ttlSeconds` you can
+	 * accept for that. The provider's tokens keep their own `exp`: the ones
+	 * `getAuthSession()` returns stop working when it passes.
+	 *
+	 * The block reads the option on every request. Turning it off, removing the
+	 * provider from `providers`, or changing its `issuer` ends the sessions it
+	 * kept once their provider token has expired, as without the option.
+	 *
+	 * Not available on `github()`, `customOauth2()` or `stubIdp()` entries: a
+	 * bare OAuth 2.0 session without a refresh token re-validates its access
+	 * token against the provider's userinfo endpoint instead, and the stub
+	 * IdP always issues refresh tokens.
+	 *
+	 * @example
+	 * ```typescript
+	 * const auth = new Auth(scope, 'auth', {
+	 *   store: 'builtin',
+	 *   session: { ttlSeconds: 7 * 86_400 },
+	 *   providers: {
+	 *     google: {
+	 *       type: 'oidc',
+	 *       issuer: 'https://accounts.google.com',
+	 *       clientId: '1234.apps.googleusercontent.com',
+	 *       clientSecret: googleSecret,
+	 *       keepSessionWithoutRefreshToken: true,
+	 *     },
+	 *   },
+	 * });
+	 * ```
+	 *
+	 * @default false
+	 */
+	keepSessionWithoutRefreshToken?: boolean;
 }
 
 /**
@@ -1291,7 +1344,7 @@ export interface MappedClaims {
  * `` `oauth2:${name}` ``, so `userId` is `` `oauth2:${name}:${providerSub}` `` —
  * the same value `AuthOIDC` produced.
  */
-export interface OAuth2Provider extends Omit<DirectOidcProvider, 'type'> {
+export interface OAuth2Provider extends Omit<DirectOidcProvider, 'type' | 'keepSessionWithoutRefreshToken'> {
 	/** A bare OAuth 2.0 provider, verified by your backend. Set by `github()` and `customOauth2()`. */
 	type: 'oauth2';
 	/** Synthetic issuer `` `oauth2:${name}` `` — the identity namespace for `userId`. */
@@ -1383,7 +1436,7 @@ export interface StubIdpSettings {
  * `/cdk-blocks/auth/idp/<id>`. A sandbox stub signs users in **without
  * credentials** — see `stubIdp()`.
  */
-export interface StubProvider extends Omit<DirectOidcProvider, 'type'> {
+export interface StubProvider extends Omit<DirectOidcProvider, 'type' | 'keepSessionWithoutRefreshToken'> {
 	/** The built-in stub IdP. Set by `stubIdp()`. */
 	type: 'stub';
 	/** Placeholder; the real issuer is the stub's local URL, derived per request. */
@@ -1666,6 +1719,11 @@ export interface SessionOptions {
 	 * A session opened with `signInVerified()` has nothing to refresh, so for it
 	 * this is a fixed limit counted from sign-in: neither use nor
 	 * `getAuthSession({ forceRefresh: true })` extends it.
+	 *
+	 * A session from a `store: 'builtin'` OIDC provider that issued no refresh
+	 * token ends with the provider's token, unless the provider sets
+	 * {@link DirectOidcProvider.keepSessionWithoutRefreshToken}: then this is a
+	 * fixed limit counted from sign-in for it too.
 	 *
 	 * @default 2_592_000 (30 days; it was 400 days before)
 	 */

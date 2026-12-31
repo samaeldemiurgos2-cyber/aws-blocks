@@ -281,6 +281,7 @@ const DIRECT_OIDC = {
 	clientSecret: 'value',
 	groupsClaim: 'value',
 	exposeProviderTokens: 'boolean',
+	keepSessionWithoutRefreshToken: 'boolean',
 } as const satisfies ShapeOf<DirectOidcProvider>;
 
 const OAUTH2_PROVIDER = {

@@ -372,6 +372,21 @@ function credentialIdOf(credential: string): string {
 	return id;
 }
 
+/**
+ * When a direct row's provider token expires, from the tokens the row stores:
+ * the access token's `exp` when it is a JWT, else the ID token's (the order
+ * the sign-in's `expiresAt` uses: `expires_in`, else the ID token's `exp`).
+ * `undefined` when neither carries one (an opaque access token and no ID
+ * token: a bare OAuth 2.0 row).
+ */
+function storedTokenExpiry(record: DirectSessionRecord): number | undefined {
+	for (const token of [record.accessToken, record.idToken]) {
+		const exp = token ? decodeJwtPayload(token)?.exp : undefined;
+		if (typeof exp === 'number' && Number.isFinite(exp)) return exp * 1000;
+	}
+	return undefined;
+}
+
 function poolTokensOf(record: PoolSessionRecord): PoolTokens {
 	return { idToken: record.idToken, accessToken: record.accessToken, refreshToken: record.refreshToken };
 }
@@ -639,7 +654,9 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	 * throws; `{ tokens: undefined }` when signed out. Refreshes an expired
 	 * access token, or always with `{ forceRefresh: true }`. A directly federated
 	 * session returns tokens only when its IdP issued both an ID and an access
-	 * token.
+	 * token. One kept by `keepSessionWithoutRefreshToken` has nothing to
+	 * refresh: it returns the sign-in's tokens, which may have expired, until
+	 * the session ends (`session.ttlSeconds` from sign-in).
 	 *
 	 * A request authenticated by a bearer token (`allowBearerAuth`) has no
 	 * server-side session: it returns `{ tokens: undefined, userSub }` — the
@@ -1852,7 +1869,7 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 		}
 		const user = await this.issueSession(
 			context,
-			this.recordFromFederated(providerId, identity),
+			this.withSessionDeadline(this.recordFromFederated(providerId, identity)),
 			identity.kind === 'direct' ? identity.claims : undefined,
 			this.signInDetails(providerId, identity),
 		);
@@ -2067,6 +2084,27 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 	}
 
 	/**
+	 * `keepSessionWithoutRefreshToken`: a direct sign-in that got no refresh
+	 * token, from a provider with the option on, lasts `session.ttlSeconds`
+	 * from sign-in, like the cookie and the row's store TTL, instead of ending
+	 * with the provider's access or ID token (typically an hour). The row's
+	 * `expiresAt` is then that deadline; the tokens keep their own `exp`.
+	 * `resolveSession` decides from the provider's current configuration
+	 * ({@link keepsWithoutRefreshToken}, {@link storedTokenExpiry}), so change
+	 * them together. Every other record is returned unchanged.
+	 */
+	private withSessionDeadline(record: SessionRecord): SessionRecord {
+		if (!('kind' in record) || !this.keepsWithoutRefreshToken(record)) return record;
+		return { ...record, expiresAt: Date.now() + this.sessionTtlSeconds * 1000 };
+	}
+
+	/** A direct row with no refresh token whose provider has, now, `keepSessionWithoutRefreshToken` and the row's issuer. */
+	private keepsWithoutRefreshToken(record: DirectSessionRecord): boolean {
+		if (record.refreshToken) return false;
+		return this.providers.get(record.provider)?.engine.keepsSessionWithoutRefreshToken?.(record) === true;
+	}
+
+	/**
 	 * Validate, persist and cookie a new session, then run `onSignIn` (a throw
 	 * rolls the session back). `validateUser` runs before anything is written, so
 	 * rejecting it prevents the session. A request that could not carry the
@@ -2270,7 +2308,17 @@ export class AuthBase<const O extends AuthOptions = AuthOptions> extends Scope i
 			clearSessionCookie(context, this.fullId, this.cookieMode);
 			return null;
 		}
-		if (identity.expiresAt > Date.now() && (!forceRefresh || verifiedRow)) return { sessionId, record, identity };
+		// Nothing to refresh (a verified row, or a direct one its provider keeps without a refresh token): the row's
+		// deadline is final.
+		const kept = 'kind' in record && !verifiedRow && this.keepsWithoutRefreshToken(record);
+		const fixedDeadline = verifiedRow || kept;
+		// Any other direct row without a refresh token ends with its token, even one stamped with a longer deadline
+		// while its provider had `keepSessionWithoutRefreshToken` on (turned off, removed or moved to another issuer since).
+		const expiresAt =
+			'kind' in record && !verifiedRow && !kept && !record.refreshToken
+				? Math.min(identity.expiresAt, storedTokenExpiry(record) ?? identity.expiresAt)
+				: identity.expiresAt;
+		if (expiresAt > Date.now() && (!forceRefresh || fixedDeadline)) return { sessionId, record, identity };
 
 		let refreshed: SessionRecord | null;
 		try {

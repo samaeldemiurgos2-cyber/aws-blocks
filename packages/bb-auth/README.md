@@ -76,7 +76,7 @@ Choose this first, once per block, with `store`. It decides which sign-in method
 | Email + password, `mfa`, `passkeys`, `email` (SES sender), `codeDelivery` | Yes | No |
 | `providers` entry `type: 'google' \| 'facebook' \| 'amazon' \| 'apple'` | Yes, keyed by its type (one per type) | No |
 | `type: 'saml'` | Yes | No |
-| `type: 'oidc'` | Yes, federated through Cognito; `clientSecret` required | Yes, verified by your backend; `clientSecret` optional, `groupsClaim` for roles |
+| `type: 'oidc'` | Yes, federated through Cognito; `clientSecret` required | Yes, verified by your backend; `clientSecret` optional, `groupsClaim` for roles, `keepSessionWithoutRefreshToken` for [providers that issue no refresh token](#providers-that-issue-no-refresh-token) |
 | `type: 'oauth2'` (`github()`, `customOauth2()`) and `type: 'stub'` (`stubIdp()`) | No | Yes |
 | `type: 'verified'` (an identity your own code verified; [recipe](#sign-in-an-identity-your-own-code-verified)) | No | Yes |
 | `users` | The full user-pool shape (`signInWith`, `attributes`, `groups`, …) | `users.groups` only |
@@ -346,6 +346,7 @@ export const authApi = auth.createApi();
 |---|---|---|
 | `ttlSeconds` | 30 days | How long a session may sit unused before its row and cookie expire. |
 | | | A session opened with `signInVerified()` has nothing to refresh, so for it `ttlSeconds` is a fixed limit counted from sign-in. |
+| | | A session from a `store: 'builtin'` OIDC provider that issued no refresh token ends with the provider's token, unless that provider sets `keepSessionWithoutRefreshToken: true`: then `ttlSeconds` is a fixed limit counted from sign-in for it too. See [Providers that issue no refresh token](#providers-that-issue-no-refresh-token). |
 | `refreshTokenValiditySeconds` | `ttlSeconds` | When the Cognito refresh token ends the session, counted from sign-in. Neither a refresh nor rotation extends it, so the user signs in again after this long however active they were. Whole minutes, 3600 to 315,360,000. |
 | `accessTokenValiditySeconds`, `idTokenValiditySeconds` | 1 hour | How long a token works before the block refreshes it. Whole minutes, 300 to 86,400, and not above the refresh token's lifetime. |
 | `refreshTokenRotation` | `true` | Cognito issues a new refresh token on each refresh and revokes the old one, after a 10-second grace period that lets a concurrent request retry. |
@@ -354,6 +355,41 @@ export const authApi = auth.createApi();
 | `hostPrefix` | `false` | Name the block's cookies `__Host-auth_<id>`, `__Host-autosignin_<id>` and `__Host-authpending_<id>`, so a page on a sibling subdomain can't plant a cookie under those names. See [Cookie names on sibling subdomains](#cookie-names-on-sibling-subdomains). |
 
 The two limits work together: the session ends at the earlier of `ttlSeconds` without use and `refreshTokenValiditySeconds` since sign-in. Both app clients (`client` and the hosted-UI client) get the same settings. Changing them updates the clients in place; it does not replace a client or sign anyone out. Tokens already issued keep the lifetime they were issued with.
+
+#### Providers that issue no refresh token
+
+A `store: 'builtin'` block refreshes a directly federated session with the provider's refresh token. Some providers issue none to a web client, Google among them unless the authorize request asks for `access_type=offline` (this block does not). By default such a session ends when the provider's token expires, typically an hour after sign-in, although its cookie lasts `ttlSeconds`. If the access token is a JWT, its expiry counts. If it is opaque, the session ends at the earlier of its `expires_in` and the ID token's expiry: with a 10-hour ID token and a 24-hour opaque access token, after 10 hours.
+
+If the provider issues a refresh token for the `offline_access` scope, request it with `scopes: ['openid', 'email', 'profile', 'offline_access']`: the session then refreshes as usual, and the provider is asked about the user on each refresh.
+
+Otherwise, set `keepSessionWithoutRefreshToken: true` on the provider to keep the session for `ttlSeconds` from sign-in instead:
+
+```ts
+// cdk-blocks/index.ts
+import { AppSetting, Auth, Scope } from 'aws-cdk-blocks';
+
+const scope = new Scope('my-app');
+const googleSecret = new AppSetting(scope, 'google-secret', { secret: true });
+const auth = new Auth(scope, 'auth', {
+  store: 'builtin',
+  session: { ttlSeconds: 7 * 86_400 },
+  providers: {
+    google: {
+      type: 'oidc',
+      issuer: 'https://accounts.google.com',
+      clientId: '1234.apps.googleusercontent.com',
+      clientSecret: googleSecret,
+      keepSessionWithoutRefreshToken: true,
+    },
+  },
+});
+export const authApi = auth.createApi();
+```
+
+- **Fixed, never refreshed.** The session, its cookie and its row in the session store all end `ttlSeconds` after sign-in. The block never tries a refresh for it, so neither use nor `getAuthSession({ forceRefresh: true })` extends it or ends it early. A sign-in that does get a refresh token refreshes as usual.
+- ⚠️ **Nothing checks the user with the provider again before then.** A user disabled or removed at the provider stays signed in for up to `ttlSeconds`, so choose a `ttlSeconds` you can accept for that. The tokens keep their own `exp`: those `getAuthSession()` returns stop working when it passes.
+- **Turning it off**, removing the provider from `providers`, or changing its `issuer` ends the sessions it kept once their provider token has expired, as without the option: the block reads it on every request.
+- `type: 'oidc'` entries only. `github()` and `customOauth2()` sessions without a refresh token re-validate their access token against the provider's userinfo endpoint instead, and the stub IdP always issues refresh tokens.
 
 #### Cookie names on sibling subdomains
 

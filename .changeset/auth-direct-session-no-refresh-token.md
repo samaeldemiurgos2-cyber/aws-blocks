@@ -1,0 +1,10 @@
+---
+"@aws-cdk-blocks/bb-auth": minor
+"aws-cdk-blocks": patch
+---
+
+A `type: 'oidc'` provider of a `store: 'builtin'` block takes a new option, `keepSessionWithoutRefreshToken`. Some providers issue no refresh token to a web client, Google among them unless the sign-in asks for `access_type=offline`. Such a session ends when the provider's access or ID token expires, about an hour after sign-in, although its cookie lasts `session.ttlSeconds`. With `keepSessionWithoutRefreshToken: true`, a sign-in from that provider that got no refresh token lasts `session.ttlSeconds` from sign-in instead, like its cookie and its row in the session store. The block never tries a refresh for it, so neither use nor `getAuthSession({ forceRefresh: true })` extends it or ends it early.
+
+The trade-off: nothing checks the user with the provider again before the session ends, so a user disabled or removed at the provider stays signed in for up to `session.ttlSeconds`. The provider's tokens keep their own expiry. Turning the option off, removing the provider from `providers`, or changing its `issuer` ends the sessions it kept once their provider token has expired. The option is off by default. It is not accepted on `github()`, `customOauth2()` or `stubIdp()` entries, or on a default-store block's `type: 'oidc'` entry.
+
+**Some sessions get shorter without the option.** This affects a `store: 'builtin'` `type: 'oidc'` provider that issued no refresh token, whose access token is opaque (not a JWT) and outlives its ID token. Such a session now ends when the ID token expires; before, it ran until the access token's `expires_in`. With an ID token that lasts 10 hours and an opaque access token that lasts 24, for example, users are signed out after 10 hours instead of 24, including those already signed in when you upgrade. To keep these sessions longer, request a refresh token (many providers issue one for the `offline_access` scope: `scopes: ['openid', 'email', 'profile', 'offline_access']`), or turn on `keepSessionWithoutRefreshToken`.

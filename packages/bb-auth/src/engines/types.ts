@@ -614,6 +614,15 @@ export interface FederationEngine {
 	readonly unavailable?: { readonly hint: string; readonly message: string };
 
 	/**
+	 * `true` when `record`, a direct session from this provider that got no
+	 * refresh token, should last `session.ttlSeconds` from sign-in: the
+	 * provider has `keepSessionWithoutRefreshToken`, and `record` is from the
+	 * issuer it is configured with now. `AuthBase` then gives the row a fixed
+	 * deadline and never asks {@link refresh} about it.
+	 */
+	keepsSessionWithoutRefreshToken?(record: DirectSessionRecord): boolean;
+
+	/**
 	 * Build the authorize URL (the IdP's, or Cognito managed login's) and set
 	 * whatever pending-auth state the callback needs (PKCE verifier, nonce,
 	 * `state`) as a cookie on `context.response`. The `GET

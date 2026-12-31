@@ -39,6 +39,8 @@ export interface TokenOverrides {
 	issuer?: string;
 	/** Send `refresh_token_expires_in` with this many seconds. */
 	refreshTokenExpiresIn?: number;
+	/** Omit `refresh_token` (Google without `access_type=offline`, Facebook, LinkedIn). */
+	omitRefreshToken?: boolean;
 }
 
 /** A recorded request to the fake IdP. */
@@ -202,12 +204,12 @@ export class FakeIdp {
 		const access = `at-${++this.counter}`;
 		const refresh = `rt-${++this.counter}`;
 		this.accessTokens.set(access, sub);
-		this.refreshTokens.set(refresh, { sub, clientId });
+		if (!this.overrides.omitRefreshToken) this.refreshTokens.set(refresh, { sub, clientId });
 		return {
 			access_token: access,
 			token_type: 'Bearer',
 			expires_in: 3600,
-			refresh_token: refresh,
+			...(this.overrides.omitRefreshToken ? {} : { refresh_token: refresh }),
 			...(this.overrides.refreshTokenExpiresIn !== undefined
 				? { refresh_token_expires_in: this.overrides.refreshTokenExpiresIn }
 				: {}),

@@ -221,6 +221,20 @@ export class DirectFederationEngine implements FederationEngine {
 
 	// ── FederationEngine ────────────────────────────────────────────────────
 
+	/**
+	 * `keepSessionWithoutRefreshToken`, on a `type: 'oidc'` entry only (never `github()`, `customOauth2()` or a stub),
+	 * for a session from the issuer configured now: one from an issuer this entry pointed at before is not kept.
+	 */
+	keepsSessionWithoutRefreshToken(record: DirectSessionRecord): boolean {
+		return (
+			!this.oauth2 &&
+			!this.stub &&
+			'keepSessionWithoutRefreshToken' in this.config &&
+			this.config.keepSessionWithoutRefreshToken === true &&
+			stripSlash(record.issuer) === stripSlash(this.config.issuer)
+		);
+	}
+
 	async buildSignInUrl(context: BlocksContext, options: SignInUrlOptions): Promise<string> {
 		// Validated and normalised up front: the stored form is what the callback emits.
 		const redirectPath = signInRedirectPath(options.redirectPath);
@@ -352,6 +366,7 @@ export class DirectFederationEngine implements FederationEngine {
 			}
 			// Nothing to refresh with: the session ends with the IdP's token
 			// (request `offline_access` for long sessions) — `AuthOIDC`'s rule.
+			// With `keepSessionWithoutRefreshToken`, `AuthBase` never asks.
 			return null;
 		}
 		const meta = await this.metadataFor(this.sessionIssuer(record));
