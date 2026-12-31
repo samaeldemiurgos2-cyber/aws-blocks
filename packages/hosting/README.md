@@ -514,6 +514,11 @@ asset proxy also:
   A range no byte of the file satisfies (past the end, `bytes=-0`) is a 416.
   Several ranges, a malformed range, or an `If-Range` naming another version of
   the file get the whole file (200). File responses carry `Accept-Ranges: bytes`;
+- on the REST API door, a static `HEAD` that does not accept gzip reads S3
+  metadata with `HeadObject`, ignores `Range`, and returns the stored length
+  without fetching the body. ALB, HTTP API, and requests that accept gzip
+  still pass the GET representation to the gateway so it can report the
+  right length when the response fits the gateway's limit;
 - adds `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`
   and `Referrer-Policy` to every response (an app header rule of the same name
   wins). Server and API responses don't pass the proxy and don't get them.

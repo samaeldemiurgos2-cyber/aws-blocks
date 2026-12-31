@@ -238,6 +238,15 @@ function decodePath(uri) {
   return decoded;
 }
 
+function objectMetadata(key, res) {
+  return {
+    contentType: res.ContentType || contentTypeFor(key),
+    cacheControl: res.CacheControl,
+    etag: res.ETag,
+    lastModified: res.LastModified ? new Date(res.LastModified).toUTCString() : undefined,
+  };
+}
+
 async function fetchKey(key, conditions) {
   const input = { Bucket: BUCKET, Key: key };
   if (conditions && conditions.ifNoneMatch) input.IfNoneMatch = conditions.ifNoneMatch;
@@ -247,11 +256,15 @@ async function fetchKey(key, conditions) {
   return {
     buf: await readStream(res.Body),
     contentRange: input.Range ? res.ContentRange : undefined,
-    contentType: res.ContentType || contentTypeFor(key),
-    cacheControl: res.CacheControl,
-    etag: res.ETag,
-    lastModified: res.LastModified ? new Date(res.LastModified).toUTCString() : undefined,
+    ...objectMetadata(key, res),
   };
+}
+
+function headObject(key, conditions) {
+  const input = { Bucket: BUCKET, Key: key };
+  if (conditions.ifNoneMatch) input.IfNoneMatch = conditions.ifNoneMatch;
+  if (conditions.ifModifiedSince) input.IfModifiedSince = conditions.ifModifiedSince;
+  return s3.send(new HeadObjectCommand(input));
 }
 
 // A missing key: NoSuchKey with list access, AccessDenied without (S3 hides
@@ -292,10 +305,7 @@ function singleRange(value) {
 // request's conditions (a matching If-None-Match is still a 304) and throws on
 // a missing file like the read.
 async function unsatisfiableRange(key, conditions, ifRange) {
-  const input = { Bucket: BUCKET, Key: key };
-  if (conditions.ifNoneMatch) input.IfNoneMatch = conditions.ifNoneMatch;
-  if (conditions.ifModifiedSince) input.IfModifiedSince = conditions.ifModifiedSince;
-  const head = await s3.send(new HeadObjectCommand(input));
+  const head = await headObject(key, conditions);
   const stored = { etag: head.ETag, lastModified: head.LastModified ? new Date(head.LastModified).toUTCString() : undefined };
   if (ifRange && !ifRangeMatches(ifRange, stored)) return null;
   const size = Number(head.ContentLength);
@@ -454,11 +464,11 @@ function blocksQuery(params, encode) {
   return pairs.length ? '?' + pairs.join('&') : '';
 }
 
-async function blocksServe(requestUri, requestHeaders, qs) {
-  return secure(await serveUri(requestUri, requestHeaders, qs));
+async function blocksServe(requestUri, requestHeaders, qs, isRestHead) {
+  return secure(await serveUri(requestUri, requestHeaders, qs, isRestHead));
 }
 
-async function serveUri(requestUri, requestHeaders, qs) {
+async function serveUri(requestUri, requestHeaders, qs, isRestHead) {
   const redirect = blocksRedirect(requestUri, qs);
   if (redirect) {
     return { statusCode: redirect.statusCode, headers: { location: redirect.location }, body: '', isBase64Encoded: false };
@@ -475,11 +485,19 @@ async function serveUri(requestUri, requestHeaders, qs) {
     ifNoneMatch,
     ifModifiedSince: ifModifiedSince && !isNaN(ifModifiedSince.getTime()) ? ifModifiedSince : undefined,
   };
-  const range = singleRange(req.range);
+  // Only REST preserves the supplied length with an empty Lambda body.
+  // Leave gzip negotiation on the GET path so the gateway gets the encoded size.
+  const metadataOnly = isRestHead && !gzip;
+  const range = metadataOnly ? undefined : singleRange(req.range);
   const ifRange = req['if-range'];
   let found;
   try {
-    if (range === 'unsatisfiable') {
+    if (metadataOnly) {
+      const head = await headObject(key, conditions);
+      if (Number.isSafeInteger(head.ContentLength) && head.ContentLength >= 0) {
+        found = { ...objectMetadata(key, head), contentLength: head.ContentLength };
+      }
+    } else if (range === 'unsatisfiable') {
       const answer = await unsatisfiableRange(key, conditions, ifRange);
       if (answer) return answer;
     } else {
@@ -535,6 +553,10 @@ async function serveUri(requestUri, requestHeaders, qs) {
   }
   const rule = blocksHeaders(requestUri);
   for (const name in rule) headers[name] = rule[name];
+  if (found.contentLength !== undefined) {
+    headers['content-length'] = String(found.contentLength);
+    return { statusCode: 200, headers, body: '', isBase64Encoded: false };
+  }
   return { statusCode: partial ? 206 : 200, headers, body: body.toString('base64'), isBase64Encoded: true };
 }
 `;

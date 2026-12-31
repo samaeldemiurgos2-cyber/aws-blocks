@@ -37,8 +37,9 @@ import { LAMBDA_SYNC_RESPONSE_LIMIT, maxRangeBytes } from './proxy_limits.js';
  * @param opts.errorPages    the app's error pages (`404.html` / `500.html` keys under the build prefix)
  * @param opts.imageFallback answer the framework image endpoints with the source image (no image function)
  * @param opts.maxRangeBytes the most bytes a 206 carries (default: what fits Lambda's 6 MB response limit)
+ * @param opts.bodylessHead enable metadata-only HEAD when the client does not accept gzip (REST API only)
  */
-export const generateApiGwAssetProxyCode = (opts: AssetProxyOptions): string => `${assetProxyCoreJs({
+export const generateApiGwAssetProxyCode = (opts: AssetProxyOptions & { bodylessHead?: boolean }): string => `${assetProxyCoreJs({
   ...opts,
   maxRangeBytes: opts.maxRangeBytes ?? maxRangeBytes(LAMBDA_SYNC_RESPONSE_LIMIT),
 })}
@@ -48,17 +49,18 @@ exports.handler = async (event) => {
   // both — the response shape below ({statusCode, headers, isBase64Encoded, body})
   // is valid for a v1 and a v2 proxy integration alike.
   const uri = event.rawPath || (event.requestContext && event.requestContext.http && event.requestContext.http.path) || event.path || '/';
+  const isRestHead = ${opts.bodylessHead ? "event.httpMethod === 'HEAD'" : 'false'};
   const image = blocksImageSource(uri, event.queryStringParameters);
   if (image && image.redirect) {
     return secure({ statusCode: 302, headers: { location: image.redirect, 'cache-control': 'no-cache' }, body: '', isBase64Encoded: false });
   }
   if (image && image.status) return secure(await errorResponse(image.status));
   // An image endpoint's query names the source; it is not the source's own query.
-  if (image) return blocksServe(image.uri, event.headers, '');
+  if (image) return blocksServe(image.uri, event.headers, '', isRestHead);
   // Payload 2.0 has the query as sent; payload 1.0 has it percent-decoded.
   const qs = event.rawQueryString
     ? '?' + event.rawQueryString
     : blocksQuery(event.multiValueQueryStringParameters, encodeURIComponent);
-  return blocksServe(uri, event.headers, qs);
+  return blocksServe(uri, event.headers, qs, isRestHead);
 };
 `;

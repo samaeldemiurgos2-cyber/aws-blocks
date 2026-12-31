@@ -152,6 +152,7 @@ export class ApiGatewayRestConstruct extends Construct {
 				generateApiGwAssetProxyCode({
 					stripPrefix,
 					spaFallback,
+					bodylessHead: true,
 					// The app's rules, applied as on the CloudFront door (see `asset_proxy_core.ts`).
 					redirects: plan.routes.redirects,
 					headers: plan.routes.headers,

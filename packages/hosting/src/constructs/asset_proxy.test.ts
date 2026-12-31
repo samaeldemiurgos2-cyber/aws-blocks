@@ -61,7 +61,13 @@ const loadHandler = (
         if (obj.etag && cmd.input.IfNoneMatch?.split(',').some((tag) => tag.trim().replace(/^W\//, '') === obj.etag)) {
           throw Object.assign(new Error('Not Modified'), { name: '304', $metadata: { httpStatusCode: 304 } });
         }
-        return { ContentLength: Buffer.from(obj.body).length, ETag: obj.etag, LastModified: obj.lastModified };
+        return {
+          ContentLength: Buffer.byteLength(obj.body),
+          ContentType: obj.contentType,
+          CacheControl: obj.cacheControl,
+          ETag: obj.etag,
+          LastModified: obj.lastModified,
+        };
       }
       reads.push(cmd.input);
       if (!obj) throw Object.assign(new Error('NoSuchKey'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
@@ -158,6 +164,111 @@ const variants: Array<[string, (opts: ProxyOptions) => string, EventFor]> = [
     }),
   ],
 ];
+
+const asHead = (event: Record<string, unknown>): Record<string, unknown> => ({
+  ...event,
+  ...(event.rawPath
+    ? { requestContext: { http: { method: 'HEAD', path: event.rawPath } } }
+    : { httpMethod: 'HEAD' }),
+});
+
+describe('REST static HEAD without gzip negotiation', () => {
+  const path = '/download.txt';
+  const content = 'one line\n'.repeat(160);
+  const etag = '"download-v1"';
+  const lastModified = new Date('2026-01-01T00:00:00.000Z');
+  const objects = {
+    [PREFIX + path]: { body: content, contentType: 'text/plain', cacheControl: 'max-age=42', etag, lastModified },
+  };
+  const event = (uri: string, headers: Record<string, string> = {}) => ({ path: uri, headers, httpMethod: 'HEAD' });
+
+  it('gets metadata only, ignores Range, and keeps the corresponding GET headers', async () => {
+    const reads: GetInput[] = [];
+    const heads: GetInput[] = [];
+    const handler = loadHandler(
+      generateApiGwAssetProxyCode({ spaFallback: false, bodylessHead: true }),
+      objects, reads, zlib, heads,
+    );
+    const res = await handler(event(path, { 'Accept-Encoding': 'gzip;q=0', Range: 'bytes=0-9' }));
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body, '');
+    assert.equal(res.isBase64Encoded, false);
+    assert.equal(res.headers['content-length'], String(Buffer.byteLength(content)));
+    assert.equal(res.headers['content-range'], undefined);
+    assert.deepEqual(reads, []);
+    assert.equal(heads.length, 1);
+    assert.equal(heads[0].Key, PREFIX + path);
+    assert.equal(heads[0].Range, undefined);
+    const get = await handler({ path, httpMethod: 'GET' });
+    const { 'content-length': _length, ...headHeaders } = res.headers;
+    assert.deepEqual(headHeaders, get.headers);
+    assert.equal(decode(get), content);
+    const range = await handler({ path, httpMethod: 'GET', headers: { Range: 'bytes=0-9' } });
+    assert.equal(range.statusCode, 206);
+    assert.equal(decode(range), content.slice(0, 10));
+  });
+
+  it('passes validators to S3 and keeps a 304 bodyless', async () => {
+    const reads: GetInput[] = [];
+    const heads: GetInput[] = [];
+    const handler = loadHandler(
+      generateApiGwAssetProxyCode({ spaFallback: false, bodylessHead: true }),
+      objects, reads, zlib, heads,
+    );
+    const res = await handler(event(path, { 'If-None-Match': etag }));
+    assert.equal(res.statusCode, 304);
+    assert.equal(res.headers.etag, etag);
+    assert.equal(res.body, '');
+    assert.equal(heads[0].IfNoneMatch, etag);
+    assert.deepEqual(reads, []);
+  });
+
+  it('preserves the existing error representation instead of reporting a zero-length error page', async () => {
+    const handler = loadHandler(generateApiGwAssetProxyCode({ spaFallback: false, bodylessHead: true }), objects);
+    const head = await handler(event('/missing.js'));
+    const get = await handler({ path: '/missing.js', httpMethod: 'GET' });
+    assert.equal(head.statusCode, 404);
+    assert.notEqual(head.body, '');
+    assert.deepEqual(head, get);
+  });
+});
+
+for (const [label, generate, event] of variants) {
+  const rest = label.startsWith('API Gateway REST');
+  const code = rest ? generateApiGwAssetProxyCode({ spaFallback: false, bodylessHead: true }) :
+    generate({ spaFallback: false });
+  it(`${label} HEAD that accepts gzip still returns the GET representation to the gateway`, async () => {
+    const reads: GetInput[] = [];
+    const heads: GetInput[] = [];
+    const path = '/gzip.txt';
+    const objects = { [PREFIX + path]: { body: 'compressible '.repeat(160), etag: '"tag"' } };
+    const handle = loadHandler(code, objects, reads, zlib, heads);
+    const request = event(path, { 'accept-encoding': 'gzip' });
+    const head = await handle(asHead(request));
+    assert.equal(head.headers['content-encoding'], 'gzip');
+    assert.equal(head.headers.etag, 'W/"tag"');
+    assert.notEqual(head.body, '');
+    assert.deepEqual(head, await handle(request));
+    assert.equal(reads.length, 2);
+    assert.deepEqual(heads, []);
+  });
+  if (!rest) {
+    it(`${label} identity HEAD still returns the GET representation to the gateway`, async () => {
+      const reads: GetInput[] = [];
+      const heads: GetInput[] = [];
+      const handle = loadHandler(code, OBJECTS, reads, zlib, heads);
+      const headerVariants: Record<string, string>[] = [{}, { range: 'bytes=0-0' }];
+      for (const headers of headerVariants) {
+        const request = event('/assets/app-abc123.js', headers);
+        const head = await handle(asHead(request));
+        assert.deepEqual(head, await handle(request));
+        assert.notEqual(head.body, '');
+      }
+      assert.equal(reads.length, 4);
+      assert.deepEqual(heads, []);
+    });
+  }
+}
 
 for (const [label, generate, event] of variants) {
   describe(`${label} asset proxy — parity with the CloudFront static path`, () => {
