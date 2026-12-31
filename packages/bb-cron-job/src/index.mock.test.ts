@@ -104,6 +104,30 @@ describe('CronJob mock – rate schedules longer than a timer allows', () => {
 		assert.deepStrictEqual(fired, ['2026-03-31T00:00:00Z', '2026-04-30T00:00:00Z']);
 	});
 
+	test('a long-rate timer waits again if its final callback runs before the scheduled time', () => {
+		mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-03-01T00:00:00Z') });
+		mock.method(console, 'log', () => {});
+		const timers = mock.method(globalThis, 'setTimeout');
+		const fired: string[] = [];
+		new CronJob(fakeScope, 'monthly-rate-early-wake', {
+			schedule: 'rate(30 days)',
+			handler: async (event) => {
+				fired.push(event.scheduledTime);
+			},
+		});
+
+		const firstDelay = 2_147_483_647;
+		mock.timers.tick(firstDelay);
+		const finalTimer = timers.mock.calls.at(-1);
+		assert.ok(finalTimer);
+		clearTimeout(finalTimer.result);
+		mock.timers.tick(30 * 86_400_000 - firstDelay - 1);
+		finalTimer.arguments[0]();
+		assert.deepStrictEqual(fired, []);
+		mock.timers.tick(1);
+		assert.deepStrictEqual(fired, ['2026-03-31T00:00:00Z']);
+	});
+
 	test('rate(30 days) runs once after the clock jumps past several intervals, then resumes its cadence', () => {
 		mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date('2026-03-01T00:00:00Z') });
 		mock.method(console, 'log', () => {});

@@ -145,8 +145,13 @@ export class CronJob<T = void> extends Scope {
 		} else {
 			this._timer = setTimeout(
 				() => {
+					const now = Date.now();
+					if (now < fireAt) {
+						this._scheduleLongRateTick(fireAt);
+						return;
+					}
 					const intervalMs = (this._schedule as RateSchedule).intervalMs;
-					const missedSlots = Math.max(Math.floor((Date.now() - fireAt) / intervalMs), 0);
+					const missedSlots = Math.floor((now - fireAt) / intervalMs);
 					// After missed slots the one run reports the latest slot that was due.
 					this._fire(fireAt + missedSlots * intervalMs);
 					this._scheduleLongRateTick(fireAt + (missedSlots + 1) * intervalMs);
