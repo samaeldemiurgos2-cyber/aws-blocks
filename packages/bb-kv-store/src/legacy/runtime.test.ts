@@ -183,6 +183,23 @@ describe('mock: reads the data file of a release up to 0.4.0', () => {
 		assert.deepEqual(await Array.fromAsync(again.scan()), [{ key: 'b', value: 'two', expiresAt: FAR }]);
 	});
 
+	test('with BLOCKS_KV_MOCK_IN_MEMORY, a write leaves the file as it is', async () => {
+		const scope = testScope();
+		const path = releaseFile(scope, 'prefs', { a: JSON.stringify('one') });
+		const before = readFileSync(path, 'utf8');
+		process.env.BLOCKS_KV_MOCK_IN_MEMORY = '1';
+		try {
+			const old = new LegacyKVStore(scope, 'prefs');
+			await old.put('b', 'two');
+			await old.delete('a');
+			assert.equal(await old.get('a'), null);
+			assert.equal(await old.get('b'), 'two');
+			assert.equal(readFileSync(path, 'utf8'), before);
+		} finally {
+			delete process.env.BLOCKS_KV_MOCK_IN_MEMORY;
+		}
+	});
+
 	test('reads the copy of the file when a KVStore of this release converted it', async () => {
 		const scope = testScope();
 		const path = releaseFile(scope, 'prefs', {
