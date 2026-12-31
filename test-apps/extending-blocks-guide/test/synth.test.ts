@@ -106,6 +106,7 @@ describe('extending-blocks-guide synth', () => {
     const envVars = handler.Properties.Environment.Variables;
     assert.ok('BLOCKS_CONFIG_BUCKET' in envVars, 'handler is not pointed at the config bucket');
     assert.ok('BLOCKS_CONFIG_KEY' in envVars, 'handler is not pointed at the config object');
+    assert.ok(!('EXTERNAL_QUEUE_URL' in envVars), 'EXTERNAL_QUEUE_URL must use runtime config');
 
     const keys = stagedConfigKeys();
     assert.ok(keys.includes('EXTERNAL_QUEUE_URL'), `missing EXTERNAL_QUEUE_URL in staged config: ${keys}`);
