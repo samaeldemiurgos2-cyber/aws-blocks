@@ -81,22 +81,23 @@ function entries(dir: string): string[] {
  */
 function copyFileAtomically(source: string, target: string): void {
 	const stagingDir = join(process.cwd(), MOCK_DATA_DIR, '..', '.carry-staging');
-	mkdirSync(stagingDir, { recursive: true });
 	for (const dir of [stagingDir, dirname(target)]) {
 		const staged = join(dir, `${randomUUID()}.tmp`);
 		try {
+			if (dir === stagingDir) mkdirSync(stagingDir, { recursive: true });
 			copyFileSync(source, staged);
 			try {
 				// A link, unlike rename, never replaces a concurrent write to target.
 				linkSync(staged, target);
 			} catch (error) {
-				const code = (error as NodeJS.ErrnoException).code;
-				// If the data lives on a separate mount, keep staging beside the
-				// target rather than losing atomic, no-overwrite publication.
-				if (code === 'EXDEV' && dir === stagingDir) continue;
-				if (code !== 'EEXIST') throw error;
+				if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
 			}
 			return;
+		} catch (error) {
+			// If staging outside the data fails, for example because the data lives
+			// on a separate mount or `.cdk-blocks/local/` is not writable, stage
+			// beside the target rather than losing atomic, no-overwrite publication.
+			if (dir !== stagingDir) throw error;
 		} finally {
 			try {
 				unlinkSync(staged);

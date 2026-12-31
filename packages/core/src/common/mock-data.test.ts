@@ -361,4 +361,19 @@ describe('getMockDataDir', () => {
 		assert.equal(readFileSync(join(content, 'keep.tmp'), 'utf-8'), 'another user object');
 		assert.equal(readFileSync(join(content, 'report.txt'), 'utf-8'), 'report');
 	});
+
+	void it('still carries over when the staging directory cannot be created', () => {
+		seedLegacy();
+		const local = join(project, '.cdk-blocks', 'local');
+		mkdirSync(join(local, 'data'), { recursive: true });
+		writeFileSync(join(local, '.gitignore'), '*\n');
+		chmodSync(local, 0o555);
+		try {
+			const dir = getMockDataDir(scope('app-todos'));
+			assert.deepStrictEqual(readdirSync(dir), ['store.json']);
+			assert.equal(readFileSync(join(dir, 'store.json'), 'utf-8'), '{"t1":"buy milk"}');
+		} finally {
+			chmodSync(local, 0o700);
+		}
+	});
 });
