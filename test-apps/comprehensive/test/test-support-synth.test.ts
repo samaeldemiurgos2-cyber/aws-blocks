@@ -56,6 +56,7 @@ const ADMIN_LIFECYCLE = [
 	'cognito-idp:AdminGetUser',
 	'cognito-idp:ListUsers',
 	'cognito-idp:AdminUserGlobalSignOut',
+	'cognito-idp:AdminDeleteSoftwareToken',
 ];
 const ADMIN_GROUPS = ['cognito-idp:AdminAddUserToGroup', 'cognito-idp:AdminRemoveUserFromGroup', 'cognito-idp:ListUsersInGroup'];
 /**
@@ -220,6 +221,7 @@ describe('comprehensive test support: normal synth vs e2e synth', () => {
 				[poolId(t, 'auth-cross-domain')]: withoutReset(ADMIN_LIFECYCLE).sort(),
 				[poolId(t, 'auth-host-prefix')]: withoutReset(ADMIN_LIFECYCLE).sort(),
 				[poolId(t, 'authC')]: withoutReset([...ADMIN_LIFECYCLE, ...ADMIN_GROUPS]).sort(),
+				[poolId(t, 'authCMfa')]: withoutReset(ADMIN_LIFECYCLE).sort(),
 			});
 		});
 

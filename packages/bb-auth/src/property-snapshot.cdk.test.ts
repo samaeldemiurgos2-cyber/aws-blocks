@@ -224,16 +224,22 @@ function withoutSessionStore(cognito: CfnTemplateJson, auth: CfnTemplateJson): C
 }
 
 /**
- * THE POLICY GRANT ALLOWLIST — two actions `AuthCognito` did not have, each
+ * THE POLICY GRANT ALLOWLIST — three actions `AuthCognito` did not have, each
  * removed from `Auth`'s side only; the rest of the statement must still match:
  * - `cognito-idp:AdminUpdateUserAttributes` in the `admin` lifecycle statement,
  *   for `auth.admin.updateUserAttributes`.
+ * - `cognito-idp:AdminDeleteSoftwareToken` in the same statement, for
+ *   `auth.admin.deleteUserSoftwareToken`.
  * - `cognito-idp:GetTokensFromRefreshToken` in the base client statement, for the
  *   session refresh (a client with refresh-token rotation refuses `InitiateAuth`'s
  *   `REFRESH_TOKEN_AUTH`).
  */
 function withoutAdminUpdateGrant(template: CfnTemplateJson): void {
-	const actions = new Set(['cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:GetTokensFromRefreshToken']);
+	const actions = new Set([
+		'cognito-idp:AdminUpdateUserAttributes',
+		'cognito-idp:AdminDeleteSoftwareToken',
+		'cognito-idp:GetTokensFromRefreshToken',
+	]);
 	for (const resource of Object.values(template.Resources)) {
 		if (resource.Type !== 'AWS::IAM::Policy') continue;
 		const doc = resource.Properties?.PolicyDocument as { Statement: { Action: unknown }[] } | undefined;

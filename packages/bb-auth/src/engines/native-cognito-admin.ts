@@ -43,6 +43,7 @@ import {
 } from '@aws-sdk/client-cognito-identity-provider';
 import { toCognitoFilter } from '../admin-filter.js';
 import { AuthErrors } from '../errors.js';
+import { AdminDeleteSoftwareTokenCommand } from './admin-delete-software-token.js';
 import { checkAttributeValues } from './attribute-write-rules.js';
 import type { NativeAdminEngine, NativeAdminUser } from './types.js';
 
@@ -211,5 +212,29 @@ export function cognitoAdminEngine(deps: CognitoAdminDeps): NativeAdminEngine {
 		async globalSignOut(username) {
 			await deps.client().send(new AdminUserGlobalSignOutCommand(pool(username)));
 		},
+		async deleteSoftwareToken(username) {
+			try {
+				await deps.client().send(new AdminDeleteSoftwareTokenCommand(pool(username)));
+			} catch (e) {
+				// No software token registered: nothing to delete, so succeed (idempotent,
+				// as the local engine). An unknown user is `UserNotFoundException`, not this.
+				// Cognito also answers `ResourceNotFoundException` for a user pool that doesn't
+				// exist, so only its "not configured" text counts as success; anything else
+				// (a reworded message included) is thrown and mapped as usual.
+				if (isNoSoftwareTokenError(e)) return;
+				throw e;
+			}
+		},
 	};
+}
+
+/**
+ * Whether `AdminDeleteSoftwareToken` failed only because the user has no
+ * software token. Cognito sends `ResourceNotFoundException` with "Software
+ * token MFA has not been configured for this user." for that, and the same
+ * name with "User pool … does not exist." for a missing pool, so the text
+ * tells the two apart.
+ */
+export function isNoSoftwareTokenError(e: unknown): boolean {
+	return e instanceof Error && e.name === 'ResourceNotFoundException' && /software token/i.test(e.message);
 }

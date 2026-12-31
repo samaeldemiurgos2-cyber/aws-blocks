@@ -535,6 +535,15 @@ export interface NativeAdminEngine {
 	 * immediate.
 	 */
 	globalSignOut(username: string): Promise<void>;
+	/**
+	 * `AdminDeleteSoftwareToken`: remove the user's authenticator app (TOTP),
+	 * verified or only associated, so TOTP no longer challenges their sign-in and
+	 * they can enrol a new one. Idempotent: succeed without a change when the
+	 * user has none (Cognito answers `ResourceNotFoundException`, which the engine
+	 * absorbs). Throw `UserNotFoundException` for an unknown user. The username
+	 * was validated by `auth-admin.ts`.
+	 */
+	deleteSoftwareToken(username: string): Promise<void>;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

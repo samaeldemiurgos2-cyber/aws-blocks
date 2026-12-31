@@ -186,6 +186,7 @@ export class FakeNativeEngine implements NativeEngine {
 		getUser: unmodelled('admin.getUser'),
 		listUsers: unmodelled('admin.listUsers'),
 		globalSignOut: unmodelled('admin.globalSignOut'),
+		deleteSoftwareToken: unmodelled('admin.deleteSoftwareToken'),
 	};
 	readonly users = new Map<string, FakeUser>();
 	readonly groups = new Map<string, string[]>();

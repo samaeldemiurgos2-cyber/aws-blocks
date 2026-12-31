@@ -59,6 +59,7 @@ const REPLIES: Record<string, () => unknown> = {
 	ListUsersCommand: () => ({ Users: [] }),
 	ConfirmForgotPasswordCommand: () => ({}),
 	AdminUserGlobalSignOutCommand: () => ({}),
+	AdminDeleteSoftwareTokenCommand: () => ({}),
 };
 
 const OPTIONS = {
@@ -177,6 +178,7 @@ describe("IAM coverage — admin: { actions: ['groups'] }", () => {
 			'AdminDisableUser',
 			'AdminSetUserPassword',
 			'AdminUpdateUserAttributes',
+			'AdminDeleteSoftwareToken',
 			'ListUsers',
 		]) {
 			assert.ok(!grants.has(`cognito-idp:${a}`), `${a} must not be granted`);
@@ -196,9 +198,11 @@ describe("IAM coverage — admin: { actions: ['lifecycle'] }", () => {
 			await h.auth.admin.setUserPassword('bob', 'Final!1234', { permanent: true });
 			await h.auth.admin.updateUserAttributes('bob', { name: 'Bob' });
 			await h.auth.admin.revokeUserSessions('bob');
+			await h.auth.admin.deleteUserSoftwareToken('bob');
 			await h.auth.admin.deleteUser('bob');
 		});
 		assert.ok(sent.includes('cognito-idp:AdminListGroupsForUser'), 'getUser reads groups');
+		assert.ok(sent.includes('cognito-idp:AdminDeleteSoftwareToken'), 'deleteUserSoftwareToken is observed');
 		assertCovered(sent, granted(LIFECYCLE), 'admin lifecycle');
 	});
 

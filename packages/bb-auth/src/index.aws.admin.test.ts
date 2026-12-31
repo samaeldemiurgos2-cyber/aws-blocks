@@ -12,8 +12,13 @@
 
 import assert from 'node:assert';
 import { rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import { ApiError } from '@aws-cdk-blocks/core';
+import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
+import { AdminDeleteSoftwareTokenCommand } from './engines/admin-delete-software-token.js';
+import { cognitoAdminEngine } from './engines/native-cognito-admin.js';
 import { clientMessageFor } from './error-mapping.js';
 import { AuthErrors } from './index.aws.js';
 import { Browser, cognitoError, makeAwsAuth, signInAs, TEST_POOL_ID, wireView } from './test-support/aws-harness.js';
@@ -278,5 +283,164 @@ describe('AWS admin — revokeUserSessions', () => {
 		const e = await rejection(h.auth.admin.revokeUserSessions('alice'));
 		assert.strictEqual(wireView(e).code, 404);
 		assert.ok(await h.lookupSession(sid));
+	});
+});
+
+describe('AWS admin — deleteUserSoftwareToken', () => {
+	test('sends AdminDeleteSoftwareToken with the pool and the user', async () => {
+		const h = makeAwsAuth({ admin: { actions: ['lifecycle'] } });
+		h.on('AdminDeleteSoftwareTokenCommand', () => ({}));
+		assert.strictEqual(await h.auth.admin.deleteUserSoftwareToken('bob@example.com'), undefined);
+		assert.deepStrictEqual(h.sent, [
+			{
+				name: 'AdminDeleteSoftwareTokenCommand',
+				input: { UserPoolId: TEST_POOL_ID, Username: 'bob@example.com' },
+			},
+		]);
+	});
+
+	test('a user with no software token succeeds (Cognito’s ResourceNotFoundException is absorbed)', async () => {
+		const h = makeAwsAuth({ admin: {} });
+		h.on('AdminDeleteSoftwareTokenCommand', () => {
+			throw cognitoError(
+				'ResourceNotFoundException',
+				'Software token MFA has not been configured for this user.',
+			);
+		});
+		await h.auth.admin.deleteUserSoftwareToken('bob');
+		await h.auth.admin.deleteUserSoftwareToken('bob');
+		assert.strictEqual(h.sent.length, 2);
+	});
+
+	test('a user pool that does not exist → 404 ResourceNotFound, not absorbed', async () => {
+		const h = makeAwsAuth({ admin: {} });
+		h.on('AdminDeleteSoftwareTokenCommand', () => {
+			throw cognitoError('ResourceNotFoundException', 'User pool us-east-1_AAAAAAAAA does not exist.');
+		});
+		const e = await rejection(h.auth.admin.deleteUserSoftwareToken('bob'));
+		assert.deepStrictEqual([wireView(e).name, wireView(e).code], [AuthErrors.GroupNotFound, 404]);
+	});
+
+	test('an unknown user → 404 UserNotFound, unmasked', async () => {
+		const h = makeAwsAuth({ admin: {} });
+		h.on('AdminDeleteSoftwareTokenCommand', () => {
+			throw cognitoError('UserNotFoundException', 'User does not exist.');
+		});
+		const e = await rejection(h.auth.admin.deleteUserSoftwareToken('nobody'));
+		assert.deepStrictEqual([wireView(e).name, wireView(e).code], [AuthErrors.UserNotFound, 404]);
+	});
+
+	test('any other failure is mapped, not swallowed (no $metadata, cause not enumerable)', async () => {
+		const h = makeAwsAuth({ admin: {} });
+		h.on('AdminDeleteSoftwareTokenCommand', () => {
+			throw cognitoError('TooManyRequestsException', 'Rate exceeded');
+		});
+		const e = await rejection(h.auth.admin.deleteUserSoftwareToken('bob'));
+		assert.ok(e instanceof ApiError);
+		assert.strictEqual(wireView(e).name, AuthErrors.TooManyRequests);
+		assert.ok(!Object.keys(e).includes('cause'));
+		assert.ok(!JSON.stringify(e).includes('$metadata'));
+	});
+
+	test('a username Cognito refuses is rejected with InvalidParameter before any call', async () => {
+		const h = makeAwsAuth({ admin: {} });
+		for (const username of ['', 'bob smith', 'x'.repeat(129)]) {
+			const e = await rejection(h.auth.admin.deleteUserSoftwareToken(username));
+			assert.deepStrictEqual([wireView(e).name, wireView(e).code], [AuthErrors.InvalidParameter, 400], username);
+		}
+		assert.deepStrictEqual(h.sent, []);
+	});
+
+	test('withheld by admin.actions: 403 at runtime, before any call', async () => {
+		const h = makeAwsAuth({ admin: { actions: ['groups'] } });
+		// An untyped caller reaching past the compile-time gate.
+		const method: unknown = Reflect.get(h.auth.admin, 'deleteUserSoftwareToken');
+		assert.ok(typeof method === 'function');
+		const e = await rejection(Promise.resolve(Reflect.apply(method, h.auth.admin, ['bob'])));
+		assert.deepStrictEqual([wireView(e).name, wireView(e).code], [AuthErrors.NotAuthorized, 403]);
+		assert.deepStrictEqual(h.sent, []);
+	});
+});
+
+describe('AWS admin — AdminDeleteSoftwareToken on the wire', () => {
+	/** A real SDK client whose HTTP layer records the request and answers `status` / `body`. */
+	function wireClient(status: number, body: object) {
+		const requests: { headers: Record<string, string>; body: string | Uint8Array }[] = [];
+		const client = new CognitoIdentityProviderClient({
+			region: 'us-east-1',
+			credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
+			requestHandler: {
+				handle: async (request: { headers: Record<string, string>; body: string | Uint8Array }) => {
+					requests.push(request);
+					return {
+						response: {
+							statusCode: status,
+							headers: { 'content-type': 'application/x-amz-json-1.1' },
+							body: Readable.from([Buffer.from(JSON.stringify(body))]),
+						},
+					};
+				},
+			},
+		});
+		const engine = cognitoAdminEngine({
+			client: () => client,
+			userPoolId: () => TEST_POOL_ID,
+			listGroups: async () => [],
+		});
+		return { client, engine, requests };
+	}
+
+	test('sends the operation, the pool and the user, and signs the operation header', async () => {
+		const { engine, requests } = wireClient(200, {});
+		await engine.deleteSoftwareToken('bob');
+		assert.strictEqual(requests.length, 1);
+		const [{ headers, body }] = requests;
+		assert.strictEqual(headers['x-amz-target'], 'AWSCognitoIdentityProviderService.AdminDeleteSoftwareToken');
+		assert.deepStrictEqual(JSON.parse(typeof body === 'string' ? body : new TextDecoder().decode(body)), {
+			UserPoolId: TEST_POOL_ID,
+			Username: 'bob',
+		});
+		assert.match(headers.authorization, /SignedHeaders=[^,]*x-amz-target/);
+	});
+
+	test('Cognito’s errors keep their name: no token is absorbed, an unknown user is thrown', async () => {
+		const noToken = wireClient(400, {
+			__type: 'ResourceNotFoundException',
+			message: 'Software token MFA has not been configured for this user.',
+		});
+		await noToken.engine.deleteSoftwareToken('bob');
+		const unknown = wireClient(400, { __type: 'UserNotFoundException', message: 'User does not exist.' });
+		await assert.rejects(unknown.engine.deleteSoftwareToken('nobody'), { name: 'UserNotFoundException' });
+	});
+
+	test('a request the SDK serialized differently is refused before it is sent', async () => {
+		const { client, requests } = wireClient(200, {});
+		// Another protocol names the operation elsewhere: no `X-Amz-Target`.
+		client.middlewareStack.add(
+			(next) => async (args) => {
+				if (typeof args.request === 'object' && args.request !== null && 'headers' in args.request) {
+					args.request.headers = {};
+				}
+				return next(args);
+			},
+			{ step: 'build', priority: 'high' },
+		);
+		const command = new AdminDeleteSoftwareTokenCommand({ UserPoolId: TEST_POOL_ID, Username: 'bob' });
+		await assert.rejects(client.send(command), /did not serialize the request as expected/);
+		assert.strictEqual(requests.length, 0);
+	});
+
+	test('the command is not imported from the SDK, whose copy in the Lambda runtime may not have it', async () => {
+		const sdk = await import('@aws-sdk/client-cognito-identity-provider');
+		assert.ok(
+			!(
+				new AdminDeleteSoftwareTokenCommand({ UserPoolId: 'p', Username: 'u' }) instanceof
+				sdk.AdminDeleteSoftwareTokenCommand
+			),
+		);
+		const source = await readFile(new URL('./engines/native-cognito-admin.js', import.meta.url), 'utf8');
+		const fromSdk = source.match(/import \{([^}]*)\} from '@aws-sdk\/client-cognito-identity-provider'/)?.[1] ?? '';
+		assert.match(fromSdk, /AdminGetUserCommand/);
+		assert.doesNotMatch(fromSdk, /AdminDeleteSoftwareTokenCommand/);
 	});
 });

@@ -30,6 +30,7 @@ import {
 	cognitoError,
 	makeAwsAuth,
 	signInAs,
+	TEST_POOL_ID,
 	wireView,
 } from './test-support/aws-harness.js';
 import type { AuthOptions, CodeDeliveryPurpose } from './types.js';
@@ -650,6 +651,97 @@ describe('parity: auth.admin', () => {
 		});
 		assert.deepStrictEqual(views[0], views[1]);
 	});
+});
+
+describe('parity: admin.deleteUserSoftwareToken', () => {
+	const OPTIONS = { mfa: 'optional', admin: { actions: ['lifecycle'] } } as const;
+	type Outcome = { ok: true } | { ok: false; name: unknown; code: unknown; retriable: unknown; message: unknown };
+	const outcome = (p: Promise<void>): Promise<Outcome> =>
+		p.then(
+			(): Outcome => ({ ok: true }),
+			(e: unknown): Outcome => {
+				const { name, code, retriable, message } = wireView(e);
+				return { ok: false, name, code, retriable, message };
+			},
+		);
+	const refused = (name: string, code: number) => ({ ok: false, name, code }) as const;
+
+	const cases: {
+		label: string;
+		username: string;
+		/** Enrol `alice` in TOTP on the local pool first. */
+		enrol?: boolean;
+		/** What the stubbed Cognito answers; omitted when the call must not reach it. */
+		cognito?: () => object;
+		expected: { ok: true } | ReturnType<typeof refused>;
+	}[] = [
+		{ label: 'an enrolled user', username: 'alice', enrol: true, cognito: () => ({}), expected: { ok: true } },
+		{
+			label: 'a user with no authenticator (idempotent)',
+			username: 'alice',
+			cognito: () => {
+				throw cognitoError('ResourceNotFoundException', 'Software token not found.');
+			},
+			expected: { ok: true },
+		},
+		{
+			label: 'an unknown user',
+			username: 'nobody',
+			cognito: () => {
+				throw cognitoError('UserNotFoundException', 'User does not exist.');
+			},
+			expected: refused(AuthErrors.UserNotFound, 404),
+		},
+		{ label: 'an empty username', username: '', expected: refused(AuthErrors.InvalidParameter, 400) },
+		{ label: 'a username with a space', username: 'a b', expected: refused(AuthErrors.InvalidParameter, 400) },
+		{
+			label: 'a username over 128 characters',
+			username: 'x'.repeat(129),
+			expected: refused(AuthErrors.InvalidParameter, 400),
+		},
+	];
+
+	for (const c of cases) {
+		test(c.label, async () => {
+			const mock = await mockSignedIn(OPTIONS);
+			if (c.enrol) {
+				await mock.browser.request((ctx) => mock.auth.setUpTotp(ctx));
+				await mock.browser.request((ctx) => mock.auth.verifyTotpSetup(ctx, '123456'));
+			}
+			const aws = makeAwsAuth(OPTIONS);
+			if (c.cognito) aws.on('AdminDeleteSoftwareTokenCommand', c.cognito);
+
+			const results = [
+				await outcome(mock.auth.admin.deleteUserSoftwareToken(c.username)),
+				await outcome(aws.auth.admin.deleteUserSoftwareToken(c.username)),
+			];
+			// The same success, or the same name, status, retriable flag and message.
+			assert.deepStrictEqual(results[0], results[1]);
+			const [seen] = results;
+			assert.deepStrictEqual(
+				seen.ok ? { ok: true } : { ok: false, name: seen.name, code: seen.code },
+				c.expected,
+			);
+			if (!seen.ok && seen.name === AuthErrors.UserNotFound) {
+				assert.strictEqual(seen.message, clientMessageFor(AuthErrors.UserNotFound));
+			}
+			assert.deepStrictEqual(
+				aws.sent,
+				c.cognito
+					? [
+							{
+								name: 'AdminDeleteSoftwareTokenCommand',
+								input: { UserPoolId: TEST_POOL_ID, Username: c.username },
+							},
+						]
+					: [],
+			);
+			if (c.expected.ok) {
+				const r = await new Browser().request((ctx) => mock.auth.signIn('alice', PASSWORD, ctx));
+				assert.strictEqual(r.status, 'signedIn', 'the local pool no longer asks for a TOTP code');
+			}
+		});
+	}
 });
 
 describe('parity: restored options', () => {

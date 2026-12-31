@@ -67,6 +67,7 @@ export const TEST_SUPPORT_METHODS = [
   'authCAdminEnableUser',
   'authCAdminDeleteUser',
   'authCAdminRevokeSessions',
+  'authCMfaAdminDeleteSoftwareToken',
   'settingGetSecret',
   'settingPutSecret',
   'secretGetApiKey',
@@ -152,7 +153,7 @@ export async function callRpc(method: string, params: unknown[]): Promise<{
 }
 
 /** An email + password `Auth` instance a suite can provision a user on. */
-export type ProvisionInstance = 'auth' | 'auth-same-origin' | 'auth-cross-domain' | 'auth-host-prefix';
+export type ProvisionInstance = 'auth' | 'authCMfa' | 'auth-same-origin' | 'auth-cross-domain' | 'auth-host-prefix';
 
 /** Sign up and confirm with the code the mock hands to `codeDelivery` (local only). */
 async function signUpAndConfirm(api: typeof apiType, instance: ProvisionInstance, username: string, password: string) {
@@ -160,6 +161,12 @@ async function signUpAndConfirm(api: typeof apiType, instance: ProvisionInstance
     await api.authSignUp(username, password);
     const { code } = await codePoller('authGetLastCode', (u) => api.authGetLastCode(u))(username);
     await api.authConfirmSignUp(username, code);
+    return;
+  }
+  if (instance === 'authCMfa') {
+    await api.authCMfaSignUp(username, password, `${username}@example.com`);
+    const { code } = await codePoller('authCMfaGetLastCode', (u) => api.authCMfaGetLastCode(u))(username);
+    await api.authCMfaConfirmSignUp(username, code);
     return;
   }
   await api.authCookieSignUp(instance, username, password);

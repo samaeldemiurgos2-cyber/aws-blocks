@@ -37,12 +37,10 @@
  */
 
 import { AuthErrors } from '../errors.js';
+import { usernameConstraintViolation } from '../username-constraints.js';
 import { serviceError } from './native-mock-store.js';
 
-const USERNAME_MAX_LENGTH = 128;
 const PASSWORD_MAX_LENGTH = 256;
-/** `UsernameType`'s pattern, anchored: every character must be in one of these classes. */
-const USERNAME_PATTERN = /^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$/u;
 
 const codePoints = (value: string): number => [...value].length;
 
@@ -56,25 +54,8 @@ const codePoints = (value: string): number => [...value].length;
  * @internal
  */
 export function enforceUsernameConstraints(username: string): void {
-	const length = codePoints(username);
-	if (length < 1) {
-		throw serviceError(
-			AuthErrors.InvalidParameter,
-			"1 validation error detected: Value at 'username' failed to satisfy constraint: Member must have length greater than or equal to 1",
-		);
-	}
-	if (length > USERNAME_MAX_LENGTH) {
-		throw serviceError(
-			AuthErrors.InvalidParameter,
-			`1 validation error detected: Value at 'username' failed to satisfy constraint: Member must have length less than or equal to ${USERNAME_MAX_LENGTH}`,
-		);
-	}
-	if (!USERNAME_PATTERN.test(username)) {
-		throw serviceError(
-			AuthErrors.InvalidParameter,
-			"1 validation error detected: Value at 'username' failed to satisfy constraint: Member must satisfy regular expression pattern: [\\p{L}\\p{M}\\p{S}\\p{N}\\p{P}]+",
-		);
-	}
+	const violation = usernameConstraintViolation(username);
+	if (violation !== undefined) throw serviceError(AuthErrors.InvalidParameter, violation);
 }
 
 /**

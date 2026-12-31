@@ -262,6 +262,7 @@ export function adminIamActions(actions?: readonly AdminAction[]): string[] {
 		'cognito-idp:AdminListGroupsForUser',
 		'cognito-idp:ListUsers',
 		'cognito-idp:AdminUserGlobalSignOut',
+		'cognito-idp:AdminDeleteSoftwareToken',
 	];
 	const enabled = actions ?? ['groups', 'lifecycle'];
 	const out: string[] = [];

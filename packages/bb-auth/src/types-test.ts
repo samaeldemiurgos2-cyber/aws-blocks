@@ -554,11 +554,16 @@ async function adminGate() {
 	await groupsOnly.admin.createUser('u');
 	// @ts-expect-error — lifecycle not granted, even with the optional init.
 	await groupsOnly.admin.createUser('u', {});
+	// @ts-expect-error — lifecycle not granted: removing an authenticator app is a lifecycle action.
+	await groupsOnly.admin.deleteUserSoftwareToken('u');
 	type _gate = Expect<
 		Equal<AdminActionGate<OptionsOf<typeof groupsOnly>, 'lifecycle'>, [ERROR_admin_action_not_granted: never]>
 	>;
 	const lifecycleOnly = new Auth(scope, 'admin-lifecycle', { admin: { actions: ['lifecycle'] } });
 	await lifecycleOnly.admin.deleteUser('u');
+	await lifecycleOnly.admin.deleteUserSoftwareToken('u');
+	// @ts-expect-error — admin not enabled.
+	await off.admin.deleteUserSoftwareToken('u');
 	// @ts-expect-error — groups not granted by actions: ['lifecycle'].
 	await lifecycleOnly.admin.listGroupsForUser('u');
 

@@ -227,5 +227,18 @@ export function mockAdminEngine(
 			user.tokenRevision = (user.tokenRevision ?? 0) + 1;
 			store.flush();
 		},
+		async deleteSoftwareToken(login) {
+			const { user } = store.requireResolved(login);
+			// Cognito drops the software token and with it TOTP as an MFA factor; the
+			// next sign-in is not challenged for it, and `setUpTotp` starts afresh.
+			// A user with no token is left as is (idempotent, as on AWS).
+			delete user.totpSharedSecret;
+			delete user.totpPendingSecret;
+			user.totpVerified = false;
+			const enabled = user.mfaPreference.enabled.filter((f) => f !== 'TOTP');
+			const preferred = user.mfaPreference.preferred === 'TOTP' ? undefined : user.mfaPreference.preferred;
+			user.mfaPreference = { enabled, ...(preferred !== undefined ? { preferred } : {}) };
+			store.flush();
+		},
 	};
 }

@@ -52,6 +52,7 @@ export type AdminDisabled = {
     getUser(username: string, ...ERROR_admin_is_not_enabled__construct_Auth_with_admin_options: AdminOff): never;
     scan(...ERROR_admin_is_not_enabled__construct_Auth_with_admin_options: AdminOff): never;
     revokeUserSessions(username: string, ...ERROR_admin_is_not_enabled__construct_Auth_with_admin_options: AdminOff): never;
+    deleteUserSoftwareToken(username: string, ...ERROR_admin_is_not_enabled__construct_Auth_with_admin_options: AdminOff): never;
 };
 
 // @public
@@ -71,6 +72,7 @@ export type AdminDisabledOnBuiltin = {
     getUser(username: string, ...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
     scan(...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
     revokeUserSessions(username: string, ...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
+    deleteUserSoftwareToken(username: string, ...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
 };
 
 // @public
@@ -793,6 +795,7 @@ export interface JWT {
 export interface LifecycleAdmin<O extends AuthOptions = AuthOptions> {
     createUser(username: string, ...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle', [init?: AdminCreateInit<O>]>): Promise<AdminUser<O>>;
     deleteUser(username: string, ...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle'>): Promise<void>;
+    deleteUserSoftwareToken(username: string, ...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle'>): Promise<void>;
     disableUser(username: string, ...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle'>): Promise<void>;
     enableUser(username: string, ...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle'>): Promise<void>;
     getUser(username: string, ...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle'>): Promise<AdminUser<O> | null>;

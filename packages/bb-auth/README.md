@@ -298,6 +298,7 @@ A custom UI submits the same actions. Each returns an `AuthState`:
 - A signed-out caller gets the `NotAuthenticatedException` state.
 - Replacing an enrolled authenticator (`setUpTotp` again) and turning a factor off (`'DISABLED'`) need a sign-in within `session.freshAgeSeconds` (default 15 minutes). Otherwise they answer the `ReauthenticationRequiredException` state with the sign-in form, so a stolen session cookie cannot swap the authenticator or turn MFA off.
 - An abandoned replacement leaves the current authenticator working.
+- A user who lost their authenticator device can't sign in to replace it. An administrator removes it with `auth.admin.deleteUserSoftwareToken(username)` ([Removing a lost authenticator app](#removing-a-lost-authenticator-app)).
 
 ```ts
 // src/account.ts
@@ -408,6 +409,37 @@ users: {
   ],
 },
 ```
+
+### Removing a lost authenticator app
+
+When a user loses the phone that generates their TOTP codes, an administrator removes the authenticator app with `auth.admin.deleteUserSoftwareToken(username)` (Cognito `AdminDeleteSoftwareToken`). The user's next sign-in doesn't ask for a TOTP code, and they can enrol a new authenticator from their account page. With `mfa: { mode: 'required' }` and no other factor, that sign-in walks them through TOTP setup again.
+
+```ts
+// cdk-blocks/index.ts
+import { ApiNamespace, Auth, Scope } from 'aws-cdk-blocks';
+
+const scope = new Scope('my-app');
+const auth = new Auth(scope, 'auth', {
+  users: { groups: ['admin'] },
+  mfa: { mode: 'optional', types: ['TOTP'] },
+  admin: { actions: ['lifecycle'] }, // deleteUserSoftwareToken is a lifecycle action
+});
+export const authApi = auth.createApi();
+
+export const adminApi = new ApiNamespace(scope, 'adminApi', (context) => ({
+  async resetAuthenticator(username: string) {
+    await auth.requireRole(context, 'admin'); // 401 signed out, 403 not in the group
+    await auth.admin.deleteUserSoftwareToken(username);
+  },
+}));
+```
+
+- `username` is the username, or a sign-in email or phone number.
+- It's idempotent: a user with no authenticator app succeeds and nothing changes.
+- An unknown user fails with `UserNotFoundException` (`AuthErrors.UserNotFound`, status 404). A username Cognito refuses (empty, over 128 characters, or with whitespace or control characters) fails with `InvalidParameterException` (`AuthErrors.InvalidParameter`, status 400) before the user pool is called.
+- Only the authenticator app is removed. SMS and email factors stay, and so do the user's sessions: call `auth.admin.revokeUserSessions(username)` as well if they should end.
+- Removing a factor weakens the account's sign-in. Authorize the caller, as above, and confirm the user's identity some other way first, so that someone who only knows a username can't talk a support agent into removing it.
+- It needs the `lifecycle` admin action, which grants `cognito-idp:AdminDeleteSoftwareToken` on the pool. Locally it behaves the same way.
 
 ### The first admin
 

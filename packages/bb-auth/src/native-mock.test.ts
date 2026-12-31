@@ -994,6 +994,128 @@ describe('mock engine — admin', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
+describe('mock engine — admin.deleteUserSoftwareToken', () => {
+	/** `username` signed up, signed in and enrolled in TOTP on `auth`; the next sign-in is challenged. */
+	async function enrolled(
+		auth: InstanceType<typeof Auth<{ mfa: 'optional'; admin: object }>>,
+		sink: ReturnType<typeof codeSink>,
+		username: string,
+	) {
+		await register(auth, sink, username);
+		const b = new Browser();
+		await b.request((ctx) => auth.signIn(username, PASSWORD, ctx));
+		await b.request((ctx) => auth.setUpTotp(ctx));
+		await b.request((ctx) => auth.verifyTotpSetup(ctx, '123456'));
+		const r = await new Browser().request((ctx) => auth.signIn(username, PASSWORD, ctx));
+		assert.ok(r.status === 'continueSignIn' && r.nextStep.name === 'CONFIRM_SIGN_IN_WITH_TOTP_CODE');
+		return b;
+	}
+
+	test('removes the authenticator: the next sign-in is not challenged, and the user can enrol again', async () => {
+		const sink = codeSink();
+		const auth = new Auth(root(), 'auth', { mfa: 'optional', admin: {}, codeDelivery: sink.deliver });
+		await enrolled(auth, sink, 'ada');
+
+		await auth.admin.deleteUserSoftwareToken('ada');
+
+		const b = new Browser();
+		assert.strictEqual((await b.request((ctx) => auth.signIn('ada', PASSWORD, ctx))).status, 'signedIn');
+		assert.deepStrictEqual(await b.request((ctx) => auth.getMfaPreference(ctx)), { enabled: [] });
+		// Enabling TOTP again without a new authenticator is refused, as on Cognito.
+		const refused = await observe(b.request((ctx) => auth.updateMfaPreference(ctx, { totp: 'ENABLED' })));
+		assert.strictEqual(refused.name, AuthErrors.SoftwareTokenMFANotFound);
+		// A new authenticator enrols, and sign-in asks for its code again.
+		await b.request((ctx) => auth.setUpTotp(ctx));
+		await b.request((ctx) => auth.verifyTotpSetup(ctx, '123456'));
+		const again = await new Browser().request((ctx) => auth.signIn('ada', PASSWORD, ctx));
+		assert.ok(again.status === 'continueSignIn' && again.nextStep.name === 'CONFIRM_SIGN_IN_WITH_TOTP_CODE');
+	});
+
+	test('with MFA required and TOTP the only factor, the next sign-in walks the user through TOTP setup', async () => {
+		const sink = codeSink();
+		const auth = new Auth(root(), 'auth', {
+			mfa: { mode: 'required', types: ['TOTP'] },
+			admin: {},
+			codeDelivery: sink.deliver,
+		});
+		await register(auth, sink, 'bea');
+		const first = await new Browser().request((ctx) => auth.signIn('bea', PASSWORD, ctx));
+		assert.ok(first.status === 'continueSignIn' && first.nextStep.name === 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP');
+		const b = new Browser();
+		const setup = await b.request((ctx) => auth.signIn('bea', PASSWORD, ctx));
+		assert.ok(setup.status === 'continueSignIn' && setup.nextStep.name === 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP');
+		const session = setup.nextStep.session;
+		assert.strictEqual((await b.request((ctx) => auth.confirmSignIn(session, '111111', ctx))).status, 'signedIn');
+		const challenged = await new Browser().request((ctx) => auth.signIn('bea', PASSWORD, ctx));
+		assert.ok(challenged.status === 'continueSignIn');
+		assert.strictEqual(challenged.nextStep.name, 'CONFIRM_SIGN_IN_WITH_TOTP_CODE');
+
+		await auth.admin.deleteUserSoftwareToken('bea@example.com'); // by sign-in email, as Cognito resolves it
+
+		const r = await new Browser().request((ctx) => auth.signIn('bea', PASSWORD, ctx));
+		assert.ok(r.status === 'continueSignIn');
+		assert.strictEqual(r.nextStep.name, 'CONTINUE_SIGN_IN_WITH_TOTP_SETUP');
+	});
+
+	test('drops an authenticator that was set up but never verified', async () => {
+		const sink = codeSink();
+		const auth = new Auth(root(), 'auth', { mfa: 'optional', admin: {}, codeDelivery: sink.deliver });
+		await register(auth, sink, 'cal');
+		const b = new Browser();
+		await b.request((ctx) => auth.signIn('cal', PASSWORD, ctx));
+		await b.request((ctx) => auth.setUpTotp(ctx));
+		await auth.admin.deleteUserSoftwareToken('cal');
+		const r = await observe(b.request((ctx) => auth.verifyTotpSetup(ctx, '123456')));
+		assert.strictEqual(r.name, AuthErrors.SoftwareTokenMFANotFound);
+	});
+
+	test('idempotent: a user with no authenticator succeeds, twice, and keeps their other settings', async () => {
+		const sink = codeSink();
+		const auth = new Auth(root(), 'auth', { mfa: 'optional', admin: {}, codeDelivery: sink.deliver });
+		const b = await enrolled(auth, sink, 'dee');
+		await auth.admin.deleteUserSoftwareToken('dee');
+		await auth.admin.deleteUserSoftwareToken('dee');
+		await register(auth, sink, 'eve');
+		await auth.admin.deleteUserSoftwareToken('eve');
+		assert.deepStrictEqual(await b.request((ctx) => auth.getMfaPreference(ctx)), { enabled: [] });
+		assert.strictEqual((await auth.admin.getUser('eve'))?.enabled, true);
+	});
+
+	test('leaves the user’s current sessions signed in', async () => {
+		const sink = codeSink();
+		const auth = new Auth(root(), 'auth', { mfa: 'optional', admin: {}, codeDelivery: sink.deliver });
+		const b = await enrolled(auth, sink, 'fay');
+		await auth.admin.deleteUserSoftwareToken('fay');
+		assert.strictEqual((await b.request((ctx) => auth.getCurrentUser(ctx)))?.username, 'fay');
+	});
+
+	test('an unknown user → 404 UserNotFound; a username Cognito refuses → 400 InvalidParameter', async () => {
+		const auth = new Auth(root(), 'auth', { mfa: 'optional', admin: {} });
+		const missing = await observe(auth.admin.deleteUserSoftwareToken('nobody'));
+		assert.deepStrictEqual([missing.name, missing.status], [AuthErrors.UserNotFound, 404]);
+		for (const username of ['', 'a b', 'x'.repeat(129)]) {
+			const r = await observe(auth.admin.deleteUserSoftwareToken(username));
+			assert.deepStrictEqual([r.name, r.status], [AuthErrors.InvalidParameter, 400], username);
+		}
+		const notString = await observe(callUntyped(auth.admin, 'deleteUserSoftwareToken', 42));
+		assert.deepStrictEqual([notString.name, notString.status], [AuthErrors.InvalidParameter, 400]);
+	});
+
+	test('withheld by admin.actions: 403, and the user keeps their authenticator', async () => {
+		const sink = codeSink();
+		const parent = root();
+		const full = new Auth(parent, 'auth', { mfa: 'optional', admin: {}, codeDelivery: sink.deliver });
+		await enrolled(full, sink, 'gus');
+		const groupsOnly = new Auth(parent, 'auth', { mfa: 'optional', admin: { actions: ['groups'] } });
+		const r = await observe(callUntyped(groupsOnly.admin, 'deleteUserSoftwareToken', 'gus'));
+		assert.deepStrictEqual([r.name, r.status], [AuthErrors.NotAuthorized, 403]);
+		const still = await new Browser().request((ctx) => full.signIn('gus', PASSWORD, ctx));
+		assert.ok(still.status === 'continueSignIn' && still.nextStep.name === 'CONFIRM_SIGN_IN_WITH_TOTP_CODE');
+	});
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 describe('mock engine — refresh and revocation', () => {
 	test('forceRefresh re-mints the tokens and keeps auth_time; a disabled user is signed out at refresh', async () => {
 		const sink = codeSink();

@@ -8,8 +8,8 @@
  *
  * Owns: the runtime half of the `admin.actions` gate (403 before any engine
  * call), `custom:` prefixing of attributes, narrowing groups to the declared
- * `users.groups`, paging, and `revokeUserSessions`' deletion of this block's
- * session rows.
+ * `users.groups`, paging, `revokeUserSessions`' deletion of this block's
+ * session rows, and the `username` check of `deleteUserSoftwareToken`.
  *
  * Inside the trust boundary: errors are mapped **without** enumeration masking,
  * so an unknown user is `UserNotFoundException` (404) and an unknown group
@@ -26,6 +26,7 @@ import { markServerOnlyFunction } from '@aws-cdk-blocks/core/internal';
 import { assertAdminUserFilter } from './admin-filter.js';
 import type { NativeAdminUser, NativeAdminUserPage, NativeEngine } from './engines/types.js';
 import { AuthErrors } from './errors.js';
+import { usernameConstraintViolation } from './username-constraints.js';
 import type {
 	AdminAction,
 	AdminActionGate,
@@ -75,6 +76,20 @@ function inviteContradiction(init: { messageAction?: 'RESEND' | 'SUPPRESS'; supp
 	if (init?.messageAction === undefined || init.suppressInvite === undefined) return undefined;
 	if (init.suppressInvite === (init.messageAction === 'SUPPRESS')) return undefined;
 	return `messageAction '${init.messageAction}' contradicts suppressInvite: ${init.suppressInvite}`;
+}
+
+/**
+ * Refuse a `username` Cognito's `UsernameType` refuses (and, from plain
+ * JavaScript, one that is not a string) with `InvalidParameterException` (400),
+ * before either engine is reached. Shared by both runtimes, so the local pool
+ * answers what Cognito answers rather than `UserNotFoundException`.
+ */
+function assertAdminUsername(method: string, username: unknown): asserts username is string {
+	const violation =
+		typeof username === 'string' ? usernameConstraintViolation(username) : 'username must be a string';
+	if (violation !== undefined) {
+		throw new ApiError(`admin.${method}: ${violation}`, 400, { name: AuthErrors.InvalidParameter });
+	}
 }
 
 /**
@@ -264,6 +279,14 @@ export function buildAdminSurface<O extends AuthOptions>(deps: AdminDeps<O>): Ad
 					throw e;
 				}
 				deps.audit({ event: 'auth.sessions.revoked', sub, outcome: 'success', reason: 'admin' });
+			});
+		},
+		deleteUserSoftwareToken: (username: string, ...gate: AdminActionGate<O, 'lifecycle'>) => {
+			void gate;
+			return run('lifecycle', async (n) => {
+				// Validated after the gate and inside `run`, so a refusal is a rejection, as every failure here is.
+				assertAdminUsername('deleteUserSoftwareToken', username);
+				await n.admin.deleteSoftwareToken(username);
 			});
 		},
 	};

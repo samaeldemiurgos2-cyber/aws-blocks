@@ -3238,7 +3238,8 @@ export interface GroupAdmin<O extends AuthOptions = AuthOptions> {
 
 /**
  * User-lifecycle admin operations — create/delete/enable/disable, password
- * management, enumeration, and session revocation. Each method is gated on the
+ * management, enumeration, session revocation, and removing a lost
+ * authenticator app. Each method is gated on the
  * `'lifecycle'` action (see {@link AdminActionGate}).
  */
 export interface LifecycleAdmin<O extends AuthOptions = AuthOptions> {
@@ -3320,6 +3321,41 @@ export interface LifecycleAdmin<O extends AuthOptions = AuthOptions> {
 		username: string,
 		...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle'>
 	): Promise<void>;
+	/**
+	 * Remove `username`'s authenticator app (TOTP software token), for a user who
+	 * lost the device that generates their codes (Cognito
+	 * `AdminDeleteSoftwareToken`). Their next sign-in no longer asks for a TOTP
+	 * code, and they can enrol a new authenticator (`setUpTotp` +
+	 * `verifyTotpSetup`); with `mfa: { mode: 'required' }` and no other factor,
+	 * that sign-in walks them through TOTP setup again. Other MFA factors (SMS,
+	 * email) are untouched, and so are the user's current sessions: call
+	 * {@link LifecycleAdmin.revokeUserSessions} too if they should end.
+	 *
+	 * Idempotent: a user with no authenticator app enrolled succeeds without a
+	 * change, in both runtimes.
+	 *
+	 * Removing a factor weakens the account's sign-in, so authorize the caller
+	 * first and confirm the user's identity some other way before you call it.
+	 *
+	 * @param username - The user's username, or a sign-in email / phone number.
+	 * @throws {ApiError} 404 `UserNotFoundException` when `username` does not exist.
+	 * @throws {ApiError} 400 `InvalidParameterException` for a username Cognito refuses (not a string, empty, over 128
+	 *   characters, or with whitespace or control characters), before any call to the user pool.
+	 *
+	 * @example
+	 * ```ts
+	 * export const adminApi = new ApiNamespace(scope, 'adminApi', (context) => ({
+	 *   async resetAuthenticator(username: string) {
+	 *     await auth.requireRole(context, 'admin');
+	 *     await auth.admin.deleteUserSoftwareToken(username);
+	 *   },
+	 * }));
+	 * ```
+	 */
+	deleteUserSoftwareToken(
+		username: string,
+		...ERROR_admin_action_not_granted: AdminActionGate<O, 'lifecycle'>
+	): Promise<void>;
 }
 
 /**
@@ -3390,6 +3426,10 @@ export type AdminDisabled = {
 		username: string,
 		...ERROR_admin_is_not_enabled__construct_Auth_with_admin_options: AdminOff
 	): never;
+	deleteUserSoftwareToken(
+		username: string,
+		...ERROR_admin_is_not_enabled__construct_Auth_with_admin_options: AdminOff
+	): never;
 };
 
 /**
@@ -3437,6 +3477,7 @@ export type AdminDisabledOnBuiltin = {
 	getUser(username: string, ...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
 	scan(...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
 	revokeUserSessions(username: string, ...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
+	deleteUserSoftwareToken(username: string, ...ERROR_auth_admin_needs_store_cognito: AdminOffOnBuiltin): never;
 };
 
 /**
