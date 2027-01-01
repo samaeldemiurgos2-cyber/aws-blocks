@@ -167,7 +167,7 @@ No `fromExisting()` — wrapping an existing EventBridge schedule is not support
 
 - **Rate schedules** — `setInterval` with the computed interval in milliseconds when it fits a timer (`MAX_TIMEOUT_MS`, 2^31-1 ms, about 24.8 days); a longer interval waits in `setTimeout` steps toward an absolute fire time, fires, then schedules the first slot still in the future on the same cadence, so slots missed during a clock jump (for example sleep) are not run. Timers on both paths are `unref()`'d to avoid blocking process exit.
 - **Cron schedules** — `setTimeout` to the next fire time, computed via `nextCronTime()`. After each fire, the next timeout is scheduled recursively.
-- **Timezone support** — `Intl.DateTimeFormat` with the specified timezone extracts local time components for cron matching.
+- **Timezone support** — Each search for the next cron occurrence reuses one `Intl.DateTimeFormat` with the specified timezone to extract local time components. Without a timezone, the mock reads UTC components directly.
 - **`scheduledTime`** — the schedule slot the timer was set for, not the moment it ran, formatted to whole seconds (`2026-03-01T00:10:00Z`) like EventBridge Scheduler's `<aws.scheduler.scheduled-time>`. Rate slots count from the start time rounded down to the second. Rate slots are counted from the wall clock, so after a suspend or clock jump the next run of either rate path reports the latest slot that was due.
 - If the last timer for a long rate wakes before the wall-clock deadline, the mock waits again for the same slot rather than invoking the handler early.
 - **Console logging** — logs `[CronJob:{id}] triggered at {timestamp}` on each fire, and `[CronJob:{id}] registered (disabled)` when `enabled: false`.
