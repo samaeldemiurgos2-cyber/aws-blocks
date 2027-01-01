@@ -595,6 +595,35 @@
         "HostingComputedefaultFunctionRole851C77D3"
       ]
     },
+    "HostingComputedefaultFunctionCurrentVersion5DBAAC70f0726c8b83377bf6c2d6ac8e945cd9dd": {
+      "Type": "AWS::Lambda::Version",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "HostingComputedefaultFunction8544222D"
+        }
+      },
+      "Metadata": {
+        "aws:cdk:do-not-refactor": true
+      }
+    },
+    "HostingComputedefaultFunctionAliasliveA1CF040B": {
+      "Type": "AWS::Lambda::Alias",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "HostingComputedefaultFunction8544222D"
+        },
+        "FunctionVersion": {
+          "Fn::GetAtt": [
+            "HostingComputedefaultFunctionCurrentVersion5DBAAC70f0726c8b83377bf6c2d6ac8e945cd9dd",
+            "Version"
+          ]
+        },
+        "Name": "live"
+      },
+      "DependsOn": [
+        "HostingCdnRouteStoreKeysB95A94D0"
+      ]
+    },
     "HostingCdnSsrOriginVerifySecretF9EA198C": {
       "Type": "AWS::SecretsManager::Secret",
       "Properties": {
@@ -661,7 +690,7 @@
         "SecurityPolicy": "SecurityPolicy_TLS13_1_2_PQ_2025_09"
       }
     },
-    "HostingCdnSsrRestApiDeploymentD26CB3A957a3510b64edb08ac8331e3e8150bdd1": {
+    "HostingCdnSsrRestApiDeploymentD26CB3A92e8eb9cdf87abe56d55a65bdc16fa065": {
       "Type": "AWS::ApiGateway::Deployment",
       "Properties": {
         "Description": "Automatically created by the RestApi construct",
@@ -682,7 +711,7 @@
       "Type": "AWS::ApiGateway::Stage",
       "Properties": {
         "DeploymentId": {
-          "Ref": "HostingCdnSsrRestApiDeploymentD26CB3A957a3510b64edb08ac8331e3e8150bdd1"
+          "Ref": "HostingCdnSsrRestApiDeploymentD26CB3A92e8eb9cdf87abe56d55a65bdc16fa065"
         },
         "RestApiId": {
           "Ref": "HostingCdnSsrRestApi1DBCCCDD"
@@ -713,10 +742,7 @@
                 },
                 ":lambda:path/2021-11-15/functions/",
                 {
-                  "Fn::GetAtt": [
-                    "HostingComputedefaultFunction8544222D",
-                    "Arn"
-                  ]
+                  "Ref": "HostingComputedefaultFunctionAliasliveA1CF040B"
                 },
                 "/response-streaming-invocations"
               ]
@@ -772,10 +798,7 @@
                 },
                 ":lambda:path/2021-11-15/functions/",
                 {
-                  "Fn::GetAtt": [
-                    "HostingComputedefaultFunction8544222D",
-                    "Arn"
-                  ]
+                  "Ref": "HostingComputedefaultFunctionAliasliveA1CF040B"
                 },
                 "/response-streaming-invocations"
               ]
@@ -787,6 +810,40 @@
         },
         "RestApiId": {
           "Ref": "HostingCdnSsrRestApi1DBCCCDD"
+        }
+      }
+    },
+    "HostingCdnSsrRestApiApiPermissionApiScopedTestStackHostingComputedefaultFunctionAliaslive2B7DA22CTestStackHostingCdnSsrRestApi42F95459FE95EBAA": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "HostingComputedefaultFunctionAliasliveA1CF040B"
+        },
+        "Principal": "apigateway.amazonaws.com",
+        "SourceArn": {
+          "Fn::Join": [
+            "",
+            [
+              "arn:",
+              {
+                "Ref": "AWS::Partition"
+              },
+              ":execute-api:",
+              {
+                "Ref": "AWS::Region"
+              },
+              ":",
+              {
+                "Ref": "AWS::AccountId"
+              },
+              ":",
+              {
+                "Ref": "HostingCdnSsrRestApi1DBCCCDD"
+              },
+              "/*/*/*"
+            ]
+          ]
         }
       }
     },
@@ -1457,37 +1514,21 @@
                 ]
               },
               "DomainName": {
-                "Fn::Select": [
-                  2,
-                  {
-                    "Fn::Split": [
-                      "/",
-                      {
-                        "Fn::Join": [
-                          "",
-                          [
-                            "https://",
-                            {
-                              "Ref": "HostingCdnSsrRestApi1DBCCCDD"
-                            },
-                            ".execute-api.",
-                            {
-                              "Ref": "AWS::Region"
-                            },
-                            ".",
-                            {
-                              "Ref": "AWS::URLSuffix"
-                            },
-                            "/",
-                            {
-                              "Ref": "HostingCdnSsrRestApiDeploymentStageprod01338099"
-                            },
-                            "/"
-                          ]
-                        ]
-                      }
-                    ]
-                  }
+                "Fn::Join": [
+                  "",
+                  [
+                    {
+                      "Ref": "HostingCdnSsrRestApi1DBCCCDD"
+                    },
+                    ".execute-api.",
+                    {
+                      "Ref": "AWS::Region"
+                    },
+                    ".",
+                    {
+                      "Ref": "AWS::URLSuffix"
+                    }
+                  ]
                 ]
               },
               "Id": "blocks-server",
@@ -1524,17 +1565,7 @@
                   }
                 }
               ],
-              "OriginPath": {
-                "Fn::Join": [
-                  "",
-                  [
-                    "/",
-                    {
-                      "Ref": "HostingCdnSsrRestApiDeploymentStageprod01338099"
-                    }
-                  ]
-                ]
-              }
+              "OriginPath": "/prod"
             }
           ],
           "PriceClass": "PriceClass_100"

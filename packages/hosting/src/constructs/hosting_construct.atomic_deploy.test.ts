@@ -6,15 +6,15 @@ import assert from 'node:assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { App, Stack } from 'aws-cdk-lib';
+import { App, Duration, Stack } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { Bucket } from 'aws-cdk-lib/aws-s3';
 import { BucketDeployment, Source } from 'aws-cdk-lib/aws-s3-deployment';
 import { HostingConstruct } from './hosting_construct.js';
 import { CdnConstruct } from './cdn_construct.js';
 import { createSecurityHeadersPolicy } from './security_headers.js';
-import { DeployManifest } from '../manifest/types.js';
-import { SkewProtectionConfig } from './skew_protection.js';
+import type { DeployManifest } from '../manifest/types.js';
+import type { SkewProtectionConfig } from './skew_protection.js';
 
 // ============================================================================
 // Atomic deploy window (403 elimination)
@@ -390,5 +390,212 @@ void describe('Atomic deploy - CdnConstruct self-enforcing dependency guard', ()
       securityHeadersPolicy: policy,
     });
     assert.doesNotThrow(() => Template.fromStack(stack));
+  });
+});
+
+// ============================================================================
+// Server-rendered HTML goes live only after the route-table cutover
+// ============================================================================
+//
+// The KVS router resolves `/assets/*` against the build its route table names.
+// A server that renders the NEW build's HTML before that table points at the
+// new build hands browsers hashed asset URLs that the router still resolves
+// against the PREVIOUS build: they 404 and the page never hydrates. So
+// whatever the server origin invokes (the function, or the alias that pins
+// a published version) must update only after RouteStoreKeys, directly or
+// transitively. And the stack must stay free of cycles, or CloudFormation
+// rejects it.
+
+type CfnResourceJson = CfnTemplate['Resources'][string];
+
+/** Logical ids a value references through `Ref` / `Fn::GetAtt` (pseudo parameters excluded). */
+const referencedIds = (value: unknown, out: Set<string> = new Set()): Set<string> => {
+  if (Array.isArray(value)) {
+    for (const v of value) referencedIds(v, out);
+  } else if (value && typeof value === 'object') {
+    for (const [key, v] of Object.entries(value)) {
+      if (key === 'Ref' && typeof v === 'string' && !v.startsWith('AWS::')) out.add(v);
+      else if (key === 'Fn::GetAtt' && Array.isArray(v) && typeof v[0] === 'string') out.add(v[0]);
+      else referencedIds(v, out);
+    }
+  }
+  return out;
+};
+
+/** Every resource a resource waits for: its `DependsOn` plus every resource its properties reference. */
+const directDeps = (tpl: CfnTemplate, id: string): string[] => {
+  const r = tpl.Resources[id] as CfnResourceJson & { Condition?: string };
+  const deps = new Set<string>(r.DependsOn ?? []);
+  for (const ref of referencedIds(r.Properties)) if (tpl.Resources[ref]) deps.add(ref);
+  return [...deps];
+};
+
+const waitsFor = (tpl: CfnTemplate, from: string, target: string): boolean => {
+  const seen = new Set<string>();
+  const stack = [from];
+  for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+    for (const dep of directDeps(tpl, id)) {
+      if (dep === target) return true;
+      if (!seen.has(dep)) {
+        seen.add(dep);
+        stack.push(dep);
+      }
+    }
+  }
+  return false;
+};
+
+/** A dependency cycle, as a list of logical ids, or undefined when the template has none. */
+const findCycle = (tpl: CfnTemplate): string[] | undefined => {
+  const state = new Map<string, 'visiting' | 'done'>();
+  const path: string[] = [];
+  const visit = (id: string): string[] | undefined => {
+    state.set(id, 'visiting');
+    path.push(id);
+    for (const dep of directDeps(tpl, id)) {
+      if (state.get(dep) === 'visiting') return [...path.slice(path.indexOf(dep)), dep];
+      if (!state.has(dep)) {
+        const cycle = visit(dep);
+        if (cycle) return cycle;
+      }
+    }
+    path.pop();
+    state.set(id, 'done');
+    return undefined;
+  };
+  for (const id of Object.keys(tpl.Resources)) {
+    if (!state.has(id)) {
+      const cycle = visit(id);
+      if (cycle) return cycle;
+    }
+  }
+  return undefined;
+};
+
+/** The Lambda resources (function, alias or version) the SSR REST API's methods invoke. */
+const ssrInvokeTargets = (tpl: CfnTemplate): string[] => {
+  const targets = new Set<string>();
+  for (const [id, r] of Object.entries(tpl.Resources)) {
+    if (r.Type !== 'AWS::ApiGateway::Method' || !/SsrRestApi/.test(id)) continue;
+    const integration = (r.Properties?.Integration ?? {}) as { Uri?: unknown };
+    for (const ref of referencedIds(integration.Uri)) {
+      if (/^AWS::Lambda::(Function|Alias|Version)$/.test(tpl.Resources[ref]?.Type ?? '')) targets.add(ref);
+    }
+  }
+  return [...targets];
+};
+
+void describe('Atomic deploy - server-rendered HTML waits for the route-table cutover', () => {
+  afterEach(() => {
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const ssrManifest = (buildId: string, streaming: boolean): DeployManifest => ({
+    version: 1,
+    compute: {
+      default: {
+        type: 'handler',
+        bundle: createBundleDir(),
+        handler: 'index.handler',
+        placement: 'regional',
+        streaming,
+        runtime: 'nodejs24.x',
+      },
+    },
+    staticAssets: { directory: tmpDir, immutablePaths: ['*.abcd1234.js'] },
+    routes: [
+      { pattern: '/assets/*', target: 'static' },
+      { pattern: '/*', target: 'default' },
+    ],
+    buildId,
+  });
+
+  const assertServerWaitsForCutover = (tpl: CfnTemplate): void => {
+    const [cutoverId] = cutoverResourceIds(tpl);
+    assert.ok(cutoverId, 'expected the RouteStoreKeys cutover custom resource');
+    const targets = ssrInvokeTargets(tpl);
+    assert.ok(targets.length > 0, 'expected the SSR REST API to invoke a Lambda function, alias or version');
+    for (const target of targets) {
+      assert.ok(
+        waitsFor(tpl, target, cutoverId),
+        `the SSR origin invokes ${target} (${tpl.Resources[target].Type}), which updates without waiting for ` +
+          `${cutoverId}: new HTML would be served while the router still resolves the previous build's assets`,
+      );
+    }
+    assert.strictEqual(findCycle(tpl), undefined, 'the template must have no dependency cycle');
+  };
+
+  for (const streaming of [true, false]) {
+    void it(`the SSR origin's Lambda target updates only after RouteStoreKeys (${streaming ? 'streaming' : 'buffered'})`, () => {
+      createStaticDir();
+      assertServerWaitsForCutover(synth(ssrManifest(`atomic-ssr-html-${streaming}`, streaming)));
+    });
+  }
+
+  void it("the SSR origin's Lambda target updates only after RouteStoreKeys (provisioned concurrency)", () => {
+    createStaticDir();
+    const app = new App();
+    const stack = new Stack(app, 'TestStack');
+    new HostingConstruct(stack, 'Hosting', {
+      manifest: ssrManifest('atomic-ssr-html-pc', true),
+      skipRegionValidation: true,
+      compute: { provisionedConcurrency: 2 },
+    });
+    const tpl = Template.fromStack(stack).toJSON() as CfnTemplate;
+    const targets = ssrInvokeTargets(tpl);
+    assert.ok(
+      targets.every((id) => tpl.Resources[id].Type === 'AWS::Lambda::Alias'),
+      `expected the warm alias as the SSR target, got ${JSON.stringify(targets)}`,
+    );
+    assertServerWaitsForCutover(tpl);
+  });
+
+  void it('the API keeps its grant on the unqualified function for hosts still on the previous deployment', () => {
+    createStaticDir();
+    const tpl = synth(ssrManifest('atomic-ssr-html-grant', true));
+    const fnIds = resourceIdsOfType(tpl, 'AWS::Lambda::Function').filter((id) => /Computedefault/.test(id));
+    assert.strictEqual(fnIds.length, 1, `expected one SSR function, got ${JSON.stringify(fnIds)}`);
+    const grants = Object.entries(tpl.Resources).filter(
+      ([, r]) =>
+        r.Type === 'AWS::Lambda::Permission' &&
+        r.Properties?.Principal === 'apigateway.amazonaws.com' &&
+        JSON.stringify(r.Properties?.FunctionName) === JSON.stringify({ 'Fn::GetAtt': [fnIds[0], 'Arn'] }),
+    );
+    // The logical id LambdaIntegration gave the grant when it targeted the
+    // function, so an upgraded stack keeps the resource instead of deleting it.
+    assert.ok(
+      grants.some(([id]) => /SsrRestApiApiPermissionApiScoped.*HostingComputedefaultFunction[0-9A-F]{8}/.test(id)),
+      `expected the API's grant on the unqualified SSR function, got ${JSON.stringify(grants.map(([id]) => id))}`,
+    );
+  });
+
+  void it('the warmup schedule warms the alias the SSR REST API invokes, not $LATEST', () => {
+    createStaticDir();
+    const app = new App();
+    const stack = new Stack(app, 'TestStack');
+    new HostingConstruct(stack, 'Hosting', {
+      manifest: ssrManifest('atomic-ssr-html-warmup', true),
+      skipRegionValidation: true,
+      compute: { warmup: { rate: Duration.minutes(5) } },
+    });
+    const tpl = Template.fromStack(stack).toJSON() as CfnTemplate;
+    const [target] = ssrInvokeTargets(tpl);
+    const rules = resourceIdsOfType(tpl, 'AWS::Events::Rule').filter((id) => /WarmupSchedule/.test(id));
+    assert.strictEqual(rules.length, 1, 'expected the warmup schedule');
+    const warmed = referencedIds((tpl.Resources[rules[0]].Properties as { Targets?: unknown }).Targets);
+    assert.ok(warmed.has(target), `the warmup must invoke ${target}, got ${JSON.stringify([...warmed])}`);
+  });
+
+  void it('the alias pins a published version, so the function code update alone serves nothing new', () => {
+    createStaticDir();
+    const tpl = synth(ssrManifest('atomic-ssr-html-alias', true));
+    for (const target of ssrInvokeTargets(tpl)) {
+      assert.strictEqual(tpl.Resources[target].Type, 'AWS::Lambda::Alias', `${target} should be an alias`);
+      const version = referencedIds(tpl.Resources[target].Properties?.FunctionVersion);
+      assert.ok(
+        [...version].some((id) => tpl.Resources[id]?.Type === 'AWS::Lambda::Version'),
+        `${target} must point at a published version, not $LATEST`,
+      );
+    }
   });
 });

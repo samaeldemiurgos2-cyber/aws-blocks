@@ -1364,6 +1364,43 @@ The REST API invokes the server the way it was built:
 - **A separate image origin.** A Nuxt IPX image optimizer (`imageOptimization.baseURL`)
   gets its own REST API with its own secret, so neither value reaches the other
   Lambda.
+- **New server code goes live after the route table.** The REST API invokes
+  the server's `live` alias, which points at a published version of the
+  function. A deploy updates the function first, but the alias moves to the
+  new version only after the deploy has written the router's route table
+  (the `RouteStoreKeys` custom resource) for the new build, so the previous
+  build's HTML keeps being served while the new build's assets upload and the
+  distribution updates. The replaced version is deleted when the deploy
+  finishes.
+  - The alias is the one `provisionedConcurrency` uses, so turning that on or
+    off keeps the same alias. `compute.warmup` invokes the alias too, so it
+    warms the environments that serve requests.
+  - The alias moves seconds after the route table is written, but CloudFront
+    takes from seconds to about half a minute to copy the table to every edge
+    location. An edge that doesn't have it yet resolves the new HTML's hashed
+    assets against the previous build, and they 404 there until it does.
+    Reload a page that didn't hydrate during a deploy.
+  - Between the route-table write and the alias update, the previous build's
+    HTML names assets the router already resolves against the new build. With
+    skew protection, a page already loaded keeps loading the previous build's
+    files.
+  - A deploy that fails after the alias moved rolls back in reverse order:
+    the alias returns to the previous version, then the route table to the
+    previous build.
+  - The first deploy that adds the alias still serves the new build's HTML
+    before the route table moves, as earlier releases did; later deploys
+    don't. The REST API keeps its permission to invoke the function itself:
+    a stage update takes a minute or more to reach every API Gateway host,
+    and the hosts still on the previous deployment invoke the function, not
+    the alias.
+  - A server function you pass in yourself (an imported `IFunction`) can't
+    publish a version, so the REST API invokes it unqualified and its code
+    goes live as soon as CloudFormation updates it.
+  - With `compute.type: 'web-function'`, the ALB, API Gateway and stacked
+    doors, and a bring-your-own door, the server's new code still goes live
+    when CloudFormation updates it, which can be before the new build's
+    assets are served. A page loaded in that window can get 404s for its
+    scripts and not hydrate until it is reloaded after the deploy.
 - **A web ACL on the stage.** With an AWS CDK Blocks-managed web ACL on the
   distribution (`waf: { enabled: true }`), each server-origin stage also gets
   a REGIONAL web ACL.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Construct, type IDependable } from 'constructs';
-import { Annotations, CfnOutput, Duration, Fn, RemovalPolicy, Stack, Token } from 'aws-cdk-lib';
+import { Annotations, Aws, CfnOutput, Duration, Fn, Names, RemovalPolicy, Stack, Token } from 'aws-cdk-lib';
 import { LogGroup } from 'aws-cdk-lib/aws-logs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import {
@@ -40,10 +40,12 @@ import {
 import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import { BucketDeployment } from 'aws-cdk-lib/aws-s3-deployment';
 import {
+  Alias,
   CfnPermission,
   type IFunction,
   type IFunctionUrl,
   type IVersion,
+  Function as LambdaFunction,
 } from 'aws-cdk-lib/aws-lambda';
 import type { ICertificate } from 'aws-cdk-lib/aws-certificatemanager';
 import type { CfnWebACL } from 'aws-cdk-lib/aws-wafv2';
@@ -107,6 +109,20 @@ import {
 /** Runtime version used for all CloudFront Functions in this construct. */
 const CLOUDFRONT_FUNCTION_RUNTIME = FunctionRuntime.JS_2_0;
 
+/** Stage of the server-origin REST APIs (the SSR and IPX APIs CloudFront reaches). */
+const ORIGIN_REST_API_STAGE = 'prod';
+
+/**
+ * The `live` alias the CloudFront door's SSR REST API invokes: the function's
+ * existing `live` alias (the one provisioned concurrency creates), else a new
+ * one. Shared with the warmup schedule so it warms the environments that
+ * serve traffic, not `$LATEST`.
+ */
+export const ssrServingAlias = (fn: LambdaFunction): Alias => {
+  const existing = fn.node.tryFindChild('Aliaslive');
+  return existing instanceof Alias ? existing : fn.addAlias('live');
+};
+
 /**
  * Headroom (in edge-function slots) below the effective Lambda@Edge quota at
  * which we emit a stderr warning, so a distribution approaching the account
@@ -150,6 +166,12 @@ export type CdnConstructProps = {
    * concurrency. When the SSR compute has an alias, the REST API
    * integration targets it (the warm alias) instead of `$LATEST`, so
    * provisioned instances actually serve request traffic.
+   *
+   * Without one, the CDN adds a `live` alias to the SSR function itself
+   * (when it is a `Function`, not an imported `IFunction`) and the REST API
+   * integration targets that. Either alias moves to the new version only
+   * after the route-table cutover (`RouteStoreKeys`), so new HTML is not
+   * served while the route table still names the previous build.
    */
   computeAliases?: Map<string, IFunction>;
   /**
@@ -572,7 +594,7 @@ export class CdnConstruct extends Construct {
     const createOriginRestApi = (id: string, verifySecret: string, legacyVerify: readonly string[] = []): RestApi => {
       const api = new RestApi(this, id, {
         endpointTypes: [EndpointType.REGIONAL],
-        deployOptions: { stageName: 'prod', ...accessLogOptions() },
+        deployOptions: { stageName: ORIGIN_REST_API_STAGE, ...accessLogOptions() },
         // No per-stack CloudWatch role from CDK. CDK RETAINs it by default —
         // every `cdk destroy` would orphan one IAM role and eventually exhaust
         // the account's role quota. (Matches bb-lambda-compute's RestApi.)
@@ -602,19 +624,34 @@ export class CdnConstruct extends Construct {
     // The Lambda SSR REST API, which also carries the IPX routes during an
     // `acceptLegacyVerifyHeader` upgrade (see the image wiring below).
     let ssrRestApi: RestApi | undefined;
+    // The alias the SSR REST API invokes. It pins a published version and
+    // moves to the new one only after the route-table cutover (see below).
+    let ssrAlias: IFunction | undefined;
     if (ssrWebFunction && ssrComputeName) {
       // Web Function SSR: CloudFront signs every origin request with the
       // function's OAC (IamAuth endpoint); the resource policy granting this
       // distribution is attached once the distribution exists (below).
       computeOrigins.set(ssrComputeName, ssrWebFunction.createOrigin());
     } else if (ssrComputeName && props.computeFunctions?.has(ssrComputeName)) {
-      // Target the warm `live` alias when provisioned concurrency is set;
-      // otherwise the unqualified function ($LATEST). Without this, the
-      // REST integration always hit $LATEST and provisioned instances on
-      // the alias sat idle.
+      // Target the warm `live` alias when provisioned concurrency is set.
+      // Without this, the REST integration always hit $LATEST and provisioned
+      // instances on the alias sat idle.
+      //
+      // Without provisioned concurrency, target a `live` alias too (same
+      // construct id, so turning provisioned concurrency on or off keeps the
+      // resource). The function's code update reaches $LATEST as soon as
+      // CloudFormation applies it, which is before the route-table cutover
+      // (RouteStoreKeys): invoking $LATEST would serve the new build's HTML
+      // while the router still resolves `/assets/*` against the previous
+      // build, so the new hashed files 404 and the page never hydrates. The
+      // alias points at a published version (the replaced one is deleted when
+      // the deploy cleans up) and moves only after the cutover. An imported
+      // function can't publish one and stays unqualified.
+      const ssrFunction = props.computeFunctions.get(ssrComputeName)!;
       const ssrFn =
         props.computeAliases?.get(ssrComputeName) ??
-        props.computeFunctions.get(ssrComputeName)!;
+        (ssrFunction instanceof LambdaFunction ? ssrServingAlias(ssrFunction) : ssrFunction);
+      if (ssrFn instanceof Alias) ssrAlias = ssrFn;
 
       const ssrVerify = createOriginVerifySecret(
         this,
@@ -648,14 +685,35 @@ export class CdnConstruct extends Construct {
       // which breaks `/` with "Unable to parse statusCode".
       restApi.root.addMethod('ANY', integration);
       restApi.root.addResource('{proxy+}').addMethod('ANY', integration);
+      // Keep the API's permission to invoke the unqualified function, under the
+      // id LambdaIntegration gave it when it targeted the function. A stage
+      // update takes a minute or more to reach every API Gateway host, and the
+      // hosts still on the previous deployment invoke the function itself;
+      // without this grant the deploy that moves the integration to the alias
+      // would delete it in cleanup and those requests would fail with 500s.
+      if (ssrFn !== ssrFunction && ssrFunction instanceof LambdaFunction) {
+        ssrFunction.addPermission(
+          `ApiPermission.ApiScoped.${Names.nodeUniqueId(ssrFunction.node)}.${Names.nodeUniqueId(restApi.node)}`,
+          {
+            principal: new iam.ServicePrincipal('apigateway.amazonaws.com'),
+            scope: restApi,
+            sourceArn: restApi.arnForExecuteApi(),
+          },
+        );
+      }
 
-      // restApi.url is "https://{id}.execute-api.{region}.amazonaws.com/{stage}/";
-      // HttpOrigin needs the bare host.
-      const apiHostname = Fn.select(2, Fn.split('/', restApi.url));
+      // HttpOrigin needs the bare host of restApi.url
+      // ("https://{id}.execute-api.{region}.{suffix}/{stage}/"). Build it from
+      // the API id and the literal stage name, not from restApi.url: the URL
+      // references the stage, so the distribution would wait for the stage, its
+      // deployment, the methods and the alias they invoke, and the alias
+      // waiting for the cutover (which waits for the distribution) would close
+      // a cycle.
+      const apiHostname = Fn.join('', [restApi.restApiId, '.execute-api.', Aws.REGION, '.', Aws.URL_SUFFIX]);
       computeOrigins.set(
         ssrComputeName,
         new HttpOrigin(apiHostname, {
-          originPath: `/${restApi.deploymentStage.stageName}`,
+          originPath: `/${ORIGIN_REST_API_STAGE}`,
           customHeaders: verifyHeaders(ssrVerify),
           keepaliveTimeout: REST_API_ORIGIN_KEEPALIVE,
         }),
@@ -1190,6 +1248,12 @@ export class CdnConstruct extends Construct {
     // functions enforced. Register the custom resource so the hosting construct
     // wires it via addBuildAssetDependency().
     this.buildAssetGatedResources.push(kvKeys.resource);
+    // The server renders HTML that names the build's hashed assets, so the SSR
+    // REST API's alias moves to the new version only once the route table
+    // names that build (edges pick the table up seconds later; nothing here
+    // waits for that). A failed deploy rolls back in reverse: the alias
+    // returns to the previous version first, then the route table.
+    if (ssrAlias) ssrAlias.node.addDependency(kvKeys.resource);
 
     // ---- Origin-request / cache policies for the single behavior ----
     // The default behavior must accept ALL methods (the router may send a

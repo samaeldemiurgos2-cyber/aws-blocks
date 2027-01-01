@@ -58,6 +58,7 @@ import {
 } from '../secret-resolve.js';
 import type { HostingResources } from '../types.js';
 import type { CdnConstruct, CdnConstructProps } from './cdn_construct.js';
+import { ssrServingAlias } from './cdn_construct.js';
 import { buildHostingPlan } from '../plan/hosting-plan.js';
 import { routeSpecificity } from '../plan/route-table.js';
 import { removeUnusedAwsCliLayers } from './aws_cli_layers.js';
@@ -1666,8 +1667,11 @@ export class HostingConstruct extends Construct {
         // The synthetic event carries a marker header so the user's
         // SSR handler can short-circuit (skip rendering work, skip
         // logging the invocation as production traffic).
+        // On the CloudFront door the SSR REST API invokes the function's `live`
+        // alias (see `ssrServingAlias`), whose execution environments are not
+        // those of `$LATEST`: warm the alias there.
         rule.addTarget(
-          new LambdaFunctionTarget(ssrFn, {
+          new LambdaFunctionTarget(resolved.kind === 'cloudfront' ? ssrServingAlias(ssrFn) : ssrFn, {
             event: RuleTargetInput.fromObject({
               source: 'hosting-warmup',
               version: '1',

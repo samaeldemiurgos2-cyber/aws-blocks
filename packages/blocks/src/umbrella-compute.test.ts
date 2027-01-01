@@ -1386,10 +1386,11 @@ describe('CloudFormation handles the Lambda permissions of one function one at a
 		assert.deepStrictEqual(Object.values(functions).flatMap((fn) => fn.unordered), []);
 		// The REST API, the PreSignUp trigger, three WebSocket routes and the rule.
 		assert.strictEqual(functions[logicalId(handler)].permissions.length, 6);
-		// The server function's REST API; the image function's three grants to CloudFront.
+		// The server function's REST API (on the function and on its `live` alias);
+		// the image function's three grants to CloudFront.
 		assert.deepStrictEqual(
 			Object.values(functions).map((fn) => fn.permissions.length).sort((a, b) => a - b),
-			[1, 3, 6],
+			[2, 3, 6],
 		);
 	});
 
@@ -1398,7 +1399,7 @@ describe('CloudFormation handles the Lambda permissions of one function one at a
 		addHosting(stack, {});
 		const functions = Object.values(permissionsByFunction(Template.fromStack(stack)));
 		assert.deepStrictEqual(functions.flatMap((fn) => fn.unordered), []);
-		assert.deepStrictEqual(functions.map((fn) => fn.permissions.length).sort((a, b) => a - b), [1, 3]);
+		assert.deepStrictEqual(functions.map((fn) => fn.permissions.length).sort((a, b) => a - b), [2, 3]);
 	});
 
 	test('gives the same order on an aws-cdk-lib that has no addResourceDependency', () => {
