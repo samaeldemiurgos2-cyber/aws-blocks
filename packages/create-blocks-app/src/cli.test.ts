@@ -710,6 +710,12 @@ describe('create-blocks-app auto-detection', () => {
         readFileSync(join(tmpDir, 'amplify.yml'), 'utf-8'),
         /export NODE_OPTIONS="\$\{NODE_OPTIONS:-\} --conditions=cdk"/,
       );
+
+      const blocksIntegration = readFileSync(join(tmpDir, 'amplify', 'blocks.ts'), 'utf-8');
+      assert.match(blocksIntegration, /import \{ registerConfig \} from 'aws-cdk-blocks\/cdk';/);
+      assert.match(blocksIntegration, /registerConfig\(blocks, 'COGNITO_USER_POOL_ID', cfnUserPool\.ref\);/);
+      assert.match(blocksIntegration, /registerConfig\(blocks, 'COGNITO_CLIENT_ID', cfnUserPoolClient\.ref\);/);
+      assert.doesNotMatch(blocksIntegration, /blocks\.handler\.addEnvironment\('COGNITO_/);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }
