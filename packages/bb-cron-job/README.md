@@ -65,7 +65,7 @@ import { CronJobErrors } from 'aws-cdk-blocks';
 |----------|--------------|-------------|
 | `CronJobErrors.InvalidSchedule` | `InvalidScheduleExpression` | Construction (local or AWS) or synth: an invalid rate expression, unrecognized expression, cron with the wrong field count, cron where day-of-month and day-of-week are both set or both `?`, or a day-of-month that no listed month has (`cron(0 0 30 2 ? *)`). Other cron field values are left to EventBridge; the local parser also checks the fields it simulates. |
 | `CronJobErrors.InvalidTimezone` | `InvalidTimezoneExpression` | Construction (local or AWS) or synth time: `timezone` is empty or not a valid IANA timezone. |
-| `CronJobErrors.ScheduleNotSupported` | `ScheduleNotSupportedInMock` | Local mock only, at construction: a valid cron expression uses `L`, `W` or `#` in a day field. The schedule deploys and runs on AWS; the mock cannot simulate it. |
+| `CronJobErrors.ScheduleNotSupported` | `ScheduleNotSupportedInMock` | Local mock only, at construction: a valid cron expression uses `L`, `W` or `#` in a day field or restricts the year. The schedule deploys and runs on AWS; the mock cannot simulate it. |
 | `CronJobErrors.UnsupportedCompute` | `UnsupportedComputeException` | Synth time: the resolved compute is not a serverless or container compute, or belongs to another backend. |
 
 ## Schedule expressions
@@ -176,4 +176,4 @@ In local dev mode, CronJob runs schedules in-process:
 - A failed handler is logged with a warning that AWS would retry. The mock does not retry it.
 - Handlers run in the dev server whatever the compute: a container compute's worker isolation and `timeoutSeconds` are not reproduced.
 - A cron expression that uses `L`, `W` or `#` throws `CronJobErrors.ScheduleNotSupported` (see [Errors](#errors)). Deploy to a sandbox to exercise it.
-- The mock ignores the year field: `cron(0 0 1 1 ? 2030)` fires every January 1 locally.
+- Cron expressions with a year restriction also throw `CronJobErrors.ScheduleNotSupported`, even for disabled jobs. Use `*` for the year to run locally, or deploy to a sandbox to exercise the original schedule.
